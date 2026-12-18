@@ -1,0 +1,516 @@
+package com.example.simulation
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import android.os.Build
+import com.example.data.AudioSettings
+import kotlin.math.PI
+import kotlin.math.sin
+import kotlin.random.Random
+
+/**
+ * 44.1 kHz ultra-low-latency procedural DSP audio synthesizer for American heavy-duty diesel semi-trucks.
+ * Layers:
+ * - Authentic 6-cylinder Diesel compression ignition + dual-pole resonant exhaust muffler + injector clatter
+ * - Starter motor cranking & key-off diesel shutdown shudder
+ * - Thermostatic radiator cooling fan + air compressor chug
+ * - Subtle muffled turbocharger air spool (no piercing high-frequency whistle)
+ * - Deep staccato Jake Brake (Freno de motor)
+ * - Dual-stage pneumatic air brake treadle apply puff + relay-valve exhaust hiss + Maxi pop + governor sneeze
+ * - Heavy cab door latch/slam + exterior walk-around footsteps
+ * - Road tire hum, wind rush, off-road gravel crunch, rain patter, and distant thunder
+ */
+class TruckAudioEngine : TruckAudioCallbacks {
+    private val sampleRate = 44100
+    private val bufferSamples = 256 // ~5.8 ms synth slice for instant zero-lag action response!
+
+    @Volatile private var running = false
+    @Volatile private var audioThread: Thread? = null
+
+    @Volatile private var currentRpm = 680f
+    @Volatile private var currentThrottle = 0f
+    @Volatile private var currentTurbo = 0f
+    @Volatile private var currentSpeedKmh = 0f
+    @Volatile private var engineRunning = true
+    @Volatile private var engineCranking = false
+    @Volatile private var isOffRoad = false
+    @Volatile private var jakeActive = false
+    @Volatile private var hornActive = false
+    @Volatile private var reverseGear = false
+    @Volatile private var lowAirAlarm = false
+    @Volatile private var rainIntensity = 0f
+    @Volatile private var fanActive = false
+    @Volatile private var compressorCharging = false
+    @Volatile private var engineVol = 0.85f
+    @Volatile private var effectsVol = 0.90f
+
+    // One-shot impulse timers
+    @Volatile private var hissTimer = 0f
+    @Volatile private var hissStrength = 0f
+    @Volatile private var sneezeTimer = 0f
+    @Volatile private var shiftClunkTimer = 0f
+    @Volatile private var blinkerTickTimer = 0f
+    @Volatile private var blinkerHighTone = true
+    @Volatile private var blowOffTimer = 0f
+    @Volatile private var blowOffStrength = 0f
+    @Volatile private var parkingPopTimer = 0f
+    @Volatile private var grindTimer = 0f
+    @Volatile private var collisionTimer = 0f
+    @Volatile private var collisionStrength = 0f
+    @Volatile private var aiHornTimer = 0f
+    @Volatile private var aiHornPitch = 1.0f
+    @Volatile private var refuelChimeTimer = 0f
+    @Volatile private var starterClickTimer = 0f
+    @Volatile private var shutdownShudderTimer = 0f
+    @Volatile private var doorTimer = 0f
+    @Volatile private var doorOpening = true
+    @Volatile private var footstepTimer = 0f
+
+    fun start() {
+        if (running) return
+        running = true
+        audioThread = Thread { runSynthLoop() }.apply {
+            name = "TractoAudio44k"
+            priority = Thread.MAX_PRIORITY
+            start()
+        }
+    }
+
+    fun stop() {
+        running = false
+        runCatching { audioThread?.join(300) }
+        audioThread = null
+    }
+
+    fun updateFromPhysics(sim: TruckSimulationState, settings: AudioSettings) {
+        currentRpm = sim.rpm
+        currentThrottle = sim.throttleInput
+        currentTurbo = sim.turboBoostPsi
+        currentSpeedKmh = sim.speedKmh
+        engineRunning = sim.engineRunning
+        engineCranking = sim.engineCranking
+        isOffRoad = sim.isOffRoad
+        jakeActive = sim.jakeBrakeActiveNow
+        hornActive = sim.hornActive
+        reverseGear = sim.gear < 0 && sim.speedMs < -0.2f
+        lowAirAlarm = sim.lowAirWarning
+        rainIntensity = sim.rainIntensity
+        fanActive = sim.engineRunning && sim.engineTempC > 94f
+        compressorCharging = sim.engineRunning && sim.primaryAirPsi < 120f
+        engineVol = settings.engineVolume
+        effectsVol = settings.effectsVolume
+    }
+
+    override fun onAirBrakeExhaust(intensity: Float) {
+        hissStrength = intensity.coerceIn(0.25f, 1.0f)
+        hissTimer = 0.42f
+    }
+
+    override fun onGovernorSneeze() {
+        sneezeTimer = 0.30f
+    }
+
+    override fun onParkingBrakeToggle(engaged: Boolean) {
+        hissStrength = if (engaged) 1.0f else 0.78f
+        hissTimer = 0.48f
+        parkingPopTimer = 0.06f
+    }
+
+    override fun onGearShift() {
+        shiftClunkTimer = 0.12f
+    }
+
+    override fun onGearGrind() {
+        grindTimer = 0.24f
+    }
+
+    override fun onBlinkerTick(onPhase: Boolean) {
+        blinkerHighTone = onPhase
+        blinkerTickTimer = 0.032f
+    }
+
+    override fun onTurboBlowOff(intensity: Float) {
+        blowOffStrength = intensity
+        blowOffTimer = 0.40f
+    }
+
+    override fun onCollisionImpact(intensity: Float) {
+        collisionStrength = intensity.coerceIn(0.25f, 1.0f)
+        collisionTimer = 0.38f
+    }
+
+    override fun onAiHorn(pitchFactor: Float) {
+        if (aiHornTimer <= 0.02f) {
+            aiHornPitch = pitchFactor.coerceIn(0.65f, 1.45f)
+            aiHornTimer = 0.42f
+        }
+    }
+
+    override fun onRefuelComplete() {
+        refuelChimeTimer = 0.35f
+    }
+
+    override fun onEngineCrank() {
+        starterClickTimer = 0.08f
+    }
+
+    override fun onEngineStop() {
+        shutdownShudderTimer = 0.52f
+    }
+
+    override fun onDoorOpenClose(opening: Boolean) {
+        doorOpening = opening
+        doorTimer = 0.22f
+    }
+
+    override fun onFootstep() {
+        footstepTimer = 0.09f
+    }
+
+    private fun runSynthLoop() {
+        val minBufBytes = AudioTrack.getMinBufferSize(
+            sampleRate,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(bufferSamples * 4)
+
+        val track = runCatching {
+            val builder = AudioTrack.Builder()
+                .setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_GAME)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                .setAudioFormat(
+                    AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build()
+                )
+                .setBufferSizeInBytes(minBufBytes)
+                .setTransferMode(AudioTrack.MODE_STREAM)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+            }
+            builder.build()
+        }.getOrNull() ?: return
+
+        runCatching { track.play() }.onFailure {
+            track.release()
+            return
+        }
+
+        val pcm = ShortArray(bufferSamples)
+        val rng = Random(42)
+
+        var enginePhase = 0f
+        var subPhase = 0f
+        var crankPhase = 0f
+        var injectorPhase = 0f
+        var turboPhase = 0f
+        var jakeModPhase = 0f
+        var compPhase = 0f
+        var hornPhase1 = 0f
+        var hornPhase2 = 0f
+        var hornPhase3 = 0f
+        var hornTail = 0f
+        var buzzerPhase = 0f
+        var relayPhase = 0f
+        var alarmClock = 0f
+        var reverseClock = 0f
+        var thunderCooldown = 8f
+        var thunderTimer = 0f
+
+        var lp1 = 0f
+        var lp2 = 0f
+        var exhRes = 0f
+        var noiseLp = 0f
+        var rumbleLp = 0f
+        var prevNoise = 0f
+
+        val dt = 1f / sampleRate
+
+        while (running) {
+            val rpm = currentRpm
+            val throttle = currentThrottle
+            val turbo = currentTurbo
+            val speedKmh = currentSpeedKmh
+            val engOn = engineRunning
+            val crank = engineCranking
+            val offRoad = isOffRoad
+            val jake = jakeActive
+            val horn = hornActive
+            val rev = reverseGear
+            val lowAir = lowAirAlarm
+            val rain = rainIntensity
+            val fanOn = fanActive
+            val compOn = compressorCharging
+            val eVol = engineVol
+            val sVol = effectsVol
+
+            val effRpm = rpm.coerceAtLeast(180f)
+            val fireFreq = (effRpm / 60f) * 3.0f // 4-stroke inline-6 firing frequency
+            val subFreq = fireFreq * 0.5f
+            val injFreq = fireFreq * 4.0f
+            val turboFreq = 720f + turbo * 26f // Warm, subtle spool — no harsh high-pitched whine!
+
+            if (rain > 0.6f) {
+                thunderCooldown -= bufferSamples * dt
+                if (thunderCooldown <= 0f) {
+                    thunderTimer = 2.6f
+                    thunderCooldown = 9f + rng.nextFloat() * 10f
+                }
+            }
+
+            for (i in 0 until bufferSamples) {
+                val white = rng.nextFloat() * 2f - 1f
+                noiseLp += (white - noiseLp) * 0.24f
+                rumbleLp += (white - rumbleLp) * 0.035f
+                val highPassNoise = white - prevNoise
+                prevNoise = white * 0.75f
+
+                var dieselSample = 0f
+                var turboSample = 0f
+
+                if (crank) {
+                    // Realistic starter solenoid + rhythmic 6-cyl compression cranking
+                    crankPhase += 4.2f * dt; if (crankPhase >= 1f) crankPhase -= 1f
+                    enginePhase += 11.5f * dt; if (enginePhase >= 1f) enginePhase -= 1f
+                    val compPulse = sin(crankPhase * 2f * PI.toFloat())
+                    val starterWhine = sin(enginePhase * 22f * PI.toFloat()) * 0.14f
+                    val chug = (if (compPulse > 0.1f) 0.52f else 0.16f) * (rumbleLp * 1.4f + sin(enginePhase * 2f * PI.toFloat()) * 0.42f)
+                    dieselSample = chug + starterWhine
+                } else if (engOn || rpm > 140f) {
+                    enginePhase += fireFreq * dt; if (enginePhase >= 1f) enginePhase -= 1f
+                    subPhase += subFreq * dt; if (subPhase >= 1f) subPhase -= 1f
+                    injectorPhase += injFreq * dt; if (injectorPhase >= 1f) injectorPhase -= 1f
+                    turboPhase += turboFreq * dt; if (turboPhase >= 1f) turboPhase -= 1f
+
+                    // Rich 6-cylinder diesel combustion: asymmetric piston pulse + deep muffler sub + injector clatter + exhaust grit
+                    val firingPulse = if (enginePhase < 0.28f) 1.0f else -0.45f
+                    val exhaustSaw = enginePhase * 2f - 1f
+                    val subHarmonic = sin(subPhase * 2f * PI.toFloat())
+                    val secondHarm = sin(enginePhase * 4f * PI.toFloat()) * 0.28f
+                    val injClatter = sin(injectorPhase * 2f * PI.toFloat()) * (0.11f + throttle * 0.15f)
+                    val exhaustGrit = noiseLp * (0.10f + throttle * 0.18f)
+
+                    val rawDiesel = firingPulse * 0.36f + exhaustSaw * 0.28f + subHarmonic * 0.58f + secondHarm + injClatter + exhaustGrit
+                    val cutoff = (0.042f + throttle * 0.105f + (rpm / 2200f) * 0.065f).coerceIn(0.032f, 0.24f)
+                    lp1 += (rawDiesel - lp1) * cutoff
+                    lp2 += (lp1 - lp2) * (cutoff * 1.25f)
+                    // Exhaust stack low-mid body resonance (~95 Hz feel)
+                    exhRes += ((lp1 - lp2) - exhRes) * 0.09f
+
+                    val engGain = ((rpm - 120f) / 560f).coerceIn(0f, 1f)
+                    dieselSample = (lp2 * 0.62f + exhRes * 0.36f) * (0.44f + throttle * 0.44f) * engGain
+
+                    // Deep staccato Jake Brake compression-release bark
+                    if (jake) {
+                        jakeModPhase += (fireFreq * 0.50f) * dt
+                        if (jakeModPhase >= 1f) jakeModPhase -= 1f
+                        val env = if (jakeModPhase < 0.30f) 1.95f else 0.15f
+                        val bark = sin(subPhase * 2f * PI.toFloat()) * 0.48f + exhaustSaw * 0.36f + noiseLp * 0.20f
+                        dieselSample = (dieselSample * env * 0.68f) + bark * env * 0.46f
+                    }
+
+                    // Air compressor subtle rhythmic chug + radiator clutch fan
+                    if (compOn) {
+                        compPhase += ((effRpm / 60f) * 1.1f) * dt
+                        if (compPhase >= 1f) compPhase -= 1f
+                        val compPulse = if (compPhase < 0.22f) 0.06f else 0f
+                        dieselSample += rumbleLp * compPulse
+                    }
+                    if (fanOn) {
+                        dieselSample += noiseLp * 0.11f * (0.5f + 0.5f * (rpm / 2000f))
+                    }
+
+                    // Subtle muffled turbo air spool + gentle flutter (80% quieter so no piercing whistle)
+                    val spoolAir = (noiseLp * 0.55f + sin(turboPhase * 2f * PI.toFloat()) * 0.25f)
+                    turboSample = spoolAir * ((turbo - 6.0f) / 26f).coerceIn(0f, 1f) * 0.016f
+                    if (blowOffTimer > 0f) {
+                        blowOffTimer -= dt
+                        val env = (blowOffTimer / 0.40f).coerceIn(0f, 1f)
+                        val flutter = 0.45f + 0.55f * sin(blowOffTimer * 44f)
+                        turboSample += (noiseLp * 0.6f + sin(turboPhase * 1.15f * PI.toFloat()) * 0.22f) * env * flutter * blowOffStrength * 0.032f
+                    }
+                }
+
+                // Engine key-off compression shudder
+                if (shutdownShudderTimer > 0f) {
+                    shutdownShudderTimer -= dt
+                    val env = (shutdownShudderTimer / 0.52f).coerceIn(0f, 1f)
+                    val wobble = sin(shutdownShudderTimer * 36f)
+                    dieselSample += rumbleLp * (0.85f + wobble * 0.4f) * env * 0.55f
+                }
+
+                var fxSample = 0f
+
+                // Starter relay metallic click
+                if (starterClickTimer > 0f) {
+                    starterClickTimer -= dt
+                    fxSample += highPassNoise * 0.45f * (starterClickTimer / 0.08f)
+                }
+
+                // Heavy cab door latch / air-sealed slam
+                if (doorTimer > 0f) {
+                    doorTimer -= dt
+                    val env = (doorTimer / 0.22f).coerceIn(0f, 1f)
+                    if (doorOpening) {
+                        fxSample += (highPassNoise * 0.42f + sin(doorTimer * 260f) * 0.12f) * env * 0.55f
+                    } else {
+                        fxSample += (rumbleLp * 1.55f + highPassNoise * 0.25f) * env * env * 0.85f
+                    }
+                }
+
+                // Gravel/asphalt footsteps during trailer walk-around inspection
+                if (footstepTimer > 0f) {
+                    footstepTimer -= dt
+                    val env = (footstepTimer / 0.09f).coerceIn(0f, 1f)
+                    fxSample += (rumbleLp * 0.75f + noiseLp * 0.45f) * env * 0.42f
+                }
+
+                // Road tire hum + wind rush + off-road gravel crunch
+                val speedNorm = (speedKmh / 110f).coerceIn(0f, 1.2f)
+                if (speedNorm > 0.04f) {
+                    fxSample += rumbleLp * speedNorm * 0.18f
+                    fxSample += noiseLp * speedNorm * speedNorm * 0.09f
+                    if (offRoad) {
+                        val crunch = if (rng.nextFloat() < 0.08f) white * 0.45f else 0f
+                        fxSample += (noiseLp * 0.24f + crunch) * speedNorm
+                    }
+                }
+
+                // Dual-band Realistic Semi Air Brake Exhaust (initial valve thump + pressurized relay-valve PSSSSSH)
+                if (hissTimer > 0f) {
+                    hissTimer -= dt
+                    val p = (hissTimer / 0.42f).coerceIn(0f, 1f)
+                    val initialPop = if (p > 0.86f) rumbleLp * 1.45f * ((p - 0.86f) / 0.14f) else 0f
+                    val shapedAir = highPassNoise * 0.48f + noiseLp * 0.52f
+                    val valveSweep = sin((1f - p) * 95f) * 0.06f * p
+                    fxSample += (initialPop + shapedAir * (p * p * 0.65f + p * 0.35f) + valveSweep) * hissStrength * 0.58f
+                }
+
+                // Maxis parking knob mechanical pop + air lock burst
+                if (parkingPopTimer > 0f) {
+                    parkingPopTimer -= dt
+                    val p = (parkingPopTimer / 0.06f).coerceIn(0f, 1f)
+                    fxSample += (rumbleLp * 1.75f + highPassNoise * 0.45f) * p
+                }
+
+                // Governor air dryer sneeze ("PSSSH-tu!")
+                if (sneezeTimer > 0f) {
+                    sneezeTimer -= dt
+                    val env = (sneezeTimer / 0.30f).coerceIn(0f, 1f)
+                    fxSample += (highPassNoise * 0.62f + noiseLp * 0.42f + rumbleLp * 0.35f) * env * env * 0.56f
+                }
+
+                // Eaton Fuller air splitter gear clunk
+                if (shiftClunkTimer > 0f) {
+                    shiftClunkTimer -= dt
+                    val env = (shiftClunkTimer / 0.12f).coerceIn(0f, 1f)
+                    fxSample += (rumbleLp * 0.85f + highPassNoise * 0.25f) * env * 0.58f
+                }
+
+                // Metallic gear grind
+                if (grindTimer > 0f) {
+                    grindTimer -= dt
+                    val env = (grindTimer / 0.24f).coerceIn(0f, 1f)
+                    val chatter = sin(grindTimer * 240f) * (0.5f + 0.5f * highPassNoise)
+                    fxSample += chatter * env * 0.42f
+                }
+
+                // Collision impact
+                if (collisionTimer > 0f) {
+                    collisionTimer -= dt
+                    val env = (collisionTimer / 0.38f).coerceIn(0f, 1f)
+                    fxSample += (rumbleLp * 1.45f + highPassNoise * 0.55f) * env * env * collisionStrength * 0.92f
+                }
+
+                // AI Traffic warning horn
+                if (aiHornTimer > 0f) {
+                    aiHornTimer -= dt
+                    val env = if (aiHornTimer > 0.36f) (0.42f - aiHornTimer) / 0.06f else (aiHornTimer / 0.36f).coerceIn(0f, 1f)
+                    val f1 = 415f * aiHornPitch
+                    val f2 = 523f * aiHornPitch
+                    val t = 0.42f - aiHornTimer
+                    val w1 = sin(t * f1 * 2f * PI.toFloat())
+                    val w2 = sin(t * f2 * 2f * PI.toFloat())
+                    fxSample += (w1 + w2) * 0.14f * env.coerceIn(0f, 1f)
+                }
+
+                // Refuel / inspection chime
+                if (refuelChimeTimer > 0f) {
+                    refuelChimeTimer -= dt
+                    val t = 0.35f - refuelChimeTimer
+                    val freq = if (t < 0.17f) 660f else 880f
+                    fxSample += sin(t * freq * 2f * PI.toFloat()) * 0.14f * (refuelChimeTimer / 0.35f)
+                }
+
+                // Turn signal tic-tac
+                if (blinkerTickTimer > 0f) {
+                    blinkerTickTimer -= dt
+                    val freq = if (blinkerHighTone) 1450f else 980f
+                    relayPhase += freq * dt; if (relayPhase >= 1f) relayPhase -= 1f
+                    fxSample += sin(relayPhase * 2f * PI.toFloat()) * (blinkerTickTimer / 0.032f) * 0.22f
+                }
+
+                // Triple-chime Semi Air Horn
+                if (horn) {
+                    hornTail = (hornTail + dt * 16f).coerceAtMost(1f)
+                } else {
+                    hornTail = (hornTail - dt * 5.5f).coerceAtLeast(0f)
+                }
+                if (hornTail > 0.01f) {
+                    hornPhase1 += 277.2f * dt; if (hornPhase1 >= 1f) hornPhase1 -= 1f
+                    hornPhase2 += 349.2f * dt; if (hornPhase2 >= 1f) hornPhase2 -= 1f
+                    hornPhase3 += 440.0f * dt; if (hornPhase3 >= 1f) hornPhase3 -= 1f
+                    val h1 = sin(hornPhase1 * 2f * PI.toFloat()) * 0.55f + (hornPhase1 * 2f - 1f) * 0.35f
+                    val h2 = sin(hornPhase2 * 2f * PI.toFloat()) * 0.55f + (hornPhase2 * 2f - 1f) * 0.35f
+                    val h3 = sin(hornPhase3 * 2f * PI.toFloat()) * 0.45f
+                    fxSample += (h1 + h2 + h3) * 0.24f * hornTail
+                }
+
+                // Reverse beeper
+                if (rev) {
+                    reverseClock = (reverseClock + dt) % 0.72f
+                    if (reverseClock < 0.30f) {
+                        buzzerPhase += 1220f * dt; if (buzzerPhase >= 1f) buzzerPhase -= 1f
+                        fxSample += sin(buzzerPhase * 2f * PI.toFloat()) * 0.16f
+                    }
+                }
+
+                // Low air warning buzzer
+                if (lowAir) {
+                    alarmClock = (alarmClock + dt) % 0.48f
+                    if (alarmClock < 0.25f) {
+                        buzzerPhase += 880f * dt; if (buzzerPhase >= 1f) buzzerPhase -= 1f
+                        fxSample += (if (buzzerPhase < 0.5f) 1f else -1f) * 0.12f
+                    }
+                }
+
+                // Rain + Thunder
+                if (rain > 0.05f) {
+                    fxSample += noiseLp * rain * 0.16f
+                }
+                if (thunderTimer > 0f) {
+                    thunderTimer -= dt
+                    val tEnv = (thunderTimer / 2.6f).coerceIn(0f, 1f)
+                    fxSample += rumbleLp * tEnv * tEnv * 0.85f
+                }
+
+                val mixed = ((dieselSample + turboSample) * eVol) + (fxSample * sVol)
+                pcm[i] = (mixed.coerceIn(-0.95f, 0.95f) * 32767f).toInt().toShort()
+            }
+
+            runCatching { track.write(pcm, 0, bufferSamples) }.onFailure { break }
+        }
+
+        runCatching {
+            track.stop()
+            track.release()
+        }
+    }
+}

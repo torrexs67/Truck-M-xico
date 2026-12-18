@@ -1,0 +1,986 @@
+package com.example.renderer
+
+import com.example.data.AmericanTruckSpec
+import com.example.data.HoodStyle
+import com.example.data.MexicoBiome
+import com.example.data.TrailerType
+import com.example.data.TruckPaintLivery
+import com.example.simulation.PropKind
+import com.example.simulation.RoadNode
+import com.example.simulation.TrafficVehicleType
+import kotlin.math.cos
+import kotlin.math.sin
+
+object LowPolyMeshBuilder {
+
+    fun buildBiomeGroundPlane(biome: MexicoBiome): MeshData {
+        val b = LowPolyBuilder()
+        val (r, g, bl) = biomeGroundColor(biome)
+        val size = 660f
+        b.addQuad(
+            -size, 0f, -size,
+            -size, 0f, size,
+            size, 0f, size,
+            size, 0f, -size,
+            r * 0.86f, g * 0.86f, bl * 0.86f
+        )
+        return b.build()
+    }
+
+    /**
+     * Smooth high-segment atmospheric sky dome with continuous per-vertex horizon-to-zenith gradient.
+     */
+    fun buildSkyDomeMesh(): MeshData {
+        val b = LowPolyBuilder()
+        val radius = 500f
+        val segs = 36
+        val rings = 10
+        val step = (2.0 * Math.PI / segs).toFloat()
+
+        fun skyColorAt(elev: Float): Triple<Float, Float, Float> {
+            val t = ((elev + 0.08f) / 1.08f).coerceIn(0f, 1f)
+            return when {
+                t < 0.16f -> {
+                    val f = t / 0.16f
+                    Triple(0.98f - f * 0.24f, 0.87f - f * 0.01f, 0.72f + f * 0.22f)
+                }
+                t < 0.42f -> {
+                    val f = (t - 0.16f) / 0.26f
+                    Triple(0.74f - f * 0.34f, 0.86f - f * 0.14f, 0.94f + f * 0.04f)
+                }
+                t < 0.74f -> {
+                    val f = (t - 0.42f) / 0.32f
+                    Triple(0.40f - f * 0.20f, 0.72f - f * 0.24f, 0.98f - f * 0.10f)
+                }
+                else -> {
+                    val f = (t - 0.74f) / 0.26f
+                    Triple(0.20f - f * 0.08f, 0.48f - f * 0.16f, 0.88f - f * 0.14f)
+                }
+            }
+        }
+
+        for (ri in 0 until rings) {
+            val e0 = -0.08f + (ri.toFloat() / rings) * 1.08f
+            val e1 = -0.08f + ((ri + 1f) / rings) * 1.08f
+            val phi0 = e0 * (Math.PI.toFloat() * 0.5f)
+            val phi1 = e1 * (Math.PI.toFloat() * 0.5f)
+            val y0 = sin(phi0) * radius; val r0 = cos(phi0) * radius
+            val y1 = sin(phi1) * radius; val r1 = cos(phi1) * radius
+            val (cr0, cg0, cb0) = skyColorAt(e0)
+            val (cr1, cg1, cb1) = skyColorAt(e1)
+
+            for (i in 0 until segs) {
+                val a0 = i * step
+                val a1 = (i + 1) * step
+                val c0 = cos(a0); val s0 = sin(a0)
+                val c1 = cos(a1); val s1 = sin(a1)
+
+                val x00 = c0 * r0; val z00 = s0 * r0
+                val x10 = c1 * r0; val z10 = s1 * r0
+                val x01 = c0 * r1; val z01 = s0 * r1
+                val x11 = c1 * r1; val z11 = s1 * r1
+
+                // Smooth upward normal so sky dome stays warmly illuminated without polygon edges
+                b.addSmoothQuad(
+                    x10, y0, z10, 0f, 1f, 0f, cr0, cg0, cb0,
+                    x00, y0, z00, 0f, 1f, 0f, cr0, cg0, cb0,
+                    x01, y1, z01, 0f, 1f, 0f, cr1, cg1, cb1,
+                    x11, y1, z11, 0f, 1f, 0f, cr1, cg1, cb1
+                )
+            }
+        }
+        return b.build()
+    }
+
+    /**
+     * Smooth puffy multi-lobe cumulus cloud ring (rounded organic ellipsoids, zero blocky boxes).
+     */
+    fun buildCloudsMesh(): MeshData {
+        val b = LowPolyBuilder()
+        val cloudCount = 14
+        val step = (2.0 * Math.PI / cloudCount).toFloat()
+        for (i in 0 until cloudCount) {
+            val a = i * step + 0.14f
+            val dist = 265f + (i % 3) * 46f
+            val cx = cos(a) * dist
+            val cz = sin(a) * dist
+            val cy = 58f + (i % 4) * 10f
+            val s = 1.0f + (i % 3) * 0.28f
+
+            b.addSmoothEllipsoid(cx, cy + 1.5f * s, cz, 19f * s, 7.6f * s, 11f * s, 12, 6, 1.0f, 0.99f, 0.97f, 0.80f, 0.84f, 0.92f)
+            b.addSmoothEllipsoid(cx - 12f * s, cy - 0.5f * s, cz + 2f * s, 13f * s, 5.4f * s, 8.5f * s, 10, 5, 0.99f, 0.98f, 0.96f, 0.78f, 0.82f, 0.90f)
+            b.addSmoothEllipsoid(cx + 13f * s, cy - 0.8f * s, cz - 1.5f * s, 14f * s, 5.8f * s, 9f * s, 10, 5, 0.99f, 0.98f, 0.96f, 0.79f, 0.83f, 0.91f)
+            b.addSmoothEllipsoid(cx + 2f * s, cy + 4.4f * s, cz - 1f * s, 10.5f * s, 5.6f * s, 7.2f * s, 10, 5, 1.0f, 1.0f, 0.98f, 0.84f, 0.87f, 0.93f)
+        }
+        return b.build()
+    }
+
+    private fun biomeGroundColor(biome: MexicoBiome): Triple<Float, Float, Float> = when (biome) {
+        MexicoBiome.DESIERTO_SONORA -> Triple(0.84f, 0.56f, 0.32f)
+        MexicoBiome.SIERRA_MADRE -> Triple(0.26f, 0.48f, 0.25f)
+        MexicoBiome.SELVA_NIEBLA -> Triple(0.17f, 0.50f, 0.26f)
+        MexicoBiome.ALTIPLANO -> Triple(0.68f, 0.54f, 0.33f)
+        MexicoBiome.CANON_NORTE -> Triple(0.66f, 0.36f, 0.24f)
+    }
+
+    fun buildRoadChunk(nodes: List<RoadNode>, biome: MexicoBiome): MeshData {
+        val b = LowPolyBuilder()
+        if (nodes.size < 2) return b.build()
+        val (groundR, groundG, groundB) = biomeGroundColor(biome)
+
+        for (i in 0 until nodes.size - 1) {
+            val n0 = nodes[i]
+            val n1 = nodes[i + 1]
+
+            val lxDir0 = cos(n0.headingRad)
+            val lzDir0 = -sin(n0.headingRad)
+            val lxDir1 = cos(n1.headingRad)
+            val lzDir1 = -sin(n1.headingRad)
+
+            val roadW = 7.4f
+            val shoulderW = 10.2f
+            val midTerrW = 28.0f
+            val outerTerrW = 105.0f
+
+            val lx0 = n0.x + lxDir0 * roadW; val lz0 = n0.z + lzDir0 * roadW
+            val rx0 = n0.x - lxDir0 * roadW; val rz0 = n0.z - lzDir0 * roadW
+            val lx1 = n1.x + lxDir1 * roadW; val lz1 = n1.z + lzDir1 * roadW
+            val rx1 = n1.x - lxDir1 * roadW; val rz1 = n1.z - lzDir1 * roadW
+
+            // Continuous smooth asphalt surface (no alternating checkerboard stripes!)
+            b.addSmoothQuad(
+                rx0, n0.y + 0.04f, rz0, 0f, 1f, 0f, 0.165f, 0.175f, 0.195f,
+                rx1, n1.y + 0.04f, rz1, 0f, 1f, 0f, 0.165f, 0.175f, 0.195f,
+                lx1, n1.y + 0.04f, lz1, 0f, 1f, 0f, 0.165f, 0.175f, 0.195f,
+                lx0, n0.y + 0.04f, lz0, 0f, 1f, 0f, 0.165f, 0.175f, 0.195f
+            )
+
+            val lsx0 = n0.x + lxDir0 * shoulderW; val lsz0 = n0.z + lzDir0 * shoulderW
+            val rsx0 = n0.x - lxDir0 * shoulderW; val rsz0 = n0.z - lzDir0 * shoulderW
+            val lsx1 = n1.x + lxDir1 * shoulderW; val lsz1 = n1.z + lzDir1 * shoulderW
+            val rsx1 = n1.x - lxDir1 * shoulderW; val rsz1 = n1.z - lzDir1 * shoulderW
+
+            b.addSmoothQuad(
+                lx0, n0.y + 0.02f, lz0, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f,
+                lx1, n1.y + 0.02f, lz1, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f,
+                lsx1, n1.y - 0.05f, lsz1, 0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
+                lsx0, n0.y - 0.05f, lsz0, 0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f
+            )
+            b.addSmoothQuad(
+                rsx0, n0.y - 0.05f, rsz0, -0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
+                rsx1, n1.y - 0.05f, rsz1, -0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
+                rx1, n1.y + 0.02f, rz1, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f,
+                rx0, n0.y + 0.02f, rz0, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f
+            )
+
+            val eW = 6.85f
+            val eIn = 6.55f
+            b.addSmoothQuad(
+                n0.x + lxDir0 * eIn, n0.y + 0.06f, n0.z + lzDir0 * eIn, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f,
+                n1.x + lxDir1 * eIn, n1.y + 0.06f, n1.z + lzDir1 * eIn, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f,
+                n1.x + lxDir1 * eW, n1.y + 0.06f, n1.z + lzDir1 * eW, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f,
+                n0.x + lxDir0 * eW, n0.y + 0.06f, n0.z + lzDir0 * eW, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f
+            )
+            b.addSmoothQuad(
+                n0.x - lxDir0 * eW, n0.y + 0.06f, n0.z - lzDir0 * eW, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f,
+                n1.x - lxDir1 * eW, n1.y + 0.06f, n1.z - lzDir1 * eW, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f,
+                n1.x - lxDir1 * eIn, n1.y + 0.06f, n1.z - lzDir1 * eIn, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f,
+                n0.x - lxDir0 * eIn, n0.y + 0.06f, n0.z - lzDir0 * eIn, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f
+            )
+
+            if (i % 2 == 0) {
+                b.addSmoothQuad(
+                    n0.x - lxDir0 * 0.16f, n0.y + 0.07f, n0.z - lzDir0 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f,
+                    n1.x - lxDir1 * 0.16f, n1.y + 0.07f, n1.z - lzDir1 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f,
+                    n1.x + lxDir1 * 0.16f, n1.y + 0.07f, n1.z + lzDir1 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f,
+                    n0.x + lxDir0 * 0.16f, n0.y + 0.07f, n0.z + lzDir0 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f
+                )
+            }
+
+            // Roadside Mexican highway delineator posts every 4th segment
+            if (!n0.isBridge && i % 4 == 0) {
+                for (side in listOf(-1f, 1f)) {
+                    val px = n0.x + lxDir0 * (8.4f * side)
+                    val pz = n0.z + lzDir0 * (8.4f * side)
+                    b.addBox(px, n0.y + 0.45f, pz, 0.14f, 0.90f, 0.14f, 0.94f, 0.94f, 0.96f)
+                    b.addBox(px, n0.y + 0.78f, pz, 0.16f, 0.18f, 0.16f, 0.98f, 0.50f, 0.08f)
+                }
+            }
+
+            if (n0.isBridge) {
+                b.addTaperedBox(
+                    (lsx0 + lsx1) * 0.5f, (n0.y + n1.y) * 0.5f - 0.1f, (lsz0 + lsz1) * 0.5f,
+                    0.50f, 15.8f, 0.28f, 15.8f, 1.05f,
+                    r = 0.78f, g = 0.80f, b = 0.83f
+                )
+                b.addTaperedBox(
+                    (rsx0 + rsx1) * 0.5f, (n0.y + n1.y) * 0.5f - 0.1f, (rsz0 + rsz1) * 0.5f,
+                    0.50f, 15.8f, 0.28f, 15.8f, 1.05f,
+                    r = 0.78f, g = 0.80f, b = 0.83f
+                )
+            } else {
+                val undul0 = sin(n0.s * 0.024f) * 1.4f
+                val undul1 = sin(n1.s * 0.024f) * 1.4f
+                val midDrop0 = -1.15f
+                val midDrop1 = -1.15f
+                val outerDrop0 = -1.8f + undul0
+                val outerDrop1 = -1.8f + undul1
+
+                val lmx0 = n0.x + lxDir0 * midTerrW; val lmz0 = n0.z + lzDir0 * midTerrW
+                val rmx0 = n0.x - lxDir0 * midTerrW; val rmz0 = n0.z - lzDir0 * midTerrW
+                val lmx1 = n1.x + lxDir1 * midTerrW; val lmz1 = n1.z + lzDir1 * midTerrW
+                val rmx1 = n1.x - lxDir1 * midTerrW; val rmz1 = n1.z - lzDir1 * midTerrW
+
+                val lox0 = n0.x + lxDir0 * outerTerrW; val loz0 = n0.z + lzDir0 * outerTerrW
+                val rox0 = n0.x - lxDir0 * outerTerrW; val roz0 = n0.z - lzDir0 * outerTerrW
+                val lox1 = n1.x + lxDir1 * outerTerrW; val loz1 = n1.z + lzDir1 * outerTerrW
+                val rox1 = n1.x - lxDir1 * outerTerrW; val roz1 = n1.z - lzDir1 * outerTerrW
+
+                // Smooth organic slope vertex shading (no alternating faceted bands!)
+                val w0 = 0.96f + 0.07f * sin(n0.s * 0.015f)
+                val w1 = 0.96f + 0.07f * sin(n1.s * 0.015f)
+                val o0 = 0.90f + 0.08f * cos(n0.s * 0.011f)
+                val o1 = 0.90f + 0.08f * cos(n1.s * 0.011f)
+
+                b.addSmoothQuad(
+                    lsx0, n0.y - 0.05f, lsz0, lxDir0 * 0.14f, 0.99f, lzDir0 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
+                    lsx1, n1.y - 0.05f, lsz1, lxDir1 * 0.14f, 0.99f, lzDir1 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
+                    lmx1, n1.y + midDrop1, lmz1, lxDir1 * 0.08f, 0.996f, lzDir1 * 0.08f, groundR * w1, groundG * w1, groundB * w1,
+                    lmx0, n0.y + midDrop0, lmz0, lxDir0 * 0.08f, 0.996f, lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0
+                )
+                b.addSmoothQuad(
+                    rmx0, n0.y + midDrop0, rmz0, -lxDir0 * 0.08f, 0.996f, -lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0,
+                    rmx1, n1.y + midDrop1, rmz1, -lxDir1 * 0.08f, 0.996f, -lzDir1 * 0.08f, groundR * w1, groundG * w1, groundB * w1,
+                    rsx1, n1.y - 0.05f, rsz1, -lxDir1 * 0.14f, 0.99f, -lzDir1 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
+                    rsx0, n0.y - 0.05f, rsz0, -lxDir0 * 0.14f, 0.99f, -lzDir0 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f
+                )
+                b.addSmoothQuad(
+                    lmx0, n0.y + midDrop0, lmz0, lxDir0 * 0.08f, 0.996f, lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0,
+                    lmx1, n1.y + midDrop1, lmz1, lxDir1 * 0.08f, 0.996f, lzDir1 * 0.08f, groundR * w1, groundG * w1, groundB * w1,
+                    lox1, n1.y + outerDrop1, loz1, 0f, 1f, 0f, groundR * o1, groundG * o1, groundB * o1,
+                    lox0, n0.y + outerDrop0, loz0, 0f, 1f, 0f, groundR * o0, groundG * o0, groundB * o0
+                )
+                b.addSmoothQuad(
+                    rox0, n0.y + outerDrop0, roz0, 0f, 1f, 0f, groundR * o0, groundG * o0, groundB * o0,
+                    rox1, n1.y + outerDrop1, roz1, 0f, 1f, 0f, groundR * o1, groundG * o1, groundB * o1,
+                    rmx1, n1.y + midDrop1, rmz1, -lxDir1 * 0.08f, 0.996f, -lzDir1 * 0.08f, groundR * w1, groundG * w1, groundB * w1,
+                    rmx0, n0.y + midDrop0, rmz0, -lxDir0 * 0.08f, 0.996f, -lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0
+                )
+            }
+        }
+        return b.build()
+    }
+
+    /**
+     * Builds 5 genuinely distinct American tractors with unique hoods, headlights, sleepers, exhausts & aero trim.
+     */
+    fun buildAmericanTractor(spec: AmericanTruckSpec, livery: TruckPaintLivery): MeshData {
+        val b = LowPolyBuilder()
+        val pR = livery.rgbPrimary[0]; val pG = livery.rgbPrimary[1]; val pB = livery.rgbPrimary[2]
+        val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
+
+        // Frame rails + crossmember + fifth wheel + mudflaps
+        b.addBox(-0.48f, 0.85f, -0.4f, 0.18f, 0.26f, 6.8f, 0.14f, 0.15f, 0.17f)
+        b.addBox(0.48f, 0.85f, -0.4f, 0.18f, 0.26f, 6.8f, 0.14f, 0.15f, 0.17f)
+        b.addBox(0f, 0.84f, -3.55f, 1.15f, 0.22f, 0.20f, 0.16f, 0.17f, 0.19f)
+        b.addTaperedBox(0f, 0.98f, -2.5f, 1.05f, 1.05f, 0.88f, 0.88f, 0.14f, r = 0.22f, g = 0.23f, b = 0.26f)
+        b.addBox(-0.98f, 0.62f, -3.72f, 0.56f, 0.60f, 0.05f, 0.11f, 0.12f, 0.14f)
+        b.addBox(0.98f, 0.62f, -3.72f, 0.56f, 0.60f, 0.05f, 0.11f, 0.12f, 0.14f)
+
+        // Distinct Bumper + Fuel Tanks / Side Skirts per truck model
+        when (spec.hoodStyle) {
+            HoodStyle.AERO_SLOPED -> {
+                b.addTaperedBox(0f, 0.44f, 3.08f, 2.34f, 0.34f, 2.24f, 0.24f, 0.44f, topDz = -0.04f, r = pR * 0.92f, g = pG * 0.92f, b = pB * 0.92f)
+                b.addBox(-1.06f, 0.72f, -0.45f, 0.12f, 0.56f, 2.45f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+                b.addBox(1.06f, 0.72f, -0.45f, 0.12f, 0.56f, 2.45f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            }
+            HoodStyle.CHISELED_MACKO -> {
+                b.addBox(0f, 0.50f, 3.08f, 2.38f, 0.42f, 0.32f, 0.18f, 0.19f, 0.22f)
+                b.addBox(0f, 0.98f, 3.16f, 1.56f, 0.56f, 0.10f, 0.16f, 0.18f, 0.20f) // Bullbar guard
+                b.addCylinderZ(-1.04f, 0.78f, -0.90f, 0.90f, 0.30f, 10, 0.20f, 0.22f, 0.24f, domedCaps = true)
+                b.addCylinderZ(1.04f, 0.78f, -0.90f, 0.90f, 0.30f, 10, 0.20f, 0.22f, 0.24f, domedCaps = true)
+            }
+            HoodStyle.LONG_NOSE_389 -> {
+                b.addTaperedBox(0f, 0.42f, 3.22f, 2.46f, 0.36f, 2.52f, 0.28f, 0.48f, topDz = -0.02f, r = 0.88f, g = 0.90f, b = 0.94f)
+                b.addCylinderZ(-1.06f, 0.80f, -0.95f, 0.95f, 0.32f, 10, 0.84f, 0.87f, 0.92f, domedCaps = true)
+                b.addCylinderZ(1.06f, 0.80f, -0.95f, 0.95f, 0.32f, 10, 0.84f, 0.87f, 0.92f, domedCaps = true)
+            }
+            else -> {
+                b.addTaperedBox(0f, 0.48f, 3.06f, 2.38f, 0.32f, 2.48f, 0.26f, 0.40f, topDz = -0.02f, r = 0.86f, g = 0.88f, b = 0.92f)
+                b.addCylinderZ(-1.05f, 0.80f, -0.82f, 0.95f, 0.31f, 10, 0.82f, 0.85f, 0.90f, domedCaps = true)
+                b.addCylinderZ(1.05f, 0.80f, -0.82f, 0.95f, 0.31f, 10, 0.82f, 0.85f, 0.90f, domedCaps = true)
+            }
+        }
+
+        // Hood & Front Grille Architecture
+        when (spec.hoodStyle) {
+            HoodStyle.CLASSIC_SQUARE -> {
+                // Kenvort W900L: Classic square nose, quad bezels, external breather cans
+                val hoodLen = 1.74f
+                val hoodZ = 1.96f
+                b.addTaperedBox(0f, 1.12f, hoodZ, 1.48f, hoodLen, 1.24f, hoodLen * 0.96f, 0.90f, topDz = -0.04f, r = pR, g = pG, b = pB)
+                b.addTaperedBox(0f, 2.02f, hoodZ - 0.04f, 1.24f, hoodLen * 0.96f, 0.82f, hoodLen * 0.90f, 0.11f, topDz = -0.03f, r = pR * 1.03f, g = pG * 1.03f, b = pB * 1.03f)
+                b.addBox(0f, 1.52f, hoodZ, 1.42f, 0.12f, hoodLen * 0.92f, aR, aG, aB)
+                for (side in listOf(-1f, 1f)) {
+                    val fx = side * 0.96f
+                    b.addTaperedBox(fx, 1.22f, 2.25f, 0.54f, 0.88f, 0.50f, 0.62f, 0.24f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
+                    b.addTaperedBox(fx, 0.88f, 2.74f, 0.54f, 0.34f, 0.52f, 0.38f, 0.36f, topDz = -0.10f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
+                    b.addTaperedBox(fx, 0.88f, 1.72f, 0.54f, 0.34f, 0.52f, 0.38f, 0.36f, topDz = 0.10f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
+                    b.addTaperedBox(fx, 1.08f, 2.86f, 0.36f, 0.22f, 0.32f, 0.18f, 0.20f, r = 0.82f, g = 0.85f, b = 0.88f)
+                    b.addBox(fx, 1.18f, 2.96f, 0.28f, 0.13f, 0.04f, 1.0f, 0.94f, 0.65f)
+                }
+                val grilleZ = hoodZ + hoodLen * 0.5f + 0.04f
+                b.addTaperedBox(0f, 1.10f, grilleZ, 1.28f, 0.14f, 1.14f, 0.12f, 1.02f, r = 0.86f, g = 0.88f, b = 0.92f)
+                b.addTaperedBox(0f, 1.18f, grilleZ + 0.03f, 1.04f, 0.10f, 0.94f, 0.08f, 0.84f, r = 0.22f, g = 0.24f, b = 0.28f)
+                b.addCylinderY(-0.88f, 1.38f, 1.12f, 0.19f, 0.19f, 0.72f, 8, 0.84f, 0.87f, 0.92f)
+                b.addCylinderY(0.88f, 1.38f, 1.12f, 0.19f, 0.19f, 0.72f, 8, 0.84f, 0.87f, 0.92f)
+            }
+            HoodStyle.LONG_NOSE_389 -> {
+                // Peterbild 389: Extra-long stretched hood + external bullet headlight pods
+                val hoodLen = 2.04f
+                val hoodZ = 2.12f
+                b.addTaperedBox(0f, 1.14f, hoodZ, 1.44f, hoodLen, 1.20f, hoodLen * 0.97f, 0.94f, topDz = -0.03f, r = pR, g = pG, b = pB)
+                b.addBox(0f, 2.08f, hoodZ, 0.20f, 0.06f, hoodLen * 0.94f, 0.88f, 0.90f, 0.94f) // Chrome hood spine
+                b.addBox(0f, 1.56f, hoodZ, 1.40f, 0.14f, hoodLen * 0.92f, aR, aG, aB)
+                for (side in listOf(-1f, 1f)) {
+                    val fx = side * 0.96f
+                    b.addTaperedBox(fx, 1.18f, 2.38f, 0.54f, 0.92f, 0.50f, 0.66f, 0.26f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
+                    b.addTaperedBox(fx, 0.86f, 2.86f, 0.54f, 0.34f, 0.52f, 0.38f, 0.36f, topDz = -0.10f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
+                    b.addTaperedBox(fx, 0.86f, 1.86f, 0.54f, 0.34f, 0.52f, 0.38f, 0.36f, topDz = 0.10f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
+                    // Twin floating chrome bullet headlight pods
+                    b.addBox(side * 0.82f, 1.38f, 2.94f, 0.26f, 0.06f, 0.08f, 0.84f, 0.86f, 0.90f)
+                    b.addCylinderZ(side * 0.94f, 1.40f, 2.82f, 3.06f, 0.12f, 8, 0.86f, 0.88f, 0.92f, domedCaps = true)
+                    b.addBox(side * 0.94f, 1.40f, 3.08f, 0.16f, 0.14f, 0.04f, 1.0f, 0.96f, 0.72f)
+                }
+                val grilleZ = hoodZ + hoodLen * 0.5f + 0.04f
+                b.addTaperedBox(0f, 1.12f, grilleZ, 1.30f, 0.14f, 1.18f, 0.12f, 1.06f, r = 0.88f, g = 0.90f, b = 0.94f)
+                b.addBox(0f, 1.65f, grilleZ + 0.04f, 0.96f, 0.86f, 0.05f, 0.24f, 0.26f, 0.30f)
+                b.addCylinderY(-0.88f, 1.38f, 1.10f, 0.21f, 0.21f, 0.76f, 8, 0.86f, 0.89f, 0.93f)
+                b.addCylinderY(0.88f, 1.38f, 1.10f, 0.21f, 0.21f, 0.76f, 8, 0.86f, 0.89f, 0.93f)
+            }
+            HoodStyle.AERO_SLOPED -> {
+                // Freighliner Cascadia: Sleek aero hood, flush LEDs, smooth wrap-around fenders
+                b.addTaperedBox(0f, 1.06f, 2.02f, 2.12f, 1.92f, 1.80f, 1.54f, 0.86f, topDz = -0.24f, r = pR, g = pG, b = pB)
+                b.addTaperedBox(0f, 1.10f, 2.96f, 1.44f, 0.12f, 1.28f, 0.10f, 0.52f, topDz = -0.08f, r = 0.82f, g = 0.85f, b = 0.89f)
+                b.addTaperedBox(0f, 1.16f, 2.99f, 1.22f, 0.08f, 1.08f, 0.06f, 0.40f, topDz = -0.06f, r = 0.16f, g = 0.18f, b = 0.22f)
+                b.addBox(-0.86f, 1.14f, 2.94f, 0.38f, 0.14f, 0.12f, 0.92f, 0.98f, 1.0f)
+                b.addBox(0.86f, 1.14f, 2.94f, 0.38f, 0.14f, 0.12f, 0.92f, 0.98f, 1.0f)
+            }
+            HoodStyle.RETRO_LONESTAR -> {
+                // Internacional Lonestar: Swept Art-Deco slanted chrome waterfall grille + sculpted retro fenders
+                b.addTaperedBox(0f, 1.10f, 1.98f, 1.52f, 1.86f, 1.18f, 1.56f, 0.88f, topDz = -0.16f, r = pR, g = pG, b = pB)
+                b.addTaperedBox(0f, 1.02f, 2.88f, 1.34f, 0.24f, 0.92f, 0.16f, 0.94f, topDz = -0.18f, r = 0.89f, g = 0.91f, b = 0.95f)
+                b.addTaperedBox(0f, 1.12f, 2.94f, 1.04f, 0.12f, 0.74f, 0.08f, 0.78f, topDz = -0.16f, r = 0.20f, g = 0.22f, b = 0.26f)
+                for (side in listOf(-1f, 1f)) {
+                    b.addTaperedBox(side * 0.98f, 1.08f, 2.18f, 0.56f, 1.36f, 0.44f, 0.92f, 0.34f, topDz = -0.06f, r = pR * 0.92f, g = pG * 0.92f, b = pB * 0.92f)
+                    b.addBox(side * 0.96f, 1.16f, 2.90f, 0.28f, 0.20f, 0.08f, 1.0f, 0.95f, 0.72f)
+                }
+            }
+            HoodStyle.CHISELED_MACKO -> {
+                // Macko Anthem: Heavy chiseled off-road stance & dark fender armor
+                b.addTaperedBox(0f, 1.10f, 1.98f, 1.98f, 1.80f, 1.66f, 1.68f, 0.86f, topDz = -0.08f, r = pR, g = pG, b = pB)
+                b.addBox(0f, 1.04f, 2.34f, 2.14f, 0.26f, 1.14f, 0.15f, 0.17f, 0.19f)
+                b.addTaperedBox(0f, 1.14f, 2.92f, 1.48f, 0.14f, 1.36f, 0.12f, 0.76f, topDz = -0.04f, r = 0.84f, g = 0.87f, b = 0.91f)
+                b.addBox(0f, 1.50f, 2.96f, 1.24f, 0.50f, 0.08f, 0.18f, 0.20f, 0.24f)
+                b.addBox(-0.92f, 1.18f, 2.92f, 0.36f, 0.18f, 0.10f, 0.98f, 0.98f, 1.0f)
+                b.addBox(0.92f, 1.18f, 2.92f, 0.36f, 0.18f, 0.10f, 0.98f, 0.98f, 1.0f)
+            }
+        }
+
+        // Day Cab + Sloped Windshield + Visor
+        b.addTaperedBox(0f, 1.18f, 0.48f, 2.28f, 1.38f, 2.16f, 1.22f, 1.72f, topDz = -0.08f, r = pR, g = pG, b = pB)
+        b.addTaperedBox(0f, 2.90f, 0.40f, 2.16f, 1.22f, 1.88f, 0.96f, 0.16f, topDz = -0.08f, r = pR * 1.05f, g = pG * 1.05f, b = pB * 1.05f)
+        b.addTaperedBox(0f, 2.10f, 1.14f, 2.02f, 0.10f, 1.94f, 0.08f, 0.66f, topDz = -0.09f, r = 0.14f, g = 0.23f, b = 0.33f)
+        b.addTaperedBox(0f, 2.76f, 1.14f, 2.16f, 0.24f, 2.10f, 0.18f, 0.16f, topDz = -0.04f, r = 0.84f, g = 0.87f, b = 0.91f)
+        for (lx in listOf(-0.72f, -0.36f, 0f, 0.36f, 0.72f)) {
+            b.addBox(lx, 2.96f, 1.02f, 0.10f, 0.07f, 0.10f, 1.0f, 0.66f, 0.08f)
+        }
+        // Macko off-road roof LED lightbar
+        if (spec.hoodStyle == HoodStyle.CHISELED_MACKO) {
+            b.addBox(0f, 3.12f, 0.96f, 1.56f, 0.12f, 0.14f, 0.18f, 0.20f, 0.22f)
+            b.addBox(0f, 3.12f, 1.04f, 1.44f, 0.08f, 0.04f, 0.98f, 0.98f, 1.0f)
+        }
+
+        // Camarote / Sleeper Silhouette (varied by model!)
+        val sleeperH = when (spec.hoodStyle) {
+            HoodStyle.AERO_SLOPED -> 2.18f
+            HoodStyle.LONG_NOSE_389 -> 1.92f
+            HoodStyle.CHISELED_MACKO -> 1.72f
+            else -> 1.84f
+        }
+        val sleeperLen = if (spec.hoodStyle == HoodStyle.CHISELED_MACKO) 1.56f else 1.82f
+        b.addTaperedBox(0f, 1.08f, -1.04f, 2.34f, sleeperLen, 2.22f, sleeperLen * 0.95f, sleeperH, r = pR, g = pG, b = pB)
+        b.addTaperedBox(0f, 1.08f + sleeperH, -1.04f, 2.22f, sleeperLen * 0.95f, 1.84f, sleeperLen * 0.80f, 0.24f, r = pR * 1.06f, g = pG * 1.06f, b = pB * 1.06f)
+        if (spec.hoodStyle == HoodStyle.AERO_SLOPED || spec.hoodStyle == HoodStyle.LONG_NOSE_389) {
+            // Aerodynamic side cab-extenders & roof wing
+            b.addBox(-1.17f, 2.20f, -1.96f, 0.08f, 2.15f, 0.42f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+            b.addBox(1.17f, 2.20f, -1.96f, 0.08f, 2.15f, 0.42f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+        }
+        b.addBox(0f, 1.72f, -1.04f, 2.35f, 0.20f, sleeperLen - 0.04f, aR, aG, aB)
+        b.addBox(-1.17f, 2.18f, -1.08f, 0.05f, 0.40f, 0.64f, 0.15f, 0.22f, 0.30f)
+        b.addBox(1.17f, 2.18f, -1.08f, 0.05f, 0.40f, 0.64f, 0.15f, 0.22f, 0.30f)
+
+        // West-Coast Chrome Mirrors & Stacks (Cascadia uses clean hidden under-frame exhaust)
+        for (side in listOf(-1f, 1f)) {
+            b.addBox(side * 1.24f, 2.38f, 0.90f, 0.22f, 0.04f, 0.04f, 0.78f, 0.80f, 0.84f)
+            b.addBox(side * 1.24f, 2.02f, 0.90f, 0.22f, 0.04f, 0.04f, 0.78f, 0.80f, 0.84f)
+            b.addTaperedBox(side * 1.35f, 1.98f, 0.92f, 0.12f, 0.18f, 0.10f, 0.16f, 0.48f, r = 0.82f, g = 0.85f, b = 0.90f)
+        }
+        if (spec.hoodStyle != HoodStyle.AERO_SLOPED) {
+            val stackH = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 2.65f else 2.40f
+            for (sx in listOf(-1.18f, 1.18f)) {
+                b.addCylinderY(sx, 1.12f, -0.22f, 0.09f, 0.09f, stackH, 8, 0.84f, 0.86f, 0.90f)
+                b.addTaperedBox(sx, 1.12f + stackH, -0.28f, 0.16f, 0.16f, 0.15f, 0.16f, 0.24f, topDz = -0.10f, r = 0.88f, g = 0.90f, b = 0.94f)
+            }
+        }
+
+        b.addWheelX(-1.10f, 0.52f, 2.25f, 0.30f, 0.52f)
+        b.addWheelX(1.10f, 0.52f, 2.25f, 0.30f, 0.52f)
+        b.addWheelX(-1.08f, 0.52f, -1.85f, 0.42f, 0.52f)
+        b.addWheelX(1.08f, 0.52f, -1.85f, 0.42f, 0.52f)
+        b.addWheelX(-1.08f, 0.52f, -3.15f, 0.42f, 0.52f)
+        b.addWheelX(1.08f, 0.52f, -3.15f, 0.42f, 0.52f)
+        return b.build()
+    }
+
+    /**
+     * 5 distinct low-poly semi-trailers: Dry Van, Reefer, Tanker, Flatbed, and Heavy Lowboy Excavator!
+     */
+    fun buildTrailer(type: TrailerType, livery: TruckPaintLivery): MeshData {
+        val b = LowPolyBuilder()
+        val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
+
+        // Heavy I-beam chassis, landing gear, DOT underride bar & mudflaps
+        val deckY = if (type == TrailerType.LOWBOY) 0.78f else 1.18f
+        b.addBox(0f, deckY, -5.6f, 2.18f, 0.20f, 11.2f, 0.18f, 0.20f, 0.23f)
+        b.addBox(-0.75f, 0.72f, -2.1f, 0.14f, 0.85f, 0.14f, 0.22f, 0.24f, 0.26f)
+        b.addBox(0.75f, 0.72f, -2.1f, 0.14f, 0.85f, 0.14f, 0.22f, 0.24f, 0.26f)
+        b.addBox(0f, 0.74f, -11.30f, 2.34f, 0.18f, 0.14f, 0.82f, 0.84f, 0.88f)
+        b.addBox(-1.04f, 0.56f, -11.02f, 0.54f, 0.52f, 0.05f, 0.10f, 0.11f, 0.13f)
+        b.addBox(1.04f, 0.56f, -11.02f, 0.54f, 0.52f, 0.05f, 0.10f, 0.11f, 0.13f)
+
+        when (type) {
+            TrailerType.DRY_VAN -> {
+                b.addTaperedBox(0f, 1.28f, -5.6f, 2.48f, 11.35f, 2.42f, 11.25f, 2.52f, r = 0.90f, g = 0.91f, b = 0.94f)
+                b.addTaperedBox(0f, 3.80f, -5.6f, 2.42f, 11.25f, 2.14f, 11.05f, 0.18f, r = 0.84f, g = 0.86f, b = 0.90f)
+                for (rz in listOf(-1.2f, -3.4f, -5.6f, -7.8f, -10.0f)) {
+                    b.addBox(0f, 2.54f, rz, 2.50f, 2.42f, 0.08f, 0.82f, 0.84f, 0.88f)
+                    b.addBox(-1.26f, 1.38f, rz, 0.04f, 0.08f, 0.14f, 1.0f, 0.66f, 0.08f)
+                    b.addBox(1.26f, 1.38f, rz, 0.04f, 0.08f, 0.14f, 1.0f, 0.66f, 0.08f)
+                }
+                b.addTaperedBox(-1.18f, 0.72f, -5.6f, 0.08f, 5.4f, 0.08f, 5.9f, 0.56f, r = 0.20f, g = 0.22f, b = 0.26f)
+                b.addTaperedBox(1.18f, 0.72f, -5.6f, 0.08f, 5.4f, 0.08f, 5.9f, 0.56f, r = 0.20f, g = 0.22f, b = 0.26f)
+                b.addBox(0f, 2.12f, -5.6f, 2.51f, 0.30f, 11.2f, aR, aG, aB)
+                b.addBox(0f, 2.52f, -11.28f, 2.24f, 2.32f, 0.05f, 0.82f, 0.84f, 0.87f)
+                b.addBox(-0.32f, 2.52f, -11.31f, 0.05f, 2.22f, 0.04f, 0.52f, 0.55f, 0.60f)
+                b.addBox(0.32f, 2.52f, -11.31f, 0.05f, 2.22f, 0.04f, 0.52f, 0.55f, 0.60f)
+                b.addBox(-0.92f, 1.32f, -11.32f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.92f, 1.32f, -11.32f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0f, 3.74f, -11.26f, 0.56f, 0.08f, 0.06f, 0.96f, 0.16f, 0.14f)
+            }
+            TrailerType.REEFER -> {
+                // Smooth white insulated box + front refrigeration condenser unit + ice-blue graphics
+                b.addTaperedBox(0f, 1.28f, -5.82f, 2.50f, 10.90f, 2.44f, 10.80f, 2.58f, r = 0.96f, g = 0.97f, b = 0.99f)
+                b.addTaperedBox(0f, 3.86f, -5.82f, 2.44f, 10.80f, 2.20f, 10.65f, 0.16f, r = 0.92f, g = 0.94f, b = 0.98f)
+                // Front Thermo-King Refrigeration Unit
+                b.addTaperedBox(0f, 2.25f, -0.10f, 1.62f, 0.55f, 1.50f, 0.48f, 1.48f, r = 0.86f, g = 0.89f, b = 0.93f)
+                b.addBox(0f, 3.12f, 0.18f, 1.20f, 0.52f, 0.06f, 0.16f, 0.19f, 0.24f) // Grille vents
+                b.addBox(-0.62f, 2.55f, 0.18f, 0.12f, 0.12f, 0.04f, 0.12f, 0.95f, 0.42f) // Green status light
+                b.addBox(0f, 2.35f, -5.82f, 2.52f, 0.28f, 10.7f, 0.14f, 0.66f, 0.92f) // Ice-blue stripe
+                b.addBox(0f, 2.52f, -11.28f, 2.26f, 2.34f, 0.05f, 0.90f, 0.92f, 0.95f)
+                b.addBox(-0.92f, 1.32f, -11.32f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.92f, 1.32f, -11.32f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+            }
+            TrailerType.TANKER -> {
+                b.addCylinderZ(0f, 2.40f, -10.95f, -0.35f, 1.12f, 24, 0.88f, 0.90f, 0.94f, domedCaps = true)
+                for (bz in listOf(-1.6f, -4.3f, -7.0f, -9.7f)) {
+                    b.addCylinderZ(0f, 2.40f, bz - 0.12f, bz + 0.12f, 1.16f, 24, 0.72f, 0.76f, 0.80f)
+                }
+                b.addBox(0f, 1.65f, -5.6f, 2.24f, 0.18f, 10.6f, aR, aG, aB)
+                b.addBox(0f, 3.56f, -5.6f, 0.68f, 0.08f, 9.4f, 0.42f, 0.45f, 0.48f)
+                for (hatchZ in listOf(-2.4f, -5.6f, -8.8f)) {
+                    b.addCylinderY(0f, 3.52f, hatchZ, 0.28f, 0.26f, 0.16f, 16, 0.76f, 0.79f, 0.84f)
+                }
+                b.addBox(-0.22f, 2.25f, -11.24f, 0.05f, 2.40f, 0.05f, 0.72f, 0.75f, 0.80f)
+                b.addBox(0.22f, 2.25f, -11.24f, 0.05f, 2.40f, 0.05f, 0.72f, 0.75f, 0.80f)
+                b.addBox(0f, 1.45f, -11.22f, 0.36f, 0.36f, 0.04f, 0.96f, 0.35f, 0.10f)
+                b.addBox(-0.92f, 1.24f, -11.24f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.92f, 1.24f, -11.24f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+            }
+            TrailerType.FLATBED -> {
+                b.addBox(0f, 1.32f, -5.6f, 2.48f, 0.20f, 11.4f, 0.38f, 0.27f, 0.17f)
+                b.addBox(0f, 2.18f, -0.30f, 2.38f, 1.55f, 0.14f, 0.24f, 0.26f, 0.30f)
+                b.addCylinderZ(-0.64f, 1.86f, -6.6f, -1.7f, 0.44f, 10, 0.46f, 0.50f, 0.56f)
+                b.addCylinderZ(0.64f, 1.86f, -6.6f, -1.7f, 0.44f, 10, 0.46f, 0.50f, 0.56f)
+                for (sz in listOf(-2.6f, -4.2f, -5.8f)) {
+                    b.addBox(0f, 1.92f, sz, 2.36f, 0.96f, 0.10f, 0.96f, 0.48f, 0.08f)
+                }
+                b.addTaperedBox(0f, 1.44f, -9.1f, 1.96f, 2.6f, 1.84f, 2.3f, 0.85f, r = 0.94f, g = 0.68f, b = 0.10f)
+                b.addTaperedBox(0f, 2.29f, -8.9f, 1.36f, 1.4f, 1.18f, 1.1f, 0.80f, r = 0.20f, g = 0.24f, b = 0.30f)
+                b.addTaperedBox(0.55f, 2.10f, -7.8f, 0.26f, 1.6f, 0.22f, 1.2f, 0.95f, topDz = 0.35f, r = 0.94f, g = 0.68f, b = 0.10f)
+                b.addBox(-0.92f, 1.22f, -11.30f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.92f, 1.22f, -11.30f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+            }
+            TrailerType.LOWBOY -> {
+                // Gooseneck step-down heavy-haul bed + Caterpillar yellow excavator + oversize flags
+                b.addBox(0f, 1.38f, -1.0f, 2.40f, 0.22f, 2.2f, 0.24f, 0.26f, 0.30f) // Gooseneck
+                b.addBox(0f, 0.94f, -6.2f, 2.64f, 0.20f, 8.2f, 0.22f, 0.24f, 0.28f) // Wide drop-deck
+                b.addBox(0f, 1.12f, -10.4f, 2.52f, 0.34f, 1.8f, 0.22f, 0.24f, 0.28f) // Rear bridge
+                // Excavator Tracks & House
+                b.addBox(-0.88f, 1.26f, -5.8f, 0.56f, 0.48f, 3.8f, 0.15f, 0.16f, 0.18f)
+                b.addBox(0.88f, 1.26f, -5.8f, 0.56f, 0.48f, 3.8f, 0.15f, 0.16f, 0.18f)
+                b.addTaperedBox(0f, 1.50f, -6.2f, 2.12f, 2.9f, 2.02f, 2.6f, 1.05f, r = 0.96f, g = 0.72f, b = 0.08f)
+                b.addTaperedBox(0.45f, 2.55f, -5.6f, 1.05f, 1.35f, 0.92f, 1.10f, 1.05f, r = 0.16f, g = 0.20f, b = 0.26f) // Cab
+                // Articulated Boom & Bucket reaching forward
+                b.addTaperedBox(-0.32f, 2.25f, -4.3f, 0.36f, 2.8f, 0.30f, 2.2f, 1.35f, topDz = 0.95f, r = 0.96f, g = 0.72f, b = 0.08f)
+                b.addTaperedBox(-0.32f, 2.00f, -2.5f, 0.32f, 0.95f, 0.28f, 0.65f, 1.45f, topDz = -0.35f, r = 0.96f, g = 0.72f, b = 0.08f)
+                b.addTaperedBox(-0.32f, 1.18f, -2.8f, 0.88f, 0.88f, 0.82f, 0.68f, 0.74f, r = 0.20f, g = 0.22f, b = 0.25f) // Bucket
+                // Red Oversize Flags & Taillights
+                b.addBox(-1.26f, 1.35f, -10.8f, 0.24f, 0.22f, 0.04f, 0.96f, 0.18f, 0.12f)
+                b.addBox(1.26f, 1.35f, -10.8f, 0.24f, 0.22f, 0.04f, 0.96f, 0.18f, 0.12f)
+                b.addBox(-0.92f, 1.06f, -11.30f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.92f, 1.06f, -11.30f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+            }
+        }
+
+        b.addWheelX(-1.08f, 0.52f, -9.1f, 0.42f, 0.52f)
+        b.addWheelX(1.08f, 0.52f, -9.1f, 0.42f, 0.52f)
+        b.addWheelX(-1.08f, 0.52f, -10.35f, 0.42f, 0.52f)
+        b.addWheelX(1.08f, 0.52f, -10.35f, 0.42f, 0.52f)
+        return b.build()
+    }
+
+    /**
+     * Detailed 3D Cab Interior with unobstructed circular Speedometer & Tachometer gauge faces + Camarote sleeper.
+     */
+    fun buildCabInteriorAndSleeper(livery: TruckPaintLivery): MeshData {
+        val b = LowPolyBuilder()
+        val pR = livery.rgbPrimary[0]; val pG = livery.rgbPrimary[1]; val pB = livery.rgbPrimary[2]
+        val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
+
+        // Cabin floor & acoustic mat
+        b.addBox(0f, 1.42f, -0.35f, 2.24f, 0.10f, 3.30f, 0.13f, 0.14f, 0.17f)
+        // Sculpted headliner & overhead CB radio console shelf
+        b.addTaperedBox(0f, 2.92f, -0.35f, 2.24f, 3.30f, 1.98f, 3.10f, 0.12f, r = 0.24f, g = 0.25f, b = 0.28f)
+        b.addTaperedBox(0f, 2.75f, 0.88f, 1.78f, 0.42f, 1.92f, 0.46f, 0.16f, r = 0.15f, g = 0.17f, b = 0.20f)
+        b.addBox(0.32f, 2.80f, 0.90f, 0.44f, 0.11f, 0.20f, 0.10f, 0.11f, 0.13f)
+        b.addBox(0.32f, 2.80f, 0.79f, 0.24f, 0.04f, 0.02f, 0.12f, 0.88f, 0.45f)
+        b.addBox(0.48f, 2.86f, 1.04f, 0.38f, 0.03f, 0.18f, 0.14f, 0.15f, 0.18f)
+        b.addBox(-0.48f, 2.86f, 1.04f, 0.38f, 0.03f, 0.18f, 0.14f, 0.15f, 0.18f)
+
+        // Right passenger door
+        b.addBox(-1.10f, 1.78f, 0.44f, 0.08f, 0.72f, 1.48f, 0.20f, 0.22f, 0.25f)
+        b.addBox(-1.02f, 1.92f, 0.44f, 0.12f, 0.10f, 0.75f, 0.30f, 0.26f, 0.22f)
+        b.addBox(-1.09f, 2.48f, 0.44f, 0.06f, 0.08f, 1.42f, pR * 0.82f, pG * 0.82f, pB * 0.82f)
+
+        // Slim A-pillars & grab bar
+        b.addTaperedBox(-1.06f, 2.08f, 1.15f, 0.09f, 0.09f, 0.09f, 0.08f, 0.86f, topDz = -0.09f, r = pR * 0.78f, g = pG * 0.78f, b = pB * 0.78f)
+        b.addTaperedBox(1.06f, 2.08f, 1.15f, 0.09f, 0.09f, 0.09f, 0.08f, 0.86f, topDz = -0.09f, r = pR * 0.78f, g = pG * 0.78f, b = pB * 0.78f)
+        b.addCylinderY(0.99f, 2.12f, 1.04f, 0.016f, 0.016f, 0.42f, 6, 0.82f, 0.85f, 0.89f)
+        b.addTaperedBox(0f, 2.08f, 1.16f, 0.05f, 0.07f, 0.05f, 0.06f, 0.86f, topDz = -0.09f, r = 0.18f, g = 0.19f, b = 0.22f)
+
+        // Elevated Sculpted Semi-Truck Dashboard Binnacle (unobstructed directly above wheel at y=2.21, z=0.89!)
+        b.addTaperedBox(0f, 1.56f, 1.10f, 2.12f, 0.46f, 2.08f, 0.40f, 0.72f, topDz = 0.04f, r = 0.15f, g = 0.16f, b = 0.19f)
+        b.addTaperedBox(0.47f, 2.26f, 0.96f, 0.74f, 0.24f, 0.68f, 0.20f, 0.07f, r = 0.11f, g = 0.12f, b = 0.15f) // Gauge hood pad
+        // Woodgrain / brushed aluminum driver instrument panel
+        b.addTaperedBox(0.47f, 2.07f, 0.90f, 0.70f, 0.07f, 0.66f, 0.06f, 0.25f, topDz = 0.02f, r = 0.34f, g = 0.18f, b = 0.09f)
+
+        // 3D Speedometer Dial (x=0.615, y=2.21, z=0.885) & Tachometer Dial (x=0.355, y=2.21, z=0.885)
+        addInteriorGaugeDial(b, cx = 0.615f, cy = 2.21f, z = 0.880f, radius = 0.076f, isTach = false)
+        addInteriorGaugeDial(b, cx = 0.355f, cy = 2.21f, z = 0.880f, radius = 0.076f, isTach = true)
+        // Auxiliary PSI & Oil Temp mini dials
+        b.addBox(0.20f, 2.15f, 0.875f, 0.055f, 0.055f, 0.02f, 0.16f, 0.88f, 0.54f)
+        b.addBox(0.75f, 2.15f, 0.875f, 0.055f, 0.055f, 0.02f, 0.96f, 0.68f, 0.12f)
+
+        // Center angled switch & air brake valve panel
+        b.addBox(-0.10f, 2.12f, 0.91f, 0.34f, 0.22f, 0.08f, 0.12f, 0.13f, 0.15f)
+        b.addBox(-0.03f, 2.12f, 0.86f, 0.052f, 0.052f, 0.05f, 0.96f, 0.80f, 0.10f)
+        b.addBox(-0.15f, 2.12f, 0.86f, 0.052f, 0.052f, 0.05f, 0.92f, 0.18f, 0.18f)
+
+        // Aligned Steering Column connecting dash to wheel hub (0.48, 2.11, 0.62)
+        b.addTaperedBox(0.48f, 1.98f, 0.80f, 0.10f, 0.32f, 0.08f, 0.26f, 0.16f, topDz = -0.14f, r = 0.14f, g = 0.15f, b = 0.18f)
+
+        // Compact Center Transmission Tunnel & Shifter Boot at z = 0.45
+        b.addTaperedBox(0.04f, 1.46f, 0.45f, 0.26f, 0.36f, 0.22f, 0.30f, 0.07f, r = 0.12f, g = 0.13f, b = 0.16f)
+        b.addTaperedBox(0.04f, 1.53f, 0.45f, 0.16f, 0.16f, 0.09f, 0.09f, 0.07f, r = 0.08f, g = 0.09f, b = 0.10f)
+
+        // High-back Air-Ride Leather Seats
+        for (sx in listOf(0.52f, -0.52f)) {
+            b.addTaperedBox(sx, 1.65f, 0.28f, 0.50f, 0.52f, 0.46f, 0.48f, 0.14f, r = 0.23f, g = 0.20f, b = 0.19f)
+            b.addTaperedBox(sx, 1.78f, 0.06f, 0.46f, 0.14f, 0.42f, 0.11f, 0.56f, topDz = -0.05f, r = 0.23f, g = 0.20f, b = 0.19f)
+            b.addTaperedBox(sx, 2.34f, 0.01f, 0.28f, 0.11f, 0.24f, 0.09f, 0.18f, r = 0.28f, g = 0.24f, b = 0.22f)
+        }
+
+        // Visible sculpted exterior hood & mirror housing brackets
+        b.addTaperedBox(0f, 1.78f, 1.85f, 1.44f, 1.46f, 1.16f, 1.38f, 0.16f, topDz = -0.03f, r = pR, g = pG, b = pB)
+        b.addBox(0f, 1.94f, 1.85f, 0.14f, 0.03f, 1.25f, aR, aG, aB)
+        b.addCylinderY(-0.74f, 1.72f, 1.94f, 0.02f, 0.02f, 0.24f, 6, 0.80f, 0.83f, 0.88f)
+        b.addBox(-0.74f, 1.98f, 1.97f, 0.22f, 0.22f, 0.04f, 0.80f, 0.83f, 0.88f)
+        b.addBox(-0.20f, 2.74f, 1.06f, 0.36f, 0.17f, 0.04f, 0.16f, 0.18f, 0.22f)
+        b.addBox(1.06f, 2.38f, 1.05f, 0.04f, 0.04f, 0.14f, 0.78f, 0.80f, 0.84f)
+        b.addBox(-1.06f, 2.38f, 1.05f, 0.04f, 0.04f, 0.14f, 0.78f, 0.80f, 0.84f)
+
+        // Sleeper Berth / Camarote
+        b.addBox(-1.12f, 2.18f, -1.10f, 0.08f, 1.48f, 1.76f, 0.24f, 0.22f, 0.20f)
+        b.addBox(1.12f, 2.18f, -1.10f, 0.08f, 1.48f, 1.76f, 0.24f, 0.22f, 0.20f)
+        b.addBox(0f, 2.18f, -1.96f, 2.24f, 1.48f, 0.08f, 0.22f, 0.20f, 0.18f)
+        b.addBox(0f, 2.38f, -1.91f, 0.90f, 0.44f, 0.03f, 0.16f, 0.24f, 0.34f)
+        b.addBox(0f, 1.62f, -1.35f, 2.10f, 0.24f, 1.05f, 0.34f, 0.20f, 0.12f)
+        b.addTaperedBox(0f, 1.72f, -1.35f, 2.04f, 0.98f, 1.98f, 0.94f, 0.16f, r = 0.84f, g = 0.80f, b = 0.72f)
+        b.addTaperedBox(0.18f, 1.79f, -1.35f, 1.38f, 0.96f, 1.32f, 0.92f, 0.12f, r = 0.68f, g = 0.22f, b = 0.16f)
+        b.addTaperedBox(-0.78f, 1.86f, -1.35f, 0.38f, 0.64f, 0.30f, 0.54f, 0.12f, r = 0.95f, g = 0.95f, b = 0.96f)
+        b.addTaperedBox(0f, 2.57f, -1.68f, 1.98f, 0.40f, 2.08f, 0.46f, 0.34f, r = 0.34f, g = 0.20f, b = 0.11f)
+        b.addBox(0f, 2.86f, -1.25f, 0.26f, 0.06f, 0.26f, 1.0f, 0.78f, 0.32f)
+        b.addTaperedBox(-0.98f, 1.54f, -0.25f, 0.26f, 0.14f, 0.20f, 0.12f, 1.36f, r = 0.52f, g = 0.16f, b = 0.14f)
+        b.addTaperedBox(0.98f, 1.54f, -0.25f, 0.26f, 0.14f, 0.20f, 0.12f, 1.36f, r = 0.52f, g = 0.16f, b = 0.14f)
+        return b.build()
+    }
+
+    private fun addInteriorGaugeDial(
+        b: LowPolyBuilder,
+        cx: Float,
+        cy: Float,
+        z: Float,
+        radius: Float,
+        isTach: Boolean
+    ) {
+        // Chrome bezel ring & dark matte dial background
+        b.addCylinderZ(cx, cy, z - 0.005f, z + 0.015f, radius, 14, 0.84f, 0.87f, 0.92f)
+        b.addCylinderZ(cx, cy, z - 0.009f, z - 0.003f, radius * 0.88f, 14, 0.04f, 0.09f, 0.15f)
+        // 11 3D illuminated tick markers from -135 deg (0) clockwise to +135 deg (max)
+        for (i in 0..10) {
+            val frac = i / 10f
+            val deg = -135f + frac * 270f
+            val rad = Math.toRadians(deg.toDouble()).toFloat()
+            val dirX = -sin(rad)
+            val dirY = cos(rad)
+            val tx = cx + dirX * (radius * 0.72f)
+            val ty = cy + dirY * (radius * 0.72f)
+            val tickR: Float
+            val tickG: Float
+            val tickB: Float
+            when {
+                frac >= 0.80f -> { tickR = 0.98f; tickG = 0.18f; tickB = 0.16f } // Redline
+                isTach && frac in 0.44f..0.68f -> { tickR = 0.16f; tickG = 0.92f; tickB = 0.44f } // Eco green
+                else -> { tickR = 0.94f; tickG = 0.96f; tickB = 1.0f }
+            }
+            b.addBox(tx, ty, z - 0.011f, 0.009f, 0.009f, 0.004f, tickR, tickG, tickB)
+        }
+    }
+
+    /**
+     * Separate glowing 3D pointer needle rotated around Z pivot (0,0,0) inside speedometer & tachometer.
+     */
+    fun buildGaugeNeedleMesh(r: Float, g: Float, bl: Float): MeshData {
+        val b = LowPolyBuilder()
+        // Needle points straight UP (+Y) at 0 degrees; +Z rotation swings clockwise from driver FOV!
+        b.addBox(0f, 0.024f, 0f, 0.0065f, 0.052f, 0.004f, r, g, bl)
+        b.addCylinderZ(0f, 0f, -0.003f, 0.003f, 0.010f, 8, 0.86f, 0.88f, 0.92f)
+        return b.build()
+    }
+
+    /**
+     * Separate articulated driver's side door (hinged at origin (0,0,0) = (1.10, 1.42, 1.10) in cab space).
+     */
+    fun buildCabDoorMesh(livery: TruckPaintLivery): MeshData {
+        val b = LowPolyBuilder()
+        val pR = livery.rgbPrimary[0]; val pG = livery.rgbPrimary[1]; val pB = livery.rgbPrimary[2]
+        b.addBox(0f, 0.38f, -0.69f, 0.09f, 0.74f, 1.34f, 0.21f, 0.23f, 0.26f)
+        b.addBox(0.045f, 0.38f, -0.69f, 0.03f, 0.74f, 1.34f, pR, pG, pB)
+        b.addBox(-0.06f, 0.48f, -0.68f, 0.10f, 0.09f, 0.68f, 0.30f, 0.26f, 0.22f)
+        b.addBox(-0.04f, 0.66f, -0.92f, 0.04f, 0.06f, 0.14f, 0.84f, 0.86f, 0.90f)
+        b.addBox(0.07f, 0.52f, -1.06f, 0.03f, 0.07f, 0.18f, 0.84f, 0.86f, 0.90f)
+        b.addBox(0.01f, 1.06f, -0.05f, 0.07f, 0.66f, 0.08f, pR * 0.85f, pG * 0.85f, pB * 0.85f)
+        b.addBox(0.01f, 1.06f, -1.32f, 0.07f, 0.66f, 0.08f, pR * 0.85f, pG * 0.85f, pB * 0.85f)
+        b.addBox(0.01f, 1.38f, -0.68f, 0.07f, 0.07f, 1.34f, pR * 0.88f, pG * 0.88f, pB * 0.88f)
+        return b.build()
+    }
+
+    fun buildShowroomTurntableMesh(): MeshData {
+        val b = LowPolyBuilder()
+        b.addCylinderY(0f, -0.26f, -1.8f, 9.6f, 9.4f, 0.24f, 48, 0.13f, 0.15f, 0.19f)
+        b.addCylinderY(0f, -0.02f, -1.8f, 9.2f, 9.1f, 0.03f, 48, 0.24f, 0.27f, 0.32f)
+        b.addCylinderY(0f, 0.005f, -1.8f, 9.35f, 9.35f, 0.02f, 48, 0.95f, 0.62f, 0.08f)
+        return b.build()
+    }
+
+    fun buildGearShifterMesh(): MeshData {
+        val b = LowPolyBuilder()
+        b.addCylinderY(0f, 0f, 0f, 0.018f, 0.015f, 0.40f, 8, 0.86f, 0.89f, 0.93f)
+        b.addTaperedBox(0f, 0.39f, 0f, 0.050f, 0.050f, 0.072f, 0.072f, 0.082f, r = 0.13f, g = 0.14f, b = 0.16f)
+        b.addBox(-0.024f, 0.435f, 0f, 0.022f, 0.044f, 0.044f, 0.88f, 0.20f, 0.16f)
+        b.addBox(0f, 0.475f, 0f, 0.046f, 0.012f, 0.046f, 0.95f, 0.68f, 0.12f)
+        return b.build()
+    }
+
+    fun buildLightQuadMesh(r: Float, g: Float, bl: Float): MeshData {
+        val b = LowPolyBuilder()
+        b.addBox(0f, 0f, 0f, 0.28f, 0.15f, 0.05f, r, g, bl)
+        return b.build()
+    }
+
+    /**
+     * Full 3D toroidal steering wheel with V-dropped lower spokes so 3D dash gauges above remain 100% clear!
+     */
+    fun buildSteeringWheelMesh(): MeshData {
+        val b = LowPolyBuilder()
+        val majorR = 0.185f
+        val minorR = 0.020f
+        val ringSides = 32
+        val tubeSides = 12
+        val rStep = (2.0 * Math.PI / ringSides).toFloat()
+        val tStep = (2.0 * Math.PI / tubeSides).toFloat()
+
+        for (i in 0 until ringSides) {
+            val a0 = i * rStep
+            val a1 = (i + 1) * rStep
+            val ca0 = cos(a0); val sa0 = sin(a0)
+            val ca1 = cos(a1); val sa1 = sin(a1)
+            val isTopMarker = (a0 > 1.38f && a0 < 1.76f)
+            val rimR = if (isTopMarker) 0.95f else 0.13f
+            val rimG = if (isTopMarker) 0.62f else 0.14f
+            val rimB = if (isTopMarker) 0.10f else 0.17f
+
+            for (j in 0 until tubeSides) {
+                val t0 = j * tStep
+                val t1 = (j + 1) * tStep
+                val ct0 = cos(t0); val st0 = sin(t0)
+                val ct1 = cos(t1); val st1 = sin(t1)
+
+                val r00 = majorR + ct0 * minorR; val z00 = st0 * minorR
+                val r01 = majorR + ct1 * minorR; val z01 = st1 * minorR
+
+                val x00 = ca0 * r00; val y00 = sa0 * r00
+                val x10 = ca1 * r00; val y10 = sa1 * r00
+                val x11 = ca1 * r01; val y11 = sa1 * r01
+                val x01 = ca0 * r01; val y01 = sa0 * r01
+
+                b.addSmoothQuad(
+                    x00, y00, z00, ca0 * ct0, sa0 * ct0, st0, rimR, rimG, rimB,
+                    x10, y10, z00, ca1 * ct0, sa1 * ct0, st0, rimR, rimG, rimB,
+                    x11, y11, z01, ca1 * ct1, sa1 * ct1, st1, rimR, rimG, rimB,
+                    x01, y01, z01, ca0 * ct1, sa0 * ct1, st1, rimR, rimG, rimB
+                )
+            }
+        }
+
+        // Open-top Y/V brushed aluminum spokes + center horn cap
+        b.addTaperedBox(-majorR * 0.45f, -0.042f, 0.012f, majorR * 0.85f, 0.018f, majorR * 0.85f, 0.018f, 0.028f, topDx = 0.03f, r = 0.78f, g = 0.81f, b = 0.86f)
+        b.addTaperedBox(majorR * 0.45f, -0.042f, 0.012f, majorR * 0.85f, 0.018f, majorR * 0.85f, 0.018f, 0.028f, topDx = -0.03f, r = 0.78f, g = 0.81f, b = 0.86f)
+        b.addBox(0f, -majorR * 0.46f, 0.012f, 0.038f, majorR * 0.84f, 0.018f, 0.78f, 0.81f, 0.86f)
+        b.addCylinderZ(0f, 0f, -0.018f, 0.034f, 0.054f, 12, 0.14f, 0.15f, 0.18f, domedCaps = true)
+        b.addCylinderZ(0f, 0f, -0.028f, -0.016f, 0.022f, 10, 0.96f, 0.64f, 0.10f, domedCaps = false)
+        return b.build()
+    }
+
+    fun buildWiperMesh(): MeshData {
+        val b = LowPolyBuilder()
+        b.addBox(0f, 0.26f, 0f, 0.025f, 0.52f, 0.02f, 0.10f, 0.10f, 0.12f)
+        return b.build()
+    }
+
+    fun buildPropMeshes(): Map<PropKind, MeshData> {
+        val map = HashMap<PropKind, MeshData>()
+
+        run {
+            val b = LowPolyBuilder()
+            b.addCylinderY(0f, 0f, 0f, 0.30f, 0.22f, 4.3f, 12, 0.22f, 0.54f, 0.22f)
+            b.addSmoothEllipsoid(0f, 4.3f, 0f, 0.22f, 0.28f, 0.22f, 10, 5, 0.25f, 0.58f, 0.25f, 0.18f, 0.45f, 0.18f)
+            b.addSmoothEllipsoid(-0.54f, 2.25f, 0f, 0.42f, 0.20f, 0.20f, 10, 5, 0.23f, 0.56f, 0.23f, 0.18f, 0.44f, 0.18f)
+            b.addCylinderY(-0.80f, 2.25f, 0f, 0.19f, 0.14f, 1.45f, 10, 0.22f, 0.54f, 0.22f)
+            b.addSmoothEllipsoid(-0.80f, 3.70f, 0f, 0.14f, 0.20f, 0.14f, 8, 4, 0.25f, 0.58f, 0.25f, 0.18f, 0.45f, 0.18f)
+            b.addSmoothEllipsoid(0.50f, 1.78f, 0f, 0.40f, 0.19f, 0.19f, 10, 5, 0.23f, 0.56f, 0.23f, 0.18f, 0.44f, 0.18f)
+            b.addCylinderY(0.76f, 1.78f, 0f, 0.18f, 0.13f, 1.25f, 10, 0.22f, 0.54f, 0.22f)
+            b.addSmoothEllipsoid(0.76f, 3.03f, 0f, 0.13f, 0.18f, 0.13f, 8, 4, 0.25f, 0.58f, 0.25f, 0.18f, 0.45f, 0.18f)
+            map[PropKind.CACTUS_SAGUARO] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addSmoothEllipsoid(0f, 0.55f, 0f, 0.34f, 0.52f, 0.13f, 10, 6, 0.28f, 0.62f, 0.28f, 0.18f, 0.44f, 0.18f)
+            b.addSmoothEllipsoid(-0.34f, 1.02f, 0.05f, 0.24f, 0.38f, 0.11f, 8, 5, 0.30f, 0.64f, 0.30f, 0.18f, 0.46f, 0.18f)
+            b.addSmoothEllipsoid(0.32f, 1.08f, -0.04f, 0.22f, 0.36f, 0.11f, 8, 5, 0.26f, 0.58f, 0.26f, 0.17f, 0.42f, 0.17f)
+            map[PropKind.CACTUS_NOPAL] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addCylinderY(0f, 0f, 0f, 0.26f, 0.16f, 1.9f, 12, 0.38f, 0.24f, 0.13f)
+            b.addCylinderY(0f, 1.4f, 0f, 1.90f, 0.24f, 2.5f, 14, 0.11f, 0.36f, 0.16f)
+            b.addCylinderY(0f, 2.7f, 0f, 1.50f, 0.18f, 2.3f, 14, 0.14f, 0.44f, 0.19f)
+            b.addCylinderY(0f, 3.9f, 0f, 1.06f, 0.10f, 2.1f, 14, 0.17f, 0.50f, 0.22f)
+            b.addSmoothEllipsoid(0f, 6.0f, 0f, 0.22f, 0.55f, 0.22f, 8, 4, 0.20f, 0.56f, 0.24f, 0.14f, 0.42f, 0.18f)
+            map[PropKind.PINE_TREE] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addCylinderY(0f, 0f, 0f, 0.26f, 0.15f, 5.4f, 12, 0.46f, 0.34f, 0.21f)
+            for (i in 0 until 8) {
+                val ang = i * (2f * Math.PI.toFloat() / 8f)
+                val fx = cos(ang) * 1.10f
+                val fz = sin(ang) * 1.10f
+                val f2x = cos(ang) * 2.05f
+                val f2z = sin(ang) * 2.05f
+                b.addSmoothEllipsoid(fx, 5.25f, fz, 1.15f, 0.16f, 0.34f, 8, 4, 0.18f, 0.62f, 0.23f, 0.10f, 0.40f, 0.14f)
+                b.addSmoothEllipsoid(f2x, 4.78f, f2z, 0.68f, 0.12f, 0.26f, 8, 4, 0.16f, 0.58f, 0.21f, 0.09f, 0.38f, 0.13f)
+            }
+            map[PropKind.PALM_TREE] = b.build()
+        }
+
+        // Smooth weathered terracotta desert mesa / sandstone outcrop
+        run {
+            val b = LowPolyBuilder()
+            b.addMountainPeak(0f, 0f, 0f, 4.8f, 4.2f, 16, 0.66f, 0.34f, 0.21f, 0.86f, 0.50f, 0.28f)
+            b.addSmoothEllipsoid(2.6f, 1.1f, 1.4f, 2.2f, 1.3f, 1.9f, 10, 5, 0.78f, 0.44f, 0.26f, 0.54f, 0.28f, 0.18f)
+            map[PropKind.ROCK_MESA] = b.build()
+        }
+
+        // Smooth multi-ring Sierra Madre peaks & canyon massifs
+        run {
+            val b = LowPolyBuilder()
+            b.addMountainPeak(0f, 0f, 0f, 24f, 28f, 20, 0.54f, 0.32f, 0.22f, 0.82f, 0.54f, 0.38f)
+            b.addMountainPeak(15f, 0f, 10f, 19f, 22f, 18, 0.50f, 0.30f, 0.22f, 0.76f, 0.49f, 0.35f)
+            b.addMountainPeak(-14f, 0f, -8f, 17f, 18f, 16, 0.58f, 0.34f, 0.24f, 0.84f, 0.56f, 0.39f)
+            map[PropKind.MOUNTAIN_PEAK] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addCylinderY(0f, 0f, 0f, 0.10f, 0.10f, 3.6f, 5, 0.70f, 0.72f, 0.76f)
+            b.addBox(0f, 3.4f, 0f, 2.8f, 1.15f, 0.12f, 0.06f, 0.48f, 0.28f)
+            b.addBox(0f, 3.4f, -0.07f, 2.4f, 0.22f, 0.02f, 0.94f, 0.94f, 0.96f)
+            map[PropKind.HIGHWAY_SIGN] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addTaperedBox(-7.4f, 0f, 0f, 1.3f, 3.8f, 1.1f, 3.4f, 5.6f, r = 0.85f, g = 0.85f, b = 0.88f)
+            b.addTaperedBox(0f, 0f, 0f, 1.3f, 3.6f, 1.1f, 3.2f, 4.4f, r = 0.85f, g = 0.85f, b = 0.88f)
+            b.addTaperedBox(7.4f, 0f, 0f, 1.3f, 3.8f, 1.1f, 3.4f, 5.6f, r = 0.85f, g = 0.85f, b = 0.88f)
+            b.addTaperedBox(0f, 4.9f, 0f, 17.6f, 4.7f, 16.8f, 4.2f, 1.15f, r = 0.08f, g = 0.48f, b = 0.30f)
+            b.addBox(0f, 5.5f, 0f, 17.5f, 0.26f, 4.7f, 0.96f, 0.65f, 0.10f)
+            map[PropKind.TOLL_BOOTH] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addBox(0f, 1.8f, 0f, 6.2f, 3.6f, 5.2f, 0.92f, 0.68f, 0.40f)
+            b.addBox(0f, 0.38f, 0f, 6.32f, 0.76f, 5.32f, 0.72f, 0.28f, 0.19f)
+            b.addTaperedBox(0f, 3.6f, 0f, 6.7f, 5.7f, 6.2f, 5.2f, 0.38f, r = 0.68f, g = 0.27f, b = 0.17f)
+            b.addBox(0f, 1.15f, 2.63f, 1.15f, 2.15f, 0.08f, 0.34f, 0.20f, 0.11f)
+            b.addBox(-1.85f, 1.95f, 2.63f, 1.05f, 0.95f, 0.08f, 0.18f, 0.28f, 0.38f)
+            b.addBox(1.85f, 1.95f, 2.63f, 1.05f, 0.95f, 0.08f, 0.18f, 0.28f, 0.38f)
+            b.addCylinderY(1.6f, 3.98f, -1.0f, 0.55f, 0.55f, 1.05f, 6, 0.15f, 0.16f, 0.18f)
+            map[PropKind.MEXICAN_HOUSE] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addBox(0f, 2.1f, 0f, 9.0f, 4.2f, 6.4f, 0.80f, 0.58f, 0.38f)
+            b.addTaperedBox(0f, 4.2f, 0f, 9.6f, 6.9f, 1.2f, 6.6f, 2.1f, r = 0.66f, g = 0.25f, b = 0.16f)
+            b.addBox(0f, 1.55f, 3.24f, 2.8f, 3.1f, 0.10f, 0.36f, 0.22f, 0.12f)
+            b.addBox(-5.8f, 0.75f, 5.2f, 4.2f, 0.18f, 0.14f, 0.45f, 0.30f, 0.18f)
+            b.addBox(5.8f, 0.75f, 5.2f, 4.2f, 0.18f, 0.14f, 0.45f, 0.30f, 0.18f)
+            b.addCylinderY(-5.8f, 0f, 2.0f, 1.15f, 1.10f, 4.8f, 6, 0.64f, 0.66f, 0.70f)
+            map[PropKind.RANCH_BARN] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addBox(0f, 3.2f, 0f, 7.2f, 6.4f, 11.0f, 0.95f, 0.89f, 0.78f)
+            b.addBox(0f, 1.65f, 5.54f, 2.2f, 3.3f, 0.12f, 0.34f, 0.19f, 0.10f)
+            for (tx in listOf(-2.5f, 2.5f)) {
+                b.addBox(tx, 5.2f, 4.6f, 2.0f, 10.4f, 2.0f, 0.92f, 0.84f, 0.70f)
+                b.addSmoothEllipsoid(tx, 10.8f, 4.6f, 1.05f, 1.35f, 1.05f, 14, 6, 0.88f, 0.54f, 0.16f, 0.66f, 0.36f, 0.10f)
+            }
+            b.addSmoothEllipsoid(0f, 6.8f, -2.5f, 2.3f, 2.1f, 2.3f, 18, 8, 0.92f, 0.60f, 0.16f, 0.72f, 0.42f, 0.10f)
+            map[PropKind.PUEBLO_CHURCH] = b.build()
+        }
+
+        run {
+            val b = LowPolyBuilder()
+            b.addTaperedBox(0f, 4.6f, 0f, 11.5f, 6.5f, 11.0f, 6.1f, 0.95f, r = 0.08f, g = 0.54f, b = 0.30f)
+            b.addBox(0f, 5.05f, 0f, 11.6f, 0.24f, 6.6f, 0.90f, 0.18f, 0.16f)
+            b.addBox(-3.6f, 2.3f, 0f, 0.45f, 4.6f, 0.45f, 0.90f, 0.90f, 0.92f)
+            b.addBox(3.6f, 2.3f, 0f, 0.45f, 4.6f, 0.45f, 0.90f, 0.90f, 0.92f)
+            b.addBox(-1.6f, 0.9f, 0f, 0.9f, 1.8f, 0.65f, 0.88f, 0.22f, 0.18f)
+            b.addBox(1.6f, 0.9f, 0f, 0.9f, 1.8f, 0.65f, 0.12f, 0.58f, 0.30f)
+            b.addBox(0f, 1.8f, -5.8f, 8.2f, 3.6f, 3.8f, 0.92f, 0.88f, 0.78f)
+            map[PropKind.GAS_STATION] = b.build()
+        }
+
+        return map
+    }
+
+    fun buildTrafficVehicle(type: TrafficVehicleType, colorRgb: FloatArray): MeshData {
+        val b = LowPolyBuilder()
+        val r = colorRgb[0]; val g = colorRgb[1]; val bl = colorRgb[2]
+        when (type) {
+            TrafficVehicleType.SEDAN -> {
+                b.addTaperedBox(0f, 0.32f, 0f, 1.78f, 4.20f, 1.66f, 3.92f, 0.64f, r = r, g = g, b = bl)
+                b.addTaperedBox(0f, 0.96f, -0.22f, 1.54f, 2.15f, 1.28f, 1.45f, 0.52f, topDz = -0.12f, r = r * 0.96f, g = g * 0.96f, b = bl * 0.96f)
+                b.addTaperedBox(0f, 0.98f, 0.76f, 1.40f, 0.10f, 1.26f, 0.08f, 0.44f, topDz = -0.18f, r = 0.16f, g = 0.22f, b = 0.30f)
+                b.addBox(0f, 0.40f, 2.10f, 1.70f, 0.18f, 0.10f, 0.18f, 0.20f, 0.22f)
+                b.addBox(-0.62f, 0.64f, 2.08f, 0.32f, 0.14f, 0.06f, 1.0f, 0.95f, 0.75f)
+                b.addBox(0.62f, 0.64f, 2.08f, 0.32f, 0.14f, 0.06f, 1.0f, 0.95f, 0.75f)
+                b.addBox(-0.62f, 0.68f, -2.06f, 0.34f, 0.14f, 0.06f, 0.95f, 0.14f, 0.14f)
+                b.addBox(0.62f, 0.68f, -2.06f, 0.34f, 0.14f, 0.06f, 0.95f, 0.14f, 0.14f)
+                b.addWheelX(-0.85f, 0.35f, 1.25f, 0.22f, 0.35f)
+                b.addWheelX(0.85f, 0.35f, 1.25f, 0.22f, 0.35f)
+                b.addWheelX(-0.85f, 0.35f, -1.25f, 0.22f, 0.35f)
+                b.addWheelX(0.85f, 0.35f, -1.25f, 0.22f, 0.35f)
+            }
+            TrafficVehicleType.PICKUP -> {
+                b.addTaperedBox(0f, 0.44f, 1.45f, 1.92f, 1.65f, 1.76f, 1.50f, 0.68f, r = r, g = g, b = bl)
+                b.addTaperedBox(0f, 1.12f, 0.45f, 1.84f, 1.55f, 1.66f, 1.25f, 0.70f, topDz = -0.10f, r = r, g = g, b = bl)
+                b.addTaperedBox(0f, 1.14f, 1.18f, 1.64f, 0.10f, 1.52f, 0.08f, 0.54f, topDz = -0.16f, r = 0.16f, g = 0.22f, b = 0.30f)
+                b.addBox(0f, 0.68f, -1.25f, 1.88f, 0.42f, 2.25f, r * 0.92f, g * 0.92f, bl * 0.92f)
+                b.addBox(-0.86f, 1.06f, -1.25f, 0.16f, 0.36f, 2.22f, r, g, bl)
+                b.addBox(0.86f, 1.06f, -1.25f, 0.16f, 0.36f, 2.22f, r, g, bl)
+                b.addBox(0f, 1.06f, -2.30f, 1.86f, 0.36f, 0.14f, r * 0.94f, g * 0.94f, bl * 0.94f)
+                b.addBox(0f, 0.78f, 2.28f, 1.24f, 0.42f, 0.08f, 0.84f, 0.86f, 0.90f)
+                b.addBox(-0.74f, 0.82f, -2.38f, 0.26f, 0.18f, 0.05f, 0.95f, 0.14f, 0.14f)
+                b.addBox(0.74f, 0.82f, -2.38f, 0.26f, 0.18f, 0.05f, 0.95f, 0.14f, 0.14f)
+                b.addWheelX(-0.92f, 0.42f, 1.45f, 0.26f, 0.42f)
+                b.addWheelX(0.92f, 0.42f, 1.45f, 0.26f, 0.42f)
+                b.addWheelX(-0.92f, 0.42f, -1.45f, 0.26f, 0.42f)
+                b.addWheelX(0.92f, 0.42f, -1.45f, 0.26f, 0.42f)
+            }
+            TrafficVehicleType.COACH_BUS -> {
+                b.addTaperedBox(0f, 0.56f, 0f, 2.48f, 10.6f, 2.38f, 10.1f, 2.65f, topDz = -0.22f, r = r, g = g, b = bl)
+                b.addBox(0f, 2.28f, -0.2f, 2.44f, 0.95f, 8.8f, 0.14f, 0.20f, 0.28f)
+                b.addTaperedBox(0f, 1.72f, 5.18f, 2.22f, 0.10f, 2.14f, 0.08f, 1.25f, topDz = -0.20f, r = 0.14f, g = 0.22f, b = 0.32f)
+                b.addBox(0f, 3.30f, 1.2f, 1.35f, 0.22f, 1.8f, 0.88f, 0.90f, 0.92f)
+                b.addBox(0f, 3.30f, -2.0f, 1.35f, 0.22f, 1.8f, 0.88f, 0.90f, 0.92f)
+                b.addBox(-0.92f, 1.05f, -5.22f, 0.36f, 0.18f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.92f, 1.05f, -5.22f, 0.36f, 0.18f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addWheelX(-1.12f, 0.50f, 3.2f, 0.34f, 0.50f)
+                b.addWheelX(1.12f, 0.50f, 3.2f, 0.34f, 0.50f)
+                b.addWheelX(-1.12f, 0.50f, -2.4f, 0.36f, 0.50f)
+                b.addWheelX(1.12f, 0.50f, -2.4f, 0.36f, 0.50f)
+                b.addWheelX(-1.12f, 0.50f, -3.7f, 0.36f, 0.50f)
+                b.addWheelX(1.12f, 0.50f, -3.7f, 0.36f, 0.50f)
+            }
+            TrafficVehicleType.TRAILER_TRUCK -> {
+                b.addTaperedBox(0f, 1.02f, 3.35f, 1.68f, 1.45f, 1.44f, 1.25f, 0.82f, topDz = -0.06f, r = r, g = g, b = bl)
+                b.addBox(0f, 1.42f, 4.10f, 1.12f, 0.72f, 0.10f, 0.85f, 0.87f, 0.90f)
+                b.addTaperedBox(0f, 1.05f, 1.95f, 2.22f, 1.45f, 2.08f, 1.25f, 1.85f, topDz = -0.08f, r = r, g = g, b = bl)
+                b.addBox(0f, 2.28f, 2.66f, 1.92f, 0.62f, 0.08f, 0.15f, 0.22f, 0.30f)
+                b.addTaperedBox(0f, 1.12f, -3.4f, 2.40f, 7.6f, 2.34f, 7.5f, 2.46f, r = 0.90f, g = 0.91f, b = 0.94f)
+                b.addBox(0f, 1.95f, -3.4f, 2.42f, 0.26f, 7.4f, r, g, bl)
+                b.addBox(-0.88f, 1.20f, -7.22f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addBox(0.88f, 1.20f, -7.22f, 0.34f, 0.16f, 0.06f, 0.96f, 0.14f, 0.14f)
+                b.addWheelX(-1.04f, 0.48f, 3.2f, 0.30f, 0.48f)
+                b.addWheelX(1.04f, 0.48f, 3.2f, 0.30f, 0.48f)
+                b.addWheelX(-1.04f, 0.48f, 0.9f, 0.36f, 0.48f)
+                b.addWheelX(1.04f, 0.48f, 0.9f, 0.36f, 0.48f)
+                b.addWheelX(-1.04f, 0.48f, -5.2f, 0.36f, 0.48f)
+                b.addWheelX(1.04f, 0.48f, -5.2f, 0.36f, 0.48f)
+                b.addWheelX(-1.04f, 0.48f, -6.3f, 0.36f, 0.48f)
+                b.addWheelX(1.04f, 0.48f, -6.3f, 0.36f, 0.48f)
+            }
+        }
+        return b.build()
+    }
+}

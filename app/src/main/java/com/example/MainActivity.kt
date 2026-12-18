@@ -1,0 +1,205 @@
+package com.example
+
+import android.content.pm.ActivityInfo
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.CameraMode
+import com.example.data.ScreenOrientationMode
+import com.example.data.TruckCatalog
+import com.example.ui.screens.DriveScreen
+import com.example.ui.screens.GarageScreen
+import com.example.ui.screens.MainMenuScreen
+import com.example.ui.screens.MexicoMapScreen
+import com.example.ui.screens.MusicManagerScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.AsphaltDark
+import com.example.ui.theme.TractoMexicoTheme
+import com.example.viewmodel.AppScreen
+import com.example.viewmodel.GameViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            TractoMexicoTheme {
+                val vm: GameViewModel = viewModel()
+
+                val screen by vm.currentScreen.collectAsStateWithLifecycle()
+                val graphics by vm.graphicsSettings.collectAsStateWithLifecycle()
+                val controls by vm.controlSettings.collectAsStateWithLifecycle()
+                val audio by vm.audioSettings.collectAsStateWithLifecycle()
+                val truckId by vm.selectedTruckId.collectAsStateWithLifecycle()
+                val liveryId by vm.selectedLiveryId.collectAsStateWithLifecycle()
+                val trailer by vm.selectedTrailer.collectAsStateWithLifecycle()
+                val routeId by vm.selectedRouteId.collectAsStateWithLifecycle()
+                val career by vm.careerStats.collectAsStateWithLifecycle()
+                val musicState by vm.musicState.collectAsStateWithLifecycle()
+                val sim by vm.simState.collectAsStateWithLifecycle()
+                val fps by vm.measuredFps.collectAsStateWithLifecycle()
+                val cameraMode by vm.cameraMode.collectAsStateWithLifecycle()
+                val freeCamZoom by vm.freeCamZoom.collectAsStateWithLifecycle()
+                val isPaused by vm.isPaused.collectAsStateWithLifecycle()
+                val renderer by vm.activeRenderer.collectAsStateWithLifecycle()
+
+                LaunchedEffect(graphics.orientationMode) {
+                    requestedOrientation = when (graphics.orientationMode) {
+                        ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                        ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
+                    }
+                }
+
+                BackHandler(enabled = screen != AppScreen.MAIN_MENU) {
+                    if (screen == AppScreen.DRIVING && !isPaused) {
+                        vm.setPaused(true)
+                    } else {
+                        vm.navigateTo(AppScreen.MAIN_MENU)
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = AsphaltDark
+                ) {
+                    AnimatedContent(
+                        targetState = screen,
+                        label = "screen_transition"
+                    ) { current ->
+                        when (current) {
+                            AppScreen.MAIN_MENU -> {
+                                MainMenuScreen(
+                                    selectedTruck = TruckCatalog.truckById(truckId),
+                                    selectedLivery = TruckCatalog.liveryById(liveryId),
+                                    selectedTrailer = trailer,
+                                    selectedRoute = TruckCatalog.routeById(routeId),
+                                    careerStats = career,
+                                    mp3Count = musicState.tracks.size,
+                                    onStartDrive = { vm.startRouteDrive() },
+                                    onNavigate = { vm.navigateTo(it) },
+                                    modifier = Modifier.safeDrawingPadding()
+                                )
+                            }
+                            AppScreen.MEXICO_MAP -> {
+                                MexicoMapScreen(
+                                    selectedRouteId = routeId,
+                                    onSelectRoute = { vm.selectRoute(it) },
+                                    onStartRoute = { vm.startRouteDrive(it) },
+                                    onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
+                                )
+                            }
+                            AppScreen.GARAGE -> {
+                                GarageScreen(
+                                    selectedTruckId = truckId,
+                                    selectedLiveryId = liveryId,
+                                    selectedTrailer = trailer,
+                                    onSelectTruck = { vm.selectTruck(it) },
+                                    onSelectLivery = { vm.selectLivery(it) },
+                                    onSelectTrailer = { vm.selectTrailer(it) },
+                                    onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
+                                )
+                            }
+                            AppScreen.MUSIC_STUDIO -> {
+                                MusicManagerScreen(
+                                    musicState = musicState,
+                                    audioSettings = audio,
+                                    onImportUris = { vm.importMp3Files(it) },
+                                    onScanFolderTree = { vm.scanFolderMusic(it) },
+                                    onScanBitChordGitHub = { vm.scanBitChordGitHub(it) },
+                                    onPlayAt = { vm.musicRepo.playTrackAt(it) },
+                                    onTogglePlay = { vm.musicRepo.togglePlayPause() },
+                                    onNext = { vm.musicRepo.nextTrack() },
+                                    onPrev = { vm.musicRepo.previousTrack() },
+                                    onRemoveTrack = { vm.musicRepo.removeTrack(it) },
+                                    onMusicVolumeChange = { vm.updateAudioSettings(audio.copy(musicVolume = it)) },
+                                    onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
+                                )
+                            }
+                            AppScreen.SETTINGS -> {
+                                SettingsScreen(
+                                    graphics = graphics,
+                                    controls = controls,
+                                    audio = audio,
+                                    onApplyPreset = { vm.applyGraphicsPreset(it) },
+                                    onUpdateGraphics = { vm.updateGraphicsSettings(it) },
+                                    onUpdateControls = { vm.updateControlSettings(it) },
+                                    onUpdateAudio = { vm.updateAudioSettings(it) },
+                                    onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
+                                )
+                            }
+                            AppScreen.DRIVING -> {
+                                DriveScreen(
+                                    renderer = renderer,
+                                    route = TruckCatalog.routeById(routeId),
+                                    trailer = trailer,
+                                    sim = sim,
+                                    fps = fps,
+                                    cameraMode = cameraMode,
+                                    freeCamZoom = freeCamZoom,
+                                    graphics = graphics,
+                                    controls = controls,
+                                    musicState = musicState,
+                                    isPaused = isPaused,
+                                    onCabLookDelta = { dy, dp -> vm.adjustCabLook(dy, dp) },
+                                    onZoomDelta = { factor -> vm.adjustFreeCamZoom(factor) },
+                                    onCycleCamera = { vm.cycleCameraMode() },
+                                    onToggleIgnition = { vm.toggleEngineIgnition() },
+                                    onExitTruck = { vm.startExitTruck() },
+                                    onEnterTruck = { vm.startEnterTruck() },
+                                    onWalkMoveChanged = { fwd, left ->
+                                        vm.walkForwardInput = fwd
+                                        vm.walkStrafeLeftInput = left
+                                    },
+                                    onInspectService = { vm.inspectAndServiceTruck() },
+                                    onJumpInspectZone = { l, f, y, msg -> vm.jumpToInspectZone(l, f, y, msg) },
+                                    onSleepInCab = { vm.startSleepSequence() },
+                                    onRefuelDiesel = { vm.refuelDiesel() },
+                                    onRepairTruck = { vm.repairTruck() },
+                                    onResetCabView = {
+                                        vm.setCameraPreset(CameraMode.CAB_DRIVER, yawDeg = 0f, pitchDeg = 0f)
+                                    },
+                                    onSteerChanged = { vm.steerTargetNorm = it },
+                                    onThrottleChanged = { vm.throttleInput = it },
+                                    onBrakeChanged = { vm.brakeInput = it },
+                                    onClutchChanged = { vm.clutchInput = it },
+                                    onHornChanged = { vm.hornInput = it },
+                                    onToggleBlinker = { vm.setBlinker(it) },
+                                    onToggleHeadlights = { vm.toggleHeadlights() },
+                                    onToggleWipers = { vm.toggleWipers() },
+                                    onCycleJakeBrake = { vm.cycleJakeBrake() },
+                                    onToggleParkingBrake = { vm.toggleParkingBrake() },
+                                    onShiftDown = { vm.shiftDown() },
+                                    onShiftUp = { vm.shiftUp() },
+                                    onSetReverse = {
+                                        vm.setGearDirect(if (sim.gear < 0) 1 else -1)
+                                    },
+                                    onSetNeutral = { vm.setGearDirect(0) },
+                                    onSelectWeather = { vm.setWeatherMode(it) },
+                                    onUpdateControls = { vm.updateControlSettings(it) },
+                                    onUpdateGraphics = { vm.updateGraphicsSettings(it) },
+                                    onToggleMusic = { vm.musicRepo.togglePlayPause() },
+                                    onNextMusic = { vm.musicRepo.nextTrack() },
+                                    onPauseChanged = { vm.setPaused(it) },
+                                    onOpenQuickSettings = { vm.navigateTo(AppScreen.SETTINGS) },
+                                    onExitToMenu = { vm.navigateTo(AppScreen.MAIN_MENU) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

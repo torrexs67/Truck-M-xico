@@ -1,0 +1,180 @@
+package com.example.renderer
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.opengl.GLSurfaceView
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+
+@SuppressLint("ViewConstructor")
+class InteractiveTruckGLSurfaceView(
+    context: Context,
+    renderer: GLSurfaceView.Renderer,
+    private val onOrbitDelta: (Float, Float) -> Unit,
+    private val onZoomScaleFactor: (Float) -> Unit = {}
+) : GLSurfaceView(context) {
+
+    private var lastX = 0f
+    private var lastY = 0f
+    private var activePointerId = MotionEvent.INVALID_POINTER_ID
+    var baseWidth = 0
+    var baseHeight = 0
+
+    private val scaleDetector = ScaleGestureDetector(
+        context,
+        object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                val factor = detector.scaleFactor
+                if (factor in 0.6f..1.6f) {
+                    onZoomScaleFactor(factor)
+                }
+                return true
+            }
+        }
+    )
+
+    init {
+        setEGLContextClientVersion(2)
+        preserveEGLContextOnPause = true
+        setRenderer(renderer)
+        renderMode = RENDERMODE_CONTINUOUSLY
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (baseWidth == 0 && w > 0) baseWidth = w
+        if (baseHeight == 0 && h > 0) baseHeight = h
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaleDetector.onTouchEvent(event)
+        if (scaleDetector.isInProgress) {
+            return true
+        }
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                activePointerId = event.getPointerId(0)
+                lastX = event.x
+                lastY = event.y
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val idx = event.actionIndex
+                if (event.getPointerId(idx) == activePointerId) {
+                    val newIdx = if (idx == 0) 1 else 0
+                    if (newIdx < event.pointerCount) {
+                        activePointerId = event.getPointerId(newIdx)
+                        lastX = event.getX(newIdx)
+                        lastY = event.getY(newIdx)
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val idx = event.findPointerIndex(activePointerId)
+                if (idx >= 0 && event.pointerCount == 1) {
+                    val x = event.getX(idx)
+                    val y = event.getY(idx)
+                    val dx = x - lastX
+                    val dy = y - lastY
+                    lastX = x
+                    lastY = y
+                    onOrbitDelta(dx * 0.28f, -dy * 0.20f)
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                activePointerId = MotionEvent.INVALID_POINTER_ID
+                parent?.requestDisallowInterceptTouchEvent(false)
+                return true
+            }
+        }
+        return super.onTouchEvent(event)
+    }
+}
+
+@Composable
+fun TruckGLViewport(
+    renderer: TruckGLRenderer,
+    renderScale: Float,
+    onCabLookDelta: (Float, Float) -> Unit,
+    onZoomDelta: (Float) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val glView = remember(renderer) {
+        InteractiveTruckGLSurfaceView(
+            context = context,
+            renderer = renderer,
+            onOrbitDelta = onCabLookDelta,
+            onZoomScaleFactor = onZoomDelta
+        )
+    }
+    var appliedScale by remember { mutableFloatStateOf(-1f) }
+
+    DisposableEffect(glView) {
+        glView.onResume()
+        onDispose {
+            glView.onPause()
+        }
+    }
+
+    AndroidView(
+        factory = { glView },
+        update = { view ->
+            if (view.baseWidth > 0 && view.baseHeight > 0 && kotlin.math.abs(appliedScale - renderScale) > 0.02f) {
+                appliedScale = renderScale
+                val s = renderScale.coerceIn(0.65f, 1.0f)
+                val sw = (view.baseWidth * s).toInt().coerceAtLeast(360)
+                val sh = (view.baseHeight * s).toInt().coerceAtLeast(240)
+                view.holder.setFixedSize(sw, sh)
+            }
+        },
+        modifier = modifier
+    )
+}
+
+@Composable
+fun TruckShowcaseViewport(
+    renderer: TruckShowcaseGLRenderer,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val glView = remember(renderer) {
+        InteractiveTruckGLSurfaceView(
+            context = context,
+            renderer = renderer,
+            onOrbitDelta = { dyaw, dpitch ->
+                renderer.autoSpin = false
+                renderer.orbitYawDeg = (renderer.orbitYawDeg - dyaw) % 360f
+                renderer.orbitPitchDeg = (renderer.orbitPitchDeg - dpitch).coerceIn(4f, 52f)
+            },
+            onZoomScaleFactor = { factor ->
+                renderer.camZoom = (renderer.camZoom / factor).coerceIn(0.40f, 1.85f)
+            }
+        )
+    }
+
+    DisposableEffect(glView) {
+        glView.onResume()
+        onDispose {
+            glView.onPause()
+        }
+    }
+
+    AndroidView(
+        factory = { glView },
+        modifier = modifier
+    )
+}

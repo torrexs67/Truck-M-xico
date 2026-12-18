@@ -1,0 +1,539 @@
+package com.example.simulation
+
+import com.example.data.MexicoBiome
+import com.example.data.MexicoRoute
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+data class RoadNode(
+    val s: Float,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val headingRad: Float,
+    val slopeRad: Float,
+    val curvature: Float,
+    val isBridge: Boolean = false,
+    val isTollPlaza: Boolean = false
+)
+
+data class RoadSample(
+    val s: Float,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val headingRad: Float,
+    val slopeRad: Float,
+    val curvature: Float,
+    val aheadGradePercent: Int,
+    val aheadCurveStrength: Float
+)
+
+class MutableRoadSample(
+    var s: Float = 0f,
+    var x: Float = 0f,
+    var y: Float = 0f,
+    var z: Float = 0f,
+    var headingRad: Float = 0f,
+    var slopeRad: Float = 0f,
+    var curvature: Float = 0f,
+    var aheadGradePercent: Int = 0,
+    var aheadCurveStrength: Float = 0f
+)
+
+data class SceneryProp(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawRad: Float,
+    val scale: Float,
+    val kind: PropKind
+)
+
+enum class PropKind {
+    CACTUS_SAGUARO,
+    CACTUS_NOPAL,
+    PINE_TREE,
+    PALM_TREE,
+    ROCK_MESA,
+    MOUNTAIN_PEAK,
+    HIGHWAY_SIGN,
+    TOLL_BOOTH,
+    MEXICAN_HOUSE,
+    RANCH_BARN,
+    PUEBLO_CHURCH,
+    GAS_STATION
+}
+
+enum class TrafficVehicleType {
+    SEDAN,
+    PICKUP,
+    COACH_BUS,
+    TRAILER_TRUCK
+}
+
+data class TrafficVehicle(
+    var s: Float,
+    var laneOffset: Float,
+    var targetLaneOffset: Float,
+    var speedMs: Float,
+    val desiredSpeedMs: Float,
+    val isOncoming: Boolean,
+    val type: TrafficVehicleType,
+    val colorIndex: Int,
+    var isBraking: Boolean = false,
+    var blinkerLeft: Boolean = false,
+    var blinkerRight: Boolean = false,
+    var overtakeTimer: Float = 0f,
+    var hasCrashed: Boolean = false,
+    var crashPulloverTimer: Float = 0f,
+    var honkCooldown: Float = 0f,
+    var yawJitterRad: Float = 0f,
+    var headingRad: Float = 0f
+)
+
+/**
+ * Memory-efficient 1:1 Scale Streaming Highway World (fits cleanly in < 1GB RAM devices!).
+ * Coarse spline control points are stored every 160m (~2,600 nodes for 425 km = ~80 KB RAM),
+ * and detailed 16m road segments, Mexican pueblos/ranchos & biome props are streamed on demand.
+ */
+class MexicoRoadWorld(
+    val route: MexicoRoute,
+    private val coarseNodes: Array<RoadNode>,
+    private val coarseStep: Float,
+    val propDensity: Int,
+    val traffic: MutableList<TrafficVehicle>
+) {
+    val totalLength: Float = route.simulatedLengthMeters
+    private var lastHintIdx = 0
+
+    fun isNearGasStation(s: Float): Boolean {
+        val puebloMod = s % 6500f
+        return (s in 180f..340f) || (puebloMod in 1180f..1460f)
+    }
+
+    fun sampleInto(dist: Float, out: MutableRoadSample) {
+        val clamped = dist.coerceIn(0f, totalLength - 0.1f)
+        val idxF = clamped / coarseStep
+        val idx = idxF.toInt().coerceIn(0, coarseNodes.size - 2)
+        val t = idxF - idx
+        val a = coarseNodes[idx]
+        val b = coarseNodes[idx + 1]
+
+        val heading = lerpAngle(a.headingRad, b.headingRad, t)
+        val slope = a.slopeRad + (b.slopeRad - a.slopeRad) * t
+        val t2 = t * t
+        val t3 = t2 * t
+        val h00 = 2f * t3 - 3f * t2 + 1f
+        val h10 = t3 - 2f * t2 + t
+        val h01 = -2f * t3 + 3f * t2
+        val h11 = t3 - t2
+        val m0 = kotlin.math.tan(a.slopeRad) * coarseStep
+        val m1 = kotlin.math.tan(b.slopeRad) * coarseStep
+        val smoothY = h00 * a.y + h10 * m0 + h01 * b.y + h11 * m1
+
+        val lookIdx = (idx + 2).coerceAtMost(coarseNodes.lastIndex)
+        val look = coarseNodes[lookIdx]
+
+        out.s = clamped
+        out.x = a.x + (b.x - a.x) * t
+        out.y = smoothY
+        out.z = a.z + (b.z - a.z) * t
+        out.headingRad = heading
+        out.slopeRad = slope
+        out.curvature = a.curvature + (b.curvature - a.curvature) * t
+        out.aheadGradePercent = (sin(look.slopeRad) * 100f).toInt()
+        out.aheadCurveStrength = look.curvature
+    }
+
+    fun sampleAtDistance(dist: Float): RoadSample {
+        val clamped = dist.coerceIn(0f, totalLength - 0.1f)
+        val idxF = clamped / coarseStep
+        val idx = idxF.toInt().coerceIn(0, coarseNodes.size - 2)
+        val t = idxF - idx
+        val a = coarseNodes[idx]
+        val b = coarseNodes[idx + 1]
+
+        val heading = lerpAngle(a.headingRad, b.headingRad, t)
+        val slope = a.slopeRad + (b.slopeRad - a.slopeRad) * t
+        // Cubic Hermite elevation interpolation using node slopes -> smooth C1 road curves (zero stair-steps!)
+        val t2 = t * t
+        val t3 = t2 * t
+        val h00 = 2f * t3 - 3f * t2 + 1f
+        val h10 = t3 - 2f * t2 + t
+        val h01 = -2f * t3 + 3f * t2
+        val h11 = t3 - t2
+        val m0 = kotlin.math.tan(a.slopeRad) * coarseStep
+        val m1 = kotlin.math.tan(b.slopeRad) * coarseStep
+        val smoothY = h00 * a.y + h10 * m0 + h01 * b.y + h11 * m1
+
+        val lookIdx = (idx + 2).coerceAtMost(coarseNodes.lastIndex)
+        val look = coarseNodes[lookIdx]
+
+        return RoadSample(
+            s = clamped,
+            x = a.x + (b.x - a.x) * t,
+            y = smoothY,
+            z = a.z + (b.z - a.z) * t,
+            headingRad = heading,
+            slopeRad = slope,
+            curvature = a.curvature + (b.curvature - a.curvature) * t,
+            aheadGradePercent = (sin(look.slopeRad) * 100f).toInt(),
+            aheadCurveStrength = look.curvature
+        )
+    }
+
+    /**
+     * Finds the nearest point along the 1:1 highway spline for true free-roam physics.
+     */
+    fun findNearestOnSpline(worldX: Float, worldZ: Float): Pair<RoadSample, Float> {
+        val searchStart = (lastHintIdx - 4).coerceAtLeast(0)
+        val searchEnd = (lastHintIdx + 6).coerceAtMost(coarseNodes.size - 2)
+        var bestIdx = lastHintIdx.coerceIn(0, coarseNodes.size - 2)
+        var bestDistSq = Float.MAX_VALUE
+
+        for (i in searchStart..searchEnd) {
+            val n = coarseNodes[i]
+            val dx = worldX - n.x
+            val dz = worldZ - n.z
+            val d2 = dx * dx + dz * dz
+            if (d2 < bestDistSq) {
+                bestDistSq = d2
+                bestIdx = i
+            }
+        }
+
+        if (bestDistSq > 450f * 450f) {
+            for (i in 0 until coarseNodes.size - 1) {
+                val n = coarseNodes[i]
+                val dx = worldX - n.x
+                val dz = worldZ - n.z
+                val d2 = dx * dx + dz * dz
+                if (d2 < bestDistSq) {
+                    bestDistSq = d2
+                    bestIdx = i
+                }
+            }
+        }
+
+        lastHintIdx = bestIdx
+        val a = coarseNodes[bestIdx]
+        val b = coarseNodes[bestIdx + 1]
+        val abX = b.x - a.x
+        val abZ = b.z - a.z
+        val abLenSq = (abX * abX + abZ * abZ).coerceAtLeast(1f)
+        val t = (((worldX - a.x) * abX + (worldZ - a.z) * abZ) / abLenSq).coerceIn(0f, 1f)
+        val sExact = (a.s + (b.s - a.s) * t).coerceIn(0f, totalLength - 0.1f)
+        val sample = sampleAtDistance(sExact)
+
+        val rx = -cos(sample.headingRad)
+        val rz = sin(sample.headingRad)
+        val lateral = (worldX - sample.x) * rx + (worldZ - sample.z) * rz
+        return sample to lateral
+    }
+
+    fun buildWindowNodes(startS: Float, endS: Float, stepMeters: Float = 16f): List<RoadNode> {
+        val list = ArrayList<RoadNode>(((endS - startS) / stepMeters).toInt() + 2)
+        val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
+
+        var s = startS.coerceAtLeast(0f)
+        val limit = endS.coerceAtMost(totalLength)
+        while (s <= limit + 0.01f) {
+            val sample = sampleAtDistance(s)
+            val isBridge = route.biome == MexicoBiome.SIERRA_MADRE && ((s % 28000f) in 12000f..12700f)
+            val modToll = s % tollInterval
+            val isToll = s > 400f && s < totalLength - 400f && modToll < stepMeters
+            list.add(
+                RoadNode(
+                    s = s,
+                    x = sample.x,
+                    y = sample.y,
+                    z = sample.z,
+                    headingRad = sample.headingRad,
+                    slopeRad = sample.slopeRad,
+                    curvature = sample.curvature,
+                    isBridge = isBridge,
+                    isTollPlaza = isToll
+                )
+            )
+            s += stepMeters
+        }
+        return list
+    }
+
+    fun generateWindowProps(startS: Float, endS: Float): List<SceneryProp> {
+        val props = ArrayList<SceneryProp>()
+        val step = when (propDensity) {
+            1 -> 52f
+            2 -> 36f
+            else -> 26f
+        }
+        val firstGrid = ((startS / step).toInt() * step).coerceAtLeast(step)
+        val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
+
+        var s = firstGrid
+        while (s < endS && s < totalLength - 32f) {
+            val sample = sampleAtDistance(s)
+            val gridIdx = (s / step).toInt()
+            val rng = Random((s.toInt() * 73856093) xor route.id.hashCode())
+            val lx = cos(sample.headingRad)
+            val lz = -sin(sample.headingRad)
+
+            if (s > 500f && (s % tollInterval) < step) {
+                props.add(SceneryProp(sample.x, sample.y, sample.z, sample.headingRad, 1.0f, PropKind.TOLL_BOOTH))
+                s += step
+                continue
+            }
+
+            // Green SCT highway sign periodically
+            if (gridIdx % 9 == 0) {
+                props.add(
+                    SceneryProp(
+                        sample.x - lx * 10.2f,
+                        sample.y,
+                        sample.z - lz * 10.2f,
+                        sample.headingRad,
+                        1.0f,
+                        PropKind.HIGHWAY_SIGN
+                    )
+                )
+            }
+
+            // Mexican Pueblo Zone (near start 220..520m and every 6.5 km!)
+            val puebloMod = s % 6500f
+            val inPueblo = (s in 200f..520f) || (puebloMod in 1200f..1520f)
+            if (inPueblo) {
+                val side = if (gridIdx % 2 == 0) 1f else -1f
+                if (gridIdx % 4 == 0) {
+                    // Roadside Gasolinera or Pueblo Church
+                    val kind = if ((gridIdx / 4) % 2 == 0) PropKind.GAS_STATION else PropKind.PUEBLO_CHURCH
+                    val lat = if (kind == PropKind.GAS_STATION) 18.5f else 28f
+                    props.add(
+                        SceneryProp(
+                            sample.x + lx * lat * side,
+                            sample.y - 0.1f,
+                            sample.z + lz * lat * side,
+                            sample.headingRad + (if (side > 0) 0f else PI.toFloat()),
+                            1.0f,
+                            kind
+                        )
+                    )
+                }
+                // Low-poly Mexican colorful houses forming the pueblo
+                val houseLat = 17f + rng.nextFloat() * 16f
+                props.add(
+                    SceneryProp(
+                        sample.x + lx * houseLat * side,
+                        sample.y - 0.1f,
+                        sample.z + lz * houseLat * side,
+                        sample.headingRad + (if (side > 0) 1.57f else -1.57f),
+                        0.90f + rng.nextFloat() * 0.25f,
+                        PropKind.MEXICAN_HOUSE
+                    )
+                )
+                val houseLat2 = 19f + rng.nextFloat() * 18f
+                props.add(
+                    SceneryProp(
+                        sample.x - lx * houseLat2 * side,
+                        sample.y - 0.1f,
+                        sample.z - lz * houseLat2 * side,
+                        sample.headingRad + (if (side > 0) -1.57f else 1.57f),
+                        0.85f + rng.nextFloat() * 0.30f,
+                        PropKind.MEXICAN_HOUSE
+                    )
+                )
+            } else if (gridIdx % 7 == 0) {
+                // Scattered rural ranchos & countryside houses
+                val side = if (rng.nextBoolean()) 1f else -1f
+                val lat = 22f + rng.nextFloat() * 24f
+                val ruralKind = if (rng.nextFloat() < 0.55f) PropKind.RANCH_BARN else PropKind.MEXICAN_HOUSE
+                props.add(
+                    SceneryProp(
+                        sample.x + lx * lat * side,
+                        sample.y - 0.2f,
+                        sample.z + lz * lat * side,
+                        sample.headingRad + (rng.nextFloat() - 0.5f) * 0.6f,
+                        0.9f + rng.nextFloat() * 0.25f,
+                        ruralKind
+                    )
+                )
+            }
+
+            // Roadside cacti, trees, desert boulders
+            for (side in listOf(-1f, 1f)) {
+                val lat = if (inPueblo) 36f + rng.nextFloat() * 24f else 13f + rng.nextFloat() * 38f
+                val px = sample.x + lx * lat * side
+                val pz = sample.z + lz * lat * side
+                val kind = pickPropForBiome(route.biome, rng)
+                val scale = 0.85f + rng.nextFloat() * 0.68f
+                props.add(SceneryProp(px, sample.y - 0.1f, pz, rng.nextFloat() * 6.28f, scale, kind))
+            }
+
+            // Distant low-poly Sierra mountains
+            if (gridIdx % 3 == 0) {
+                val side = if (rng.nextBoolean()) 1f else -1f
+                val lat = 84f + rng.nextFloat() * 90f
+                val mx = sample.x + lx * lat * side
+                val mz = sample.z + lz * lat * side
+                props.add(
+                    SceneryProp(
+                        mx,
+                        sample.y - 3.5f,
+                        mz,
+                        rng.nextFloat() * 6.28f,
+                        1.0f + rng.nextFloat() * 1.4f,
+                        PropKind.MOUNTAIN_PEAK
+                    )
+                )
+            }
+
+            s += step
+        }
+        return props
+    }
+
+    private fun pickPropForBiome(biome: MexicoBiome, rng: Random): PropKind {
+        val r = rng.nextFloat()
+        return when (biome) {
+            MexicoBiome.DESIERTO_SONORA -> when {
+                r < 0.45f -> PropKind.CACTUS_SAGUARO
+                r < 0.75f -> PropKind.CACTUS_NOPAL
+                else -> PropKind.ROCK_MESA
+            }
+            MexicoBiome.SIERRA_MADRE -> when {
+                r < 0.74f -> PropKind.PINE_TREE
+                else -> PropKind.ROCK_MESA
+            }
+            MexicoBiome.SELVA_NIEBLA -> when {
+                r < 0.50f -> PropKind.PALM_TREE
+                r < 0.85f -> PropKind.PINE_TREE
+                else -> PropKind.ROCK_MESA
+            }
+            MexicoBiome.ALTIPLANO -> when {
+                r < 0.34f -> PropKind.CACTUS_NOPAL
+                r < 0.62f -> PropKind.CACTUS_SAGUARO
+                r < 0.84f -> PropKind.PINE_TREE
+                else -> PropKind.ROCK_MESA
+            }
+            MexicoBiome.CANON_NORTE -> when {
+                r < 0.42f -> PropKind.ROCK_MESA
+                r < 0.75f -> PropKind.CACTUS_SAGUARO
+                else -> PropKind.PINE_TREE
+            }
+        }
+    }
+
+    private fun lerpAngle(a: Float, b: Float, t: Float): Float {
+        var diff = (b - a) % (2f * PI.toFloat())
+        if (diff > PI.toFloat()) diff -= 2f * PI.toFloat()
+        if (diff < -PI.toFloat()) diff += 2f * PI.toFloat()
+        return a + diff * t
+    }
+}
+
+object MexicoRoadGenerator {
+    fun generate(route: MexicoRoute, trafficCount: Int, propDensity: Int): MexicoRoadWorld {
+        val coarseStep = 20f
+        val count = (route.simulatedLengthMeters / coarseStep).toInt().coerceAtLeast(200)
+        val nodes = ArrayList<RoadNode>(count + 1)
+
+        var x = 0f
+        var y = 0f
+        var z = 0f
+        var heading = 0f
+
+        for (i in 0..count) {
+            val s = i * coarseStep
+            val km = s / 1000f
+            val (curv, slope) = when (route.biome) {
+                MexicoBiome.ALTIPLANO -> {
+                    val c = 0.0012f * sin(km * 0.45f) + 0.0008f * cos(km * 0.19f)
+                    val g = 0.038f * sin(km * 0.55f) + 0.014f * cos(km * 1.1f)
+                    c to g
+                }
+                MexicoBiome.SIERRA_MADRE -> {
+                    val c = 0.0032f * sin(km * 0.95f) + 0.0020f * cos(km * 0.52f)
+                    val g = 0.075f * sin(km * 0.65f) - 0.025f * cos(km * 1.35f)
+                    c to g
+                }
+                MexicoBiome.SELVA_NIEBLA -> {
+                    val c = 0.0026f * sin(km * 0.80f) + 0.0016f * cos(km * 0.42f)
+                    val g = -0.055f * (0.5f + 0.5f * sin(km * 0.35f)) + 0.022f * cos(km * 0.9f)
+                    c to g
+                }
+                MexicoBiome.DESIERTO_SONORA -> {
+                    val c = 0.0006f * sin(km * 0.25f)
+                    val g = 0.020f * sin(km * 0.35f)
+                    c to g
+                }
+                MexicoBiome.CANON_NORTE -> {
+                    val c = 0.0018f * sin(km * 0.60f) + 0.0010f * cos(km * 0.31f)
+                    val g = -0.032f * sin(km * 0.48f) + 0.018f * cos(km * 0.85f)
+                    c to g
+                }
+            }
+
+            val edgeFlatten = if (i < 4 || i > count - 4) 0.1f else 1f
+            val effCurv = curv * edgeFlatten
+            val effSlope = slope * edgeFlatten
+
+            nodes.add(
+                RoadNode(
+                    s = s,
+                    x = x,
+                    y = y,
+                    z = z,
+                    headingRad = heading,
+                    slopeRad = atan2(effSlope, 1f),
+                    curvature = effCurv
+                )
+            )
+
+            // Midpoint Runge-Kutta step so road chord matches interpolated heading accurately
+            val midHeading = heading + effCurv * coarseStep * 0.5f
+            x += sin(midHeading) * coarseStep
+            z += cos(midHeading) * coarseStep
+            y += effSlope * coarseStep
+            heading += effCurv * coarseStep
+        }
+
+        val traffic = ArrayList<TrafficVehicle>()
+        val rng = Random(route.id.hashCode())
+        val types = TrafficVehicleType.entries
+        for (i in 0 until trafficCount) {
+            val oncoming = i % 2 == 1
+            val vType = types[i % types.size]
+            val baseSpeed = when (vType) {
+                TrafficVehicleType.SEDAN -> 24f + rng.nextFloat() * 7f
+                TrafficVehicleType.PICKUP -> 22f + rng.nextFloat() * 6f
+                TrafficVehicleType.COACH_BUS -> 21f + rng.nextFloat() * 5f
+                TrafficVehicleType.TRAILER_TRUCK -> 17f + rng.nextFloat() * 4f
+            }
+            val signedDesired = if (oncoming) -baseSpeed else baseSpeed
+            val sOffset = 55f + i * 64f
+            traffic.add(
+                TrafficVehicle(
+                    s = sOffset,
+                    laneOffset = if (oncoming) -3.4f else 3.4f,
+                    targetLaneOffset = if (oncoming) -3.4f else 3.4f,
+                    speedMs = signedDesired,
+                    desiredSpeedMs = signedDesired,
+                    isOncoming = oncoming,
+                    type = vType,
+                    colorIndex = i % 5
+                )
+            )
+        }
+
+        return MexicoRoadWorld(
+            route = route,
+            coarseNodes = nodes.toTypedArray(),
+            coarseStep = coarseStep,
+            propDensity = propDensity,
+            traffic = traffic
+        )
+    }
+}

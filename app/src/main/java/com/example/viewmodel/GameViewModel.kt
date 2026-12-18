@@ -1,0 +1,436 @@
+package com.example.viewmodel
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AudioSettings
+import com.example.data.CameraMode
+import com.example.data.CareerStats
+import com.example.data.ControlSettings
+import com.example.data.GraphicsQuality
+import com.example.data.GraphicsSettings
+import com.example.data.MexicoRoute
+import com.example.data.MusicPlayerState
+import com.example.data.MusicRepository
+import com.example.data.SettingsRepository
+import com.example.data.TrailerType
+import com.example.data.TruckCatalog
+import com.example.data.TruckModelId
+import com.example.data.WeatherMode
+import com.example.renderer.TruckGLRenderer
+import com.example.simulation.BlinkerState
+import com.example.simulation.MexicoRoadGenerator
+import com.example.simulation.TruckAudioEngine
+import com.example.simulation.TruckPhysicsEngine
+import com.example.simulation.TruckSimulationState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+enum class AppScreen {
+    MAIN_MENU,
+    MEXICO_MAP,
+    GARAGE,
+    MUSIC_STUDIO,
+    SETTINGS,
+    DRIVING
+}
+
+class GameViewModel(application: Application) : AndroidViewModel(application) {
+    private val settingsRepo = SettingsRepository(application)
+    val musicRepo = MusicRepository(application)
+    private val audioEngine = TruckAudioEngine()
+
+    private val _currentScreen = MutableStateFlow(AppScreen.MAIN_MENU)
+    val currentScreen: StateFlow<AppScreen> = _currentScreen.asStateFlow()
+
+    private val _graphicsSettings = MutableStateFlow(settingsRepo.loadGraphicsSettings())
+    val graphicsSettings: StateFlow<GraphicsSettings> = _graphicsSettings.asStateFlow()
+
+    private val _controlSettings = MutableStateFlow(settingsRepo.loadControlSettings())
+    val controlSettings: StateFlow<ControlSettings> = _controlSettings.asStateFlow()
+
+    private val _audioSettings = MutableStateFlow(settingsRepo.loadAudioSettings())
+    val audioSettings: StateFlow<AudioSettings> = _audioSettings.asStateFlow()
+
+    private val _selectedTruckId = MutableStateFlow(settingsRepo.loadSelectedTruckId())
+    val selectedTruckId: StateFlow<TruckModelId> = _selectedTruckId.asStateFlow()
+
+    private val _selectedLiveryId = MutableStateFlow(settingsRepo.loadSelectedLiveryId())
+    val selectedLiveryId: StateFlow<String> = _selectedLiveryId.asStateFlow()
+
+    private val _selectedTrailer = MutableStateFlow(settingsRepo.loadSelectedTrailer())
+    val selectedTrailer: StateFlow<TrailerType> = _selectedTrailer.asStateFlow()
+
+    private val _selectedRouteId = MutableStateFlow(settingsRepo.loadSelectedRouteId())
+    val selectedRouteId: StateFlow<String> = _selectedRouteId.asStateFlow()
+
+    private val _careerStats = MutableStateFlow(settingsRepo.loadCareerStats())
+    val careerStats: StateFlow<CareerStats> = _careerStats.asStateFlow()
+
+    val musicState: StateFlow<MusicPlayerState> = musicRepo.state
+
+    // Active driving simulation state
+    private val _simState = MutableStateFlow(TruckSimulationState())
+    val simState: StateFlow<TruckSimulationState> = _simState.asStateFlow()
+
+    private val _cameraMode = MutableStateFlow(CameraMode.CAB_DRIVER)
+    val cameraMode: StateFlow<CameraMode> = _cameraMode.asStateFlow()
+
+    private val _freeCamZoom = MutableStateFlow(1.0f)
+    val freeCamZoom: StateFlow<Float> = _freeCamZoom.asStateFlow()
+
+    private val _measuredFps = MutableStateFlow(60)
+    val measuredFps: StateFlow<Int> = _measuredFps.asStateFlow()
+
+    private val _isPaused = MutableStateFlow(false)
+    val isPaused: StateFlow<Boolean> = _isPaused.asStateFlow()
+
+    private val _activeRenderer = MutableStateFlow<TruckGLRenderer?>(null)
+    val activeRenderer: StateFlow<TruckGLRenderer?> = _activeRenderer.asStateFlow()
+
+    private var physicsEngine: TruckPhysicsEngine? = null
+    private var simLoopJob: Job? = null
+    private var deliveryRewarded = false
+
+    // Live touch inputs (volatile for 60Hz loop)
+    @Volatile
+    var steerTargetNorm: Float = 0f
+
+    @Volatile
+    var throttleInput: Float = 0f
+
+    @Volatile
+    var brakeInput: Float = 0f
+
+    @Volatile
+    var clutchInput: Float = 0f
+
+    @Volatile
+    var hornInput: Boolean = false
+
+    @Volatile
+    var walkForwardInput: Float = 0f
+
+    @Volatile
+    var walkStrafeLeftInput: Float = 0f
+
+    private var cabLookYaw = 0f
+    private var cabLookPitch = 0f
+
+    init {
+        musicRepo.setVolume(_audioSettings.value.musicVolume)
+    }
+
+    fun navigateTo(screen: AppScreen) {
+        if (screen != AppScreen.DRIVING && _currentScreen.value == AppScreen.DRIVING) {
+            stopDrivingSession()
+        }
+        _currentScreen.value = screen
+    }
+
+    fun startRouteDrive(routeOverride: MexicoRoute? = null) {
+        routeOverride?.let {
+            _selectedRouteId.value = it.id
+            settingsRepo.saveSelectedRouteId(it.id)
+        }
+
+        stopDrivingSession()
+
+        val truck = TruckCatalog.truckById(_selectedTruckId.value)
+        val livery = TruckCatalog.liveryById(_selectedLiveryId.value)
+        val trailer = _selectedTrailer.value
+        val route = TruckCatalog.routeById(_selectedRouteId.value)
+        val gfx = _graphicsSettings.value
+
+        val roadWorld = MexicoRoadGenerator.generate(
+            route = route,
+            trafficCount = gfx.quality.trafficCount,
+            propDensity = gfx.quality.propDensity
+        )
+        val engine = TruckPhysicsEngine(truck, trailer, roadWorld)
+        physicsEngine = engine
+        deliveryRewarded = false
+        _isPaused.value = false
+        _cameraMode.value = CameraMode.CAB_DRIVER
+        _freeCamZoom.value = 1.0f
+        cabLookYaw = 0f
+        cabLookPitch = 0f
+        steerTargetNorm = 0f
+        throttleInput = 0f
+        brakeInput = 0f
+        clutchInput = 0f
+        hornInput = false
+        walkForwardInput = 0f
+        walkStrafeLeftInput = 0f
+
+        val renderer = TruckGLRenderer(
+            truckSpec = truck,
+            livery = livery,
+            trailerType = trailer,
+            roadWorld = roadWorld,
+            onFpsMeasured = { fps -> _measuredFps.value = fps }
+        ).apply {
+            graphicsSettings = gfx
+            cameraMode = _cameraMode.value
+            freeCamZoom = _freeCamZoom.value
+            simState = engine.currentState()
+        }
+
+        _activeRenderer.value = renderer
+        _simState.value = engine.currentState()
+        _currentScreen.value = AppScreen.DRIVING
+
+        audioEngine.start()
+        startPhysicsLoop(engine, renderer)
+    }
+
+    private fun startPhysicsLoop(engine: TruckPhysicsEngine, renderer: TruckGLRenderer) {
+        simLoopJob?.cancel()
+        simLoopJob = viewModelScope.launch {
+            var lastNs = System.nanoTime()
+            var uiTickCounter = 0
+            while (isActive) {
+                val targetDelayMs = if (_graphicsSettings.value.targetFps <= 35) 32L else 16L
+                delay(targetDelayMs)
+                val now = System.nanoTime()
+                val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
+                lastNs = now
+
+                if (_isPaused.value) continue
+
+                val gfx = _graphicsSettings.value
+                val nextState = engine.step(
+                    dtRaw = dt,
+                    steerTargetNorm = steerTargetNorm,
+                    throttleInput = throttleInput,
+                    brakeInput = brakeInput,
+                    clutchInput = clutchInput,
+                    hornActive = hornInput,
+                    walkForwardInput = walkForwardInput,
+                    walkStrafeLeftInput = walkStrafeLeftInput,
+                    walkerCameraYawDeg = cabLookYaw,
+                    controls = _controlSettings.value,
+                    dynamicWeatherEnabled = gfx.dynamicWeatherEnabled,
+                    callbacks = audioEngine
+                )
+
+                renderer.simState = nextState
+                renderer.graphicsSettings = gfx
+                renderer.cameraMode = _cameraMode.value
+                renderer.cabLookYawDeg = cabLookYaw
+                renderer.cabLookPitchDeg = cabLookPitch
+                renderer.freeCamZoom = _freeCamZoom.value
+
+                audioEngine.updateFromPhysics(nextState, _audioSettings.value)
+
+                uiTickCounter++
+                val prevUi = _simState.value
+                val discreteChanged = nextState.gear != prevUi.gear ||
+                    nextState.engineRunning != prevUi.engineRunning ||
+                    nextState.engineCranking != prevUi.engineCranking ||
+                    nextState.parkingBrakeEngaged != prevUi.parkingBrakeEngaged ||
+                    nextState.headlightsOn != prevUi.headlightsOn ||
+                    nextState.wipersOn != prevUi.wipersOn ||
+                    nextState.jakeBrakeStage != prevUi.jakeBrakeStage ||
+                    nextState.blinkerState != prevUi.blinkerState ||
+                    nextState.blinkerLit != prevUi.blinkerLit ||
+                    nextState.walkPhase != prevUi.walkPhase ||
+                    nextState.sleepPhase != prevUi.sleepPhase ||
+                    nextState.nearGasStation != prevUi.nearGasStation ||
+                    nextState.lowAirWarning != prevUi.lowAirWarning ||
+                    nextState.springBrakeLocked != prevUi.springBrakeLocked ||
+                    nextState.deliveryCompleted != prevUi.deliveryCompleted
+
+                if (discreteChanged || targetDelayMs > 20L || (uiTickCounter and 1) == 0) {
+                    _simState.value = nextState
+                }
+
+                if (nextState.deliveryCompleted && !deliveryRewarded) {
+                    deliveryRewarded = true
+                    awardDeliveryReward()
+                }
+            }
+        }
+    }
+
+    private fun awardDeliveryReward() {
+        val route = TruckCatalog.routeById(_selectedRouteId.value)
+        val trailer = _selectedTrailer.value
+        val payout = (route.basePayoutMxn * trailer.payoutMultiplier).toInt()
+        val old = _careerStats.value
+        val updated = old.copy(
+            totalKmDriven = old.totalKmDriven + route.realWorldKm,
+            deliveriesCompleted = old.deliveriesCompleted + 1,
+            balanceMxn = old.balanceMxn + payout
+        )
+        _careerStats.value = updated
+        settingsRepo.saveCareerStats(updated)
+    }
+
+    fun stopDrivingSession() {
+        simLoopJob?.cancel()
+        simLoopJob = null
+        audioEngine.stop()
+        physicsEngine = null
+        _activeRenderer.value = null
+    }
+
+    fun setPaused(paused: Boolean) {
+        _isPaused.value = paused
+    }
+
+    fun cycleCameraMode() {
+        val modes = CameraMode.entries
+        val next = modes[(modes.indexOf(_cameraMode.value) + 1) % modes.size]
+        _cameraMode.value = next
+        _freeCamZoom.value = 1.0f
+        cabLookYaw = if (next == CameraMode.CAB_SLEEPER) 165f else 0f
+        cabLookPitch = 0f
+    }
+
+    fun setCameraPreset(mode: CameraMode, yawDeg: Float = 0f, pitchDeg: Float = 0f) {
+        _cameraMode.value = mode
+        _freeCamZoom.value = 1.0f
+        cabLookYaw = yawDeg
+        cabLookPitch = pitchDeg
+    }
+
+    fun adjustCabLook(deltaYaw: Float, deltaPitch: Float) {
+        cabLookYaw = (cabLookYaw + deltaYaw)
+        if (cabLookYaw > 180f) cabLookYaw -= 360f
+        if (cabLookYaw < -180f) cabLookYaw += 360f
+        cabLookPitch = (cabLookPitch + deltaPitch).coerceIn(-45f, 45f)
+    }
+
+    /** Pinch-out scaleFactor > 1 zooms IN (decreases camera distance multiplier). */
+    fun adjustFreeCamZoom(scaleFactor: Float) {
+        val updated = (_freeCamZoom.value / scaleFactor.coerceIn(0.6f, 1.6f)).coerceIn(0.32f, 2.8f)
+        _freeCamZoom.value = updated
+    }
+
+    fun toggleHeadlights() = physicsEngine?.toggleHeadlights()
+    fun toggleWipers() = physicsEngine?.toggleWipers()
+    fun cycleJakeBrake() = physicsEngine?.cycleJakeBrake()
+    fun toggleParkingBrake() = physicsEngine?.toggleParkingBrake(audioEngine)
+    fun toggleEngineIgnition() = physicsEngine?.toggleEngineIgnition(audioEngine)
+    fun setBlinker(blinker: BlinkerState) = physicsEngine?.setBlinker(blinker)
+    fun startSleepSequence(): Boolean = physicsEngine?.startSleepSequence() ?: false
+
+    fun startExitTruck(): Boolean {
+        val ok = physicsEngine?.startExitTruck(audioEngine) ?: false
+        if (ok) {
+            steerTargetNorm = 0f
+            throttleInput = 0f
+            brakeInput = 0f
+            clutchInput = 0f
+            hornInput = false
+            walkForwardInput = 0f
+            walkStrafeLeftInput = 0f
+            cabLookYaw = 62f
+            cabLookPitch = -4f
+        }
+        return ok
+    }
+
+    fun startEnterTruck(): Boolean {
+        val ok = physicsEngine?.startEnterTruck(audioEngine) ?: false
+        if (ok) {
+            walkForwardInput = 0f
+            walkStrafeLeftInput = 0f
+            cabLookYaw = 0f
+            cabLookPitch = 0f
+        }
+        return ok
+    }
+
+    fun jumpToInspectZone(offsetLeft: Float, offsetForward: Float, yawDeg: Float, report: String) {
+        physicsEngine?.jumpToInspectZone(offsetLeft, offsetForward, yawDeg, report)
+        cabLookYaw = yawDeg
+        cabLookPitch = -4f
+    }
+
+    fun inspectAndServiceTruck() = physicsEngine?.inspectAndServiceTruck(audioEngine)
+    fun refuelDiesel() = physicsEngine?.refuelDiesel(audioEngine)
+    fun repairTruck() = physicsEngine?.repairTruck(audioEngine)
+    fun shiftUp() = physicsEngine?.shiftUp(_controlSettings.value.transmissionMode, clutchInput, audioEngine)
+    fun shiftDown() = physicsEngine?.shiftDown(_controlSettings.value.transmissionMode, clutchInput, audioEngine)
+    fun setGearDirect(gear: Int) = physicsEngine?.setGearDirect(gear, _controlSettings.value.transmissionMode, clutchInput, audioEngine)
+    fun setWeatherMode(mode: WeatherMode) = physicsEngine?.setWeatherMode(mode)
+
+    // Settings & Garage mutators
+    fun selectTruck(id: TruckModelId) {
+        _selectedTruckId.value = id
+        settingsRepo.saveSelectedTruckId(id)
+    }
+
+    fun selectLivery(id: String) {
+        _selectedLiveryId.value = id
+        settingsRepo.saveSelectedLiveryId(id)
+    }
+
+    fun selectTrailer(trailer: TrailerType) {
+        _selectedTrailer.value = trailer
+        settingsRepo.saveSelectedTrailer(trailer)
+    }
+
+    fun selectRoute(routeId: String) {
+        _selectedRouteId.value = routeId
+        settingsRepo.saveSelectedRouteId(routeId)
+    }
+
+    fun applyGraphicsPreset(quality: GraphicsQuality) {
+        val updated = _graphicsSettings.value.copy(
+            quality = quality,
+            drawDistanceMeters = quality.drawDistanceMeters,
+            renderScale = quality.renderScale
+        )
+        _graphicsSettings.value = updated
+        settingsRepo.saveGraphicsSettings(updated)
+    }
+
+    fun updateGraphicsSettings(updated: GraphicsSettings) {
+        _graphicsSettings.value = updated
+        settingsRepo.saveGraphicsSettings(updated)
+    }
+
+    fun updateControlSettings(updated: ControlSettings) {
+        _controlSettings.value = updated
+        settingsRepo.saveControlSettings(updated)
+    }
+
+    fun updateAudioSettings(updated: AudioSettings) {
+        _audioSettings.value = updated
+        settingsRepo.saveAudioSettings(updated)
+        musicRepo.setVolume(updated.musicVolume)
+    }
+
+    fun importMp3Files(uris: List<Uri>) {
+        viewModelScope.launch {
+            musicRepo.importAudioUris(uris)
+        }
+    }
+
+    fun scanFolderMusic(treeUri: Uri) {
+        viewModelScope.launch {
+            musicRepo.scanLocalFolderTree(treeUri)
+        }
+    }
+
+    fun scanBitChordGitHub(repoOrUrl: String) {
+        viewModelScope.launch {
+            musicRepo.scanBitChordGitHub(repoOrUrl)
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopDrivingSession()
+        musicRepo.release()
+    }
+}

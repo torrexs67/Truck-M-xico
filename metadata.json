@@ -1,0 +1,6 @@
+{
+  "name": "Mexico Truck",
+  "description": "Simulador 3D low poly de tractocamiones americanos por rutas largas de México con cabina 3D y camarote, frenos de aire realistas, clima dinámico y música MP3.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

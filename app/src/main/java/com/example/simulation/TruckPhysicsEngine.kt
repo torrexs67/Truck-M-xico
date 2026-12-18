@@ -1,0 +1,1283 @@
+package com.example.simulation
+
+import com.example.data.AmericanTruckSpec
+import com.example.data.ControlSettings
+import com.example.data.TrailerType
+import com.example.data.TransmissionMode
+import com.example.data.WeatherMode
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+
+enum class BlinkerState {
+    OFF, LEFT, RIGHT, HAZARDS
+}
+
+enum class SleepPhase {
+    NONE,
+    STANDING_UP,
+    LYING_DOWN,
+    SLEEPING,
+    WAKING_UP,
+    SITTING_BACK
+}
+
+enum class WalkPhase {
+    INSIDE_CAB,
+    OPENING_DOOR_EXIT,
+    STEPPING_OUT,
+    WALKING_INSPECT,
+    STEPPING_IN,
+    CLOSING_DOOR_ENTER
+}
+
+data class TruckSimulationState(
+    val distanceMeters: Float = 0f,
+    val totalRouteMeters: Float = 425_000f,
+    val speedKmh: Float = 0f,
+    val speedMs: Float = 0f,
+    val rpm: Float = 680f,
+    val turboBoostPsi: Float = 0f,
+    val engineRunning: Boolean = true,
+    val engineCranking: Boolean = false,
+    val gear: Int = 1, // -1 = R, 0 = N, 1..maxGears
+    val maxGears: Int = 18,
+    val shifterPitchDeg: Float = -9f,
+    val shifterRollDeg: Float = -7f,
+    val steeringAngleNorm: Float = 0f,
+    val wheelRotationRad: Float = 0f,
+    val throttleInput: Float = 0f,
+    val brakeInput: Float = 0f,
+    val clutchInput: Float = 0f,
+    val clutchWarningTimer: Float = 0f,
+    val jakeBrakeStage: Int = 0,
+    val jakeBrakeActiveNow: Boolean = false,
+    val parkingBrakeEngaged: Boolean = false,
+    val primaryAirPsi: Float = 118f,
+    val secondaryAirPsi: Float = 118f,
+    val lowAirWarning: Boolean = false,
+    val springBrakeLocked: Boolean = false,
+    val fuelPercent: Float = 94f,
+    val fatiguePercent: Float = 8f,
+    val engineTempC: Float = 82f,
+    val damagePercent: Float = 0f,
+    val nearGasStation: Boolean = false,
+    val sleepPhase: SleepPhase = SleepPhase.NONE,
+    val sleepProgress: Float = 0f,
+    val sleepEyelidAlpha: Float = 0f,
+    val sleepHintTimer: Float = 0f,
+    val walkPhase: WalkPhase = WalkPhase.INSIDE_CAB,
+    val walkProgress: Float = 0f,
+    val doorOpenAngleDeg: Float = 0f,
+    val walkerOffsetLeft: Float = 2.45f,
+    val walkerOffsetForward: Float = 0.70f,
+    val walkerYawDeg: Float = -115f,
+    val walkHintTimer: Float = 0f,
+    val inspectionReport: String = "",
+    val headlightsOn: Boolean = false,
+    val wipersOn: Boolean = false,
+    val wiperAngleNorm: Float = 0f,
+    val blinkerState: BlinkerState = BlinkerState.OFF,
+    val blinkerLit: Boolean = false,
+    val hornActive: Boolean = false,
+    val worldX: Float = 0f,
+    val worldY: Float = 0f,
+    val worldZ: Float = 0f,
+    val truckHeadingRad: Float = 0f,
+    val trailerHeadingRad: Float = 0f,
+    val pitchRad: Float = 0f,
+    val trailerPitchRad: Float = 0f,
+    val rollRad: Float = 0f,
+    val lateralOffset: Float = 3.2f,
+    val isOffRoad: Boolean = false,
+    val roadSlopeRad: Float = 0f,
+    val aheadGradePercent: Int = 0,
+    val aheadCurveStrength: Float = 0f,
+    val weatherMode: WeatherMode = WeatherMode.AUTO_DYNAMIC,
+    val rainIntensity: Float = 0f,
+    val fogDensity: Float = 0.0018f,
+    val timeOfDay: Float = 0.35f,
+    val deliveryCompleted: Boolean = false,
+    val collisionBumpTimer: Float = 0f,
+    val odometerMeters: Float = 0f
+) {
+    val progressFraction: Float
+        get() = (distanceMeters / totalRouteMeters.coerceAtLeast(1f)).coerceIn(0f, 1f)
+}
+
+interface TruckAudioCallbacks {
+    fun onAirBrakeExhaust(intensity: Float)
+    fun onGovernorSneeze()
+    fun onParkingBrakeToggle(engaged: Boolean)
+    fun onGearShift()
+    fun onGearGrind()
+    fun onBlinkerTick(onPhase: Boolean)
+    fun onTurboBlowOff(intensity: Float)
+    fun onCollisionImpact(intensity: Float)
+    fun onAiHorn(pitchFactor: Float)
+    fun onRefuelComplete()
+    fun onEngineCrank()
+    fun onEngineStop()
+    fun onDoorOpenClose(opening: Boolean)
+    fun onFootstep()
+}
+
+class TruckPhysicsEngine(
+    private val truckSpec: AmericanTruckSpec,
+    private val trailerType: TrailerType,
+    private val roadWorld: MexicoRoadWorld
+) {
+    private var state = TruckSimulationState(
+        totalRouteMeters = roadWorld.totalLength,
+        maxGears = truckSpec.gearCount,
+        weatherMode = roadWorld.route.defaultWeather
+    )
+
+    private var prevBrakePressed = false
+    private var prevTurboPsi = 0f
+    private var shiftCooldown = 0f
+    private var blinkerTimer = 0f
+    private var wiperPhase = 0f
+    private var weatherClock = 0f
+    private var governorArmed = true
+    private var sleepPhaseTimer = 0f
+    private var sleepTimeOffset = 0f
+    private var walkPhaseTimer = 0f
+    private var crankTimer = 0f
+    private var footstepAccum = 0f
+    private val carSampleScratch = MutableRoadSample()
+    private val frontAxleScratch = MutableRoadSample()
+    private val rearAxleScratch = MutableRoadSample()
+
+    init {
+        val startSample = roadWorld.sampleAtDistance(16f)
+        val rx = -cos(startSample.headingRad)
+        val rz = sin(startSample.headingRad)
+        state = state.copy(
+            distanceMeters = 16f,
+            worldX = startSample.x + rx * 3.2f,
+            worldY = startSample.y + 0.04f,
+            worldZ = startSample.z + rz * 3.2f,
+            truckHeadingRad = startSample.headingRad,
+            trailerHeadingRad = startSample.headingRad,
+            pitchRad = -startSample.slopeRad,
+            trailerPitchRad = -startSample.slopeRad,
+            roadSlopeRad = startSample.slopeRad
+        )
+    }
+
+    fun currentState(): TruckSimulationState = state
+
+    fun setWeatherMode(mode: WeatherMode) {
+        state = state.copy(weatherMode = mode)
+    }
+
+    fun toggleHeadlights() {
+        state = state.copy(headlightsOn = !state.headlightsOn)
+    }
+
+    fun toggleWipers() {
+        state = state.copy(wipersOn = !state.wipersOn)
+    }
+
+    fun cycleJakeBrake() {
+        state = state.copy(jakeBrakeStage = (state.jakeBrakeStage + 1) % 3)
+    }
+
+    fun toggleParkingBrake(callbacks: TruckAudioCallbacks?) {
+        val next = !state.parkingBrakeEngaged
+        if (!next && state.primaryAirPsi < 32f) return
+        state = state.copy(parkingBrakeEngaged = next, springBrakeLocked = false)
+        callbacks?.onParkingBrakeToggle(next)
+    }
+
+    fun toggleEngineIgnition(callbacks: TruckAudioCallbacks?) {
+        if (state.sleepPhase != SleepPhase.NONE) return
+        if (state.engineRunning || crankTimer > 0f) {
+            crankTimer = 0f
+            state = state.copy(engineRunning = false, engineCranking = false, turboBoostPsi = 0f)
+            callbacks?.onEngineStop()
+        } else {
+            if (state.fuelPercent <= 0.1f) {
+                state = state.copy(walkHintTimer = 2.2f, inspectionReport = "¡Sin diésel! Para en gasolinera")
+                return
+            }
+            crankTimer = 1.05f
+            state = state.copy(engineCranking = true)
+            callbacks?.onEngineCrank()
+        }
+    }
+
+    fun setBlinker(target: BlinkerState) {
+        val next = if (state.blinkerState == target) BlinkerState.OFF else target
+        state = state.copy(blinkerState = next)
+    }
+
+    fun startSleepSequence(): Boolean {
+        if (state.sleepPhase != SleepPhase.NONE || state.walkPhase != WalkPhase.INSIDE_CAB) return false
+        if (state.speedKmh > 4f) {
+            state = state.copy(sleepHintTimer = 2.2f)
+            return false
+        }
+        sleepPhaseTimer = 0f
+        state = state.copy(
+            sleepPhase = SleepPhase.STANDING_UP,
+            sleepProgress = 0f,
+            sleepEyelidAlpha = 0f,
+            parkingBrakeEngaged = true,
+            sleepHintTimer = 0f
+        )
+        return true
+    }
+
+    fun startExitTruck(callbacks: TruckAudioCallbacks?): Boolean {
+        if (state.sleepPhase != SleepPhase.NONE || state.walkPhase != WalkPhase.INSIDE_CAB) return false
+        if (state.speedKmh > 4f) {
+            state = state.copy(walkHintTimer = 2.2f, inspectionReport = "¡Detén el tráiler antes de bajar!")
+            return false
+        }
+        walkPhaseTimer = 0f
+        state = state.copy(
+            walkPhase = WalkPhase.OPENING_DOOR_EXIT,
+            walkProgress = 0f,
+            parkingBrakeEngaged = true,
+            walkHintTimer = 0f,
+            inspectionReport = "Abriendo puerta del conductor..."
+        )
+        callbacks?.onDoorOpenClose(opening = true)
+        return true
+    }
+
+    fun startEnterTruck(callbacks: TruckAudioCallbacks?): Boolean {
+        if (state.walkPhase != WalkPhase.WALKING_INSPECT) return false
+        walkPhaseTimer = 0f
+        state = state.copy(
+            walkPhase = WalkPhase.STEPPING_IN,
+            walkProgress = 0f,
+            inspectionReport = "Subiendo a la cabina..."
+        )
+        callbacks?.onDoorOpenClose(opening = true)
+        return true
+    }
+
+    fun jumpToInspectZone(offsetLeft: Float, offsetForward: Float, yawDeg: Float, report: String) {
+        if (state.walkPhase != WalkPhase.WALKING_INSPECT) return
+        state = state.copy(
+            walkerOffsetLeft = offsetLeft,
+            walkerOffsetForward = offsetForward,
+            walkerYawDeg = yawDeg,
+            inspectionReport = report
+        )
+    }
+
+    fun inspectAndServiceTruck(callbacks: TruckAudioCallbacks?) {
+        val status = buildString {
+            append("Aire ${state.primaryAirPsi.roundToInt()} PSI • ")
+            append("Temp ${state.engineTempC.roundToInt()}°C • ")
+            append("Diésel ${state.fuelPercent.roundToInt()}% • ")
+            append(if (state.damagePercent > 1f) "Daño reparado" else "Llantas y ejes OK")
+        }
+        state = state.copy(
+            damagePercent = 0f,
+            primaryAirPsi = max(state.primaryAirPsi, 112f),
+            secondaryAirPsi = max(state.secondaryAirPsi, 112f),
+            inspectionReport = status
+        )
+        callbacks?.onRefuelComplete()
+    }
+
+    fun refuelDiesel(callbacks: TruckAudioCallbacks?) {
+        state = state.copy(fuelPercent = 100f)
+        callbacks?.onRefuelComplete()
+    }
+
+    fun repairTruck(callbacks: TruckAudioCallbacks?) {
+        state = state.copy(damagePercent = 0f, engineTempC = 80f)
+        callbacks?.onRefuelComplete()
+    }
+
+    private fun canShift(mode: TransmissionMode, clutchInput: Float, targetGear: Int): Boolean {
+        if (mode != TransmissionMode.MANUAL_CLUTCH) return true
+        if (targetGear == 0) return true
+        return clutchInput >= 0.30f
+    }
+
+    fun shiftUp(mode: TransmissionMode, clutchInput: Float, callbacks: TruckAudioCallbacks?) {
+        val next = (state.gear + 1).coerceAtMost(truckSpec.gearCount)
+        if (next != state.gear) {
+            if (!canShift(mode, clutchInput, next)) {
+                state = state.copy(clutchWarningTimer = 1.6f)
+                callbacks?.onGearGrind()
+                return
+            }
+            state = state.copy(gear = next, clutchWarningTimer = 0f)
+            callbacks?.onGearShift()
+        }
+    }
+
+    fun shiftDown(mode: TransmissionMode, clutchInput: Float, callbacks: TruckAudioCallbacks?) {
+        val next = (state.gear - 1).coerceAtLeast(-1)
+        if (next != state.gear) {
+            if (!canShift(mode, clutchInput, next)) {
+                state = state.copy(clutchWarningTimer = 1.6f)
+                callbacks?.onGearGrind()
+                return
+            }
+            state = state.copy(gear = next, clutchWarningTimer = 0f)
+            callbacks?.onGearShift()
+        }
+    }
+
+    fun setGearDirect(gear: Int, mode: TransmissionMode, clutchInput: Float, callbacks: TruckAudioCallbacks?) {
+        val clamped = gear.coerceIn(-1, truckSpec.gearCount)
+        if (clamped != state.gear) {
+            if (!canShift(mode, clutchInput, clamped)) {
+                state = state.copy(clutchWarningTimer = 1.6f)
+                callbacks?.onGearGrind()
+                return
+            }
+            state = state.copy(gear = clamped, clutchWarningTimer = 0f)
+            callbacks?.onGearShift()
+        }
+    }
+
+    fun step(
+        dtRaw: Float,
+        steerTargetNorm: Float,
+        throttleInput: Float,
+        brakeInput: Float,
+        clutchInput: Float,
+        hornActive: Boolean,
+        walkForwardInput: Float,
+        walkStrafeLeftInput: Float,
+        walkerCameraYawDeg: Float,
+        controls: ControlSettings,
+        dynamicWeatherEnabled: Boolean,
+        callbacks: TruckAudioCallbacks?
+    ): TruckSimulationState {
+        val dt = dtRaw.coerceIn(0.001f, 0.05f)
+        if (state.deliveryCompleted) return state
+
+        val s = state
+        if (s.sleepPhase != SleepPhase.NONE) {
+            return advanceSleepSequence(dt, callbacks)
+        }
+
+        // Handle starter cranking transition
+        var engineRunningNow = s.engineRunning
+        var engineCrankingNow = false
+        if (crankTimer > 0f) {
+            crankTimer = (crankTimer - dt).coerceAtLeast(0f)
+            if (crankTimer > 0f) {
+                engineCrankingNow = true
+            } else {
+                engineRunningNow = true
+                engineCrankingNow = false
+            }
+        }
+
+        // Advance door exit/enter or ground walk-around inspection
+        if (s.walkPhase != WalkPhase.INSIDE_CAB) {
+            return advanceWalkAndInspect(
+                dt = dt,
+                walkForwardInput = walkForwardInput,
+                walkStrafeLeftInput = walkStrafeLeftInput,
+                walkerCameraYawDeg = walkerCameraYawDeg,
+                engineRunningNow = engineRunningNow,
+                engineCrankingNow = engineCrankingNow,
+                callbacks = callbacks
+            )
+        }
+
+        val (nearSample, currentLat) = roadWorld.findNearestOnSpline(s.worldX, s.worldZ)
+        val effClutch = if (controls.transmissionMode == TransmissionMode.MANUAL_CLUTCH) {
+            clutchInput.coerceIn(0f, 1f)
+        } else 0f
+        val clutchEngagement = (1f - effClutch).coerceIn(0f, 1f)
+
+        // 1. Dynamic weather & day/night progression
+        weatherClock += dt
+        val (rain, fog, baseTod) = computeWeather(s.weatherMode, dynamicWeatherEnabled, s.progressFraction, weatherClock)
+        val tod = (baseTod + sleepTimeOffset) % 1.0f
+        val autoHeadlights = if (tod > 0.72f || tod < 0.18f || rain > 0.35f) true else s.headlightsOn
+
+        // 2. Smooth steering
+        val speedFactor = (1f - (abs(s.speedMs) / 40f) * 0.35f).coerceIn(0.55f, 1.0f)
+        val steerRate = 3.4f * controls.steeringSensitivity
+        val newSteer = moveToward(s.steeringAngleNorm, steerTargetNorm.coerceIn(-1f, 1f) * speedFactor, steerRate * dt)
+
+        // 3. Dual Air Brake Tanks (0..126 PSI)
+        var airPrimary = s.primaryAirPsi
+        var airSecondary = s.secondaryAirPsi
+        val brakingNow = brakeInput > 0.06f
+
+        if (brakingNow && !prevBrakePressed) {
+            airPrimary = (airPrimary - 1.4f).coerceAtLeast(0f)
+            airSecondary = (airSecondary - 1.1f).coerceAtLeast(0f)
+            if (airPrimary > 12f) {
+                callbacks?.onAirBrakeExhaust(0.38f * brakeInput.coerceIn(0.45f, 1.0f))
+            }
+        }
+        if (brakingNow) {
+            val bleed = (1.55f * brakeInput) * dt
+            airPrimary = (airPrimary - bleed).coerceAtLeast(0f)
+            airSecondary = (airSecondary - bleed * 0.85f).coerceAtLeast(0f)
+        }
+        if (!brakingNow && prevBrakePressed) {
+            callbacks?.onAirBrakeExhaust(0.95f)
+        }
+        prevBrakePressed = brakingNow
+
+        // Air compressor charges only while engine is running!
+        if (engineRunningNow && s.rpm > 620f && airPrimary < 126f) {
+            val chargeRate = 2.8f + ((s.rpm - 620f) / 1500f) * 5.2f
+            airPrimary = (airPrimary + chargeRate * dt).coerceAtMost(126f)
+            airSecondary = (airSecondary + chargeRate * 0.95f * dt).coerceAtMost(126f)
+        }
+        if (airPrimary >= 125.5f && governorArmed) {
+            governorArmed = false
+            callbacks?.onGovernorSneeze()
+        } else if (airPrimary < 110f) {
+            governorArmed = true
+        }
+
+        val lowAir = airPrimary < 60f || airSecondary < 60f
+        var parkingEngaged = s.parkingBrakeEngaged
+        var springLocked = s.springBrakeLocked
+        if (airPrimary < 30f && !parkingEngaged) {
+            parkingEngaged = true
+            springLocked = true
+            callbacks?.onParkingBrakeToggle(true)
+        }
+
+        // 4. Drivetrain, ignition state & transmission
+        val totalMassKg = truckSpec.chassisMassKg + trailerType.cargoMassKg
+        val maxPowerWatts = truckSpec.horsePower * 745.7f
+        val maxTorqueNm = truckSpec.torqueLbFt * 1.3558f
+
+        var gear = s.gear
+        val speedMs = s.speedMs
+        val absSpeed = abs(speedMs)
+        val effThrottle = if (engineRunningNow && s.fuelPercent > 0.05f) throttleInput else 0f
+
+        if (engineRunningNow && controls.transmissionMode == TransmissionMode.AUTOMATIC && gear >= 1) {
+            shiftCooldown = (shiftCooldown - dt).coerceAtLeast(0f)
+            if (shiftCooldown <= 0f) {
+                val estRpm = computeWheelRpm(absSpeed, gear, truckSpec.gearCount)
+                if (estRpm > 1780f && gear < truckSpec.gearCount && effThrottle > 0.1f) {
+                    gear += 1
+                    shiftCooldown = 0.42f
+                    callbacks?.onGearShift()
+                } else if (estRpm < 1020f && gear > 1) {
+                    gear -= 1
+                    shiftCooldown = 0.35f
+                    callbacks?.onGearShift()
+                }
+            }
+        }
+
+        val wheelRpm = computeWheelRpm(absSpeed, abs(gear).coerceAtLeast(1), truckSpec.gearCount)
+        val freeRevRpm = 680f + effThrottle * 1480f
+        val targetRpm = when {
+            engineCrankingNow -> 230f
+            !engineRunningNow -> if (gear != 0 && clutchEngagement > 0.5f) (wheelRpm * 0.4f).coerceAtLeast(0f) else 0f
+            gear == 0 -> freeRevRpm
+            effClutch > 0.35f -> freeRevRpm * effClutch + max(680f, wheelRpm) * (1f - effClutch)
+            absSpeed < 1.2f && effThrottle > 0.05f -> 960f + effThrottle * 650f
+            else -> max(680f, wheelRpm)
+        }.coerceIn(0f, 2200f)
+        val rpmLerpSpeed = if (engineRunningNow) 8.5f else 4.2f
+        val rpm = s.rpm + (targetRpm - s.rpm) * min(1f, dt * rpmLerpSpeed)
+
+        val gearRatio = gearRatioFor(gear, truckSpec.gearCount)
+        val finalDrive = 3.55f
+        val wheelRadius = 0.52f
+        val torqueFactor = (1f - abs(rpm - 1450f) / 1500f).coerceIn(0.45f, 1.0f)
+        val engineTorque = if (engineRunningNow) maxTorqueNm * torqueFactor * effThrottle * clutchEngagement else 0f
+        val driveForce = if (!engineRunningNow || gear == 0 || parkingEngaged || clutchEngagement < 0.05f) {
+            0f
+        } else {
+            val rawForce = (engineTorque * gearRatio * finalDrive * 0.90f) / wheelRadius
+            val powerCap = if (absSpeed > 2f) (maxPowerWatts * effThrottle * clutchEngagement) / absSpeed else rawForce
+            val capped = min(abs(rawForce), abs(powerCap).coerceAtLeast(12000f))
+            if (gear < 0) -capped else capped
+        }
+
+        val headingAlign = cos(s.truckHeadingRad - nearSample.headingRad)
+        val effectiveSlope = nearSample.slopeRad * headingAlign
+        val gravityForce = -totalMassKg * 9.81f * sin(effectiveSlope)
+
+        val offRoad = abs(currentLat) > 7.6f
+        val rollCoeff = if (offRoad) 0.032f else 0.0075f
+        val rollingResist = totalMassKg * 9.81f * rollCoeff * (if (speedMs >= 0f) 1f else -1f)
+        val aeroDrag = 0.5f * 1.225f * 6.8f * 0.65f * speedMs * absSpeed
+
+        val airEffectiveness = (airPrimary / 95f).coerceIn(0.15f, 1.0f)
+        val tractionMult = (1.0f - rain * 0.22f) * (if (offRoad) 0.85f else 1.0f)
+        val serviceBrakeForceMag = if (brakingNow) {
+            215000f * brakeInput * airEffectiveness * tractionMult
+        } else 0f
+        val parkingBrakeForceMag = if (parkingEngaged) 175000f * tractionMult else 0f
+
+        val jakeActive = engineRunningNow && s.jakeBrakeStage > 0 && effThrottle < 0.05f && speedMs > 3.5f && gear >= 1 && clutchEngagement > 0.5f
+        val jakeForceMag = if (jakeActive) {
+            val stageMult = if (s.jakeBrakeStage == 1) 0.55f else 1.0f
+            val rpmScale = ((rpm - 800f) / 1200f).coerceIn(0.2f, 1.15f)
+            68000f * stageMult * rpmScale
+        } else 0f
+
+        val brakingTotalMag = serviceBrakeForceMag + parkingBrakeForceMag + jakeForceMag
+        val netPropulsion = driveForce + gravityForce - (if (absSpeed > 0.1f) rollingResist + aeroDrag else 0f)
+
+        var nextSpeedMs = speedMs + (netPropulsion / totalMassKg) * dt
+        if (brakingTotalMag > 0f) {
+            val decel = (brakingTotalMag / totalMassKg) * dt
+            nextSpeedMs = if (abs(nextSpeedMs) <= decel) 0f
+            else nextSpeedMs - decel * (if (nextSpeedMs > 0f) 1f else -1f)
+        } else if (abs(nextSpeedMs) < 0.15f && effThrottle < 0.02f && abs(effectiveSlope) < 0.015f) {
+            nextSpeedMs = 0f
+        }
+
+        val maxMs = truckSpec.maxSpeedKmh / 3.6f
+        nextSpeedMs = nextSpeedMs.coerceIn(-9f, maxMs)
+
+        // 5. TRUE FREE-ROAM 3D VEHICLE KINEMATICS
+        val steerAngleRad = newSteer * 0.52f
+        val wheelbase = 6.2f
+        val yawDelta = -(nextSpeedMs / wheelbase) * sin(steerAngleRad) * dt
+        val nextHeading = normalizeAngle(s.truckHeadingRad + yawDelta)
+
+        var nextX = s.worldX + sin(nextHeading) * nextSpeedMs * dt
+        var nextZ = s.worldZ + cos(nextHeading) * nextSpeedMs * dt
+
+        val (updatedSample, updatedLat) = roadWorld.findNearestOnSpline(nextX, nextZ)
+        val clampedLat = updatedLat.coerceIn(-85f, 85f)
+        if (abs(updatedLat) > 85f) {
+            val rx = -cos(updatedSample.headingRad)
+            val rz = sin(updatedSample.headingRad)
+            nextX = updatedSample.x + rx * clampedLat
+            nextZ = updatedSample.z + rz * clampedLat
+        }
+
+        val offRoadBlend = ((abs(clampedLat) - 9.5f) / 14f).coerceIn(0f, 1f)
+        val groundY = updatedSample.y - offRoadBlend * 1.45f + 0.04f
+
+        val trailerWheelbase = 11.5f
+        val headingDiff = normalizeAngle(nextHeading - s.trailerHeadingRad)
+        val trailerHeading = normalizeAngle(
+            s.trailerHeadingRad + (nextSpeedMs / trailerWheelbase) * sin(headingDiff) * dt * 2.1f
+        )
+
+        // Exact road-hugging trailer pitch from kingpin height to rear tandem wheel road contact!
+        val hitchX = nextX - sin(nextHeading) * 2.5f
+        val hitchZ = nextZ - cos(nextHeading) * 2.5f
+        val rearTandemX = hitchX - sin(trailerHeading) * 9.7f
+        val rearTandemZ = hitchZ - cos(trailerHeading) * 9.7f
+        val (rearSample, rearLat) = roadWorld.findNearestOnSpline(rearTandemX, rearTandemZ)
+        val rearOffBlend = ((abs(rearLat) - 9.5f) / 14f).coerceIn(0f, 1f)
+        val rearGroundY = rearSample.y - rearOffBlend * 1.45f + 0.04f
+
+        // 6. ADVANCED TRAFFIC AI (ZERO SIDEWAYS SKATING: velocity-coupled steering + exact heading!)
+        var bumpTimer = (s.collisionBumpTimer - dt).coerceAtLeast(0f)
+        var damagePct = s.damagePercent
+        val traffic = roadWorld.traffic
+
+        // 6a. Pairwise AI-to-AI collision detection
+        for (i in traffic.indices) {
+            val a = traffic[i]
+            if (abs(a.s - updatedSample.s) > 360f) continue
+            for (j in i + 1 until traffic.size) {
+                val b = traffic[j]
+                if (a.hasCrashed && b.hasCrashed) continue
+                val minLen = vehicleCollisionLength(a.type) * 0.5f + vehicleCollisionLength(b.type) * 0.5f
+                if (abs(a.s - b.s) < minLen && abs(a.laneOffset - b.laneOffset) < 2.25f) {
+                    a.hasCrashed = true
+                    b.hasCrashed = true
+                    a.crashPulloverTimer = 14f
+                    b.crashPulloverTimer = 14f
+                    a.speedMs *= 0.45f
+                    b.speedMs *= 0.45f
+                    a.targetLaneOffset = if (a.isOncoming) -5.6f else 5.6f
+                    b.targetLaneOffset = if (b.isOncoming) -5.6f else 5.6f
+                    if (abs(a.s - updatedSample.s) < 110f) {
+                        callbacks?.onCollisionImpact(0.65f)
+                        callbacks?.onAiHorn(1.12f)
+                    }
+                }
+            }
+        }
+
+        var anyTrafficBlinker = false
+        for (i in traffic.indices) {
+            val car = traffic[i]
+            if (car.honkCooldown > 0f) car.honkCooldown -= dt
+
+            val prevLat = car.laneOffset
+            roadWorld.sampleInto(car.s, carSampleScratch)
+
+            if (car.hasCrashed) {
+                car.crashPulloverTimer -= dt
+                car.targetLaneOffset = if (car.isOncoming) -5.6f else 5.6f
+                // Only steer laterally while rolling forward (never skate sideways when stopped!)
+                val rollSpeed = abs(car.speedMs)
+                val maxLat = min(2.2f, rollSpeed * 0.45f)
+                car.laneOffset = moveToward(car.laneOffset, car.targetLaneOffset, maxLat * dt)
+                val pullTargetSpeed = if (abs(car.laneOffset - car.targetLaneOffset) > 0.45f) {
+                    if (car.isOncoming) -5.5f else 5.5f
+                } else 0f
+                car.speedMs = moveToward(car.speedMs, pullTargetSpeed, 6.5f * dt)
+                car.s = (car.s + car.speedMs * dt).coerceIn(20f, roadWorld.totalLength - 20f)
+                car.isBraking = true
+                car.blinkerLeft = true
+                car.blinkerRight = true
+                anyTrafficBlinker = true
+
+                val latVel = (car.laneOffset - prevLat) / dt
+                if (abs(car.speedMs) > 0.7f) {
+                    car.headingRad = normalizeAngle(carSampleScratch.headingRad + atan2(-latVel, car.speedMs))
+                } else {
+                    val parkedYaw = if (car.isOncoming) carSampleScratch.headingRad + PI.toFloat() else carSampleScratch.headingRad
+                    car.headingRad = lerpAngle(car.headingRad, normalizeAngle(parkedYaw), min(1f, dt * 4f))
+                }
+
+                if (car.crashPulloverTimer <= 0f || abs(car.s - updatedSample.s) > 420f) {
+                    car.hasCrashed = false
+                    car.s = (updatedSample.s + 470f).coerceIn(20f, roadWorld.totalLength - 20f)
+                    car.laneOffset = if (car.isOncoming) -3.4f else 3.4f
+                    car.targetLaneOffset = car.laneOffset
+                    car.speedMs = car.desiredSpeedMs
+                    roadWorld.sampleInto(car.s, carSampleScratch)
+                    car.headingRad = if (car.isOncoming) normalizeAngle(carSampleScratch.headingRad + PI.toFloat()) else carSampleScratch.headingRad
+                }
+                continue
+            }
+
+            val gradeFactor = when (car.type) {
+                TrafficVehicleType.TRAILER_TRUCK -> (1f - sin(carSampleScratch.slopeRad) * 3.8f).coerceIn(0.45f, 1.15f)
+                TrafficVehicleType.COACH_BUS -> (1f - sin(carSampleScratch.slopeRad) * 2.4f).coerceIn(0.65f, 1.12f)
+                else -> (1f - sin(carSampleScratch.slopeRad) * 1.0f).coerceIn(0.85f, 1.10f)
+            }
+            var targetSpeed = car.desiredSpeedMs * gradeFactor
+            car.isBraking = false
+            car.blinkerLeft = false
+            car.blinkerRight = false
+
+            if (!car.isOncoming) {
+                var minGap = 999f
+                var aheadSpeed = targetSpeed
+
+                val playerGap = updatedSample.s - car.s
+                if (playerGap in 3f..62f && abs(clampedLat - car.laneOffset) < 2.5f) {
+                    minGap = playerGap
+                    aheadSpeed = max(0f, nextSpeedMs)
+                }
+
+                for (j in traffic.indices) {
+                    if (i == j) continue
+                    val other = traffic[j]
+                    val gap = other.s - car.s
+                    if (gap in 2f..62f && abs(other.laneOffset - car.laneOffset) < 2.25f) {
+                        if (gap < minGap) {
+                            minGap = gap
+                            aheadSpeed = max(0f, other.speedMs)
+                        }
+                    }
+                }
+
+                if (playerGap in 4f..22f && abs(clampedLat - car.laneOffset) < 2.4f &&
+                    car.speedMs - nextSpeedMs > 5.5f && car.honkCooldown <= 0f
+                ) {
+                    car.honkCooldown = 4.5f
+                    if (abs(car.s - updatedSample.s) < 95f) {
+                        callbacks?.onAiHorn(if (car.type == TrafficVehicleType.TRAILER_TRUCK) 0.72f else 1.15f)
+                    }
+                }
+
+                if (car.overtakeTimer > 0f) {
+                    var dangerOncoming = abs(clampedLat - (-2.4f)) < 2.4f && updatedSample.s in (car.s - 12f)..(car.s + 45f)
+                    if (!dangerOncoming) {
+                        for (j in traffic.indices) {
+                            val o = traffic[j]
+                            if (o.isOncoming && !o.hasCrashed && o.s > car.s - 10f && o.s < car.s + 125f) {
+                                dangerOncoming = true
+                                break
+                            }
+                        }
+                    }
+                    if (dangerOncoming) {
+                        car.overtakeTimer = 0f
+                        car.targetLaneOffset = 3.4f
+                        car.blinkerRight = true
+                        car.isBraking = true
+                        targetSpeed = aheadSpeed * 0.85f
+                    } else {
+                        car.overtakeTimer -= dt
+                        car.targetLaneOffset = -2.35f
+                        car.blinkerLeft = true
+                        targetSpeed *= 1.15f
+                    }
+                } else {
+                    car.targetLaneOffset = 3.4f
+                }
+
+                if (minGap < 46f && targetSpeed > aheadSpeed + 2.2f) {
+                    val playerBlockingPass = abs(clampedLat - (-2.35f)) < 2.7f && abs(updatedSample.s - car.s) < 42f
+                    var oncomingThreat = false
+                    var sameDirPassBusy = false
+                    for (j in traffic.indices) {
+                        if (i == j) continue
+                        val other = traffic[j]
+                        if (other.isOncoming && !other.hasCrashed && other.s > car.s - 15f && other.s < car.s + 175f) {
+                            oncomingThreat = true
+                        }
+                        if (abs(other.laneOffset - (-2.35f)) < 2.3f && abs(other.s - car.s) < 28f) {
+                            sameDirPassBusy = true
+                        }
+                        if (oncomingThreat && sameDirPassBusy) break
+                    }
+                    if (!oncomingThreat && !playerBlockingPass && !sameDirPassBusy &&
+                        car.type != TrafficVehicleType.TRAILER_TRUCK && car.overtakeTimer <= 0f
+                    ) {
+                        car.overtakeTimer = 4.8f
+                        car.targetLaneOffset = -2.35f
+                        car.blinkerLeft = true
+                    } else if (minGap < 38f) {
+                        val desiredGap = 16f + car.speedMs * 0.68f
+                        if (minGap < desiredGap) {
+                            targetSpeed = min(targetSpeed, aheadSpeed * (minGap / desiredGap).coerceIn(0f, 1f))
+                            car.isBraking = true
+                        }
+                    }
+                } else if (abs(car.laneOffset - 3.4f) > 0.4f && car.overtakeTimer <= 0f) {
+                    var rightLaneBusy = abs(clampedLat - 3.4f) < 2.5f && abs(updatedSample.s - car.s) < 26f
+                    if (!rightLaneBusy) {
+                        for (j in traffic.indices) {
+                            if (i == j) continue
+                            val o = traffic[j]
+                            if (abs(o.laneOffset - 3.4f) < 2.25f && abs(o.s - car.s) < 24f) {
+                                rightLaneBusy = true
+                                break
+                            }
+                        }
+                    }
+                    if (!rightLaneBusy) {
+                        car.targetLaneOffset = 3.4f
+                        car.blinkerRight = true
+                    } else {
+                        car.overtakeTimer = 0.85f
+                    }
+                }
+            } else {
+                var minGap = 999f
+                var aheadSpeed = targetSpeed
+                for (j in traffic.indices) {
+                    if (i == j) continue
+                    val other = traffic[j]
+                    val gap = car.s - other.s
+                    if (gap in 2f..58f && abs(other.laneOffset - car.laneOffset) < 2.25f) {
+                        if (gap < minGap) {
+                            minGap = gap
+                            aheadSpeed = min(0f, other.speedMs)
+                        }
+                    }
+                }
+                val playerInOncomingPath = (car.s - updatedSample.s) in 4f..92f && abs(clampedLat - (-3.4f)) < 2.7f
+                if (playerInOncomingPath) {
+                    car.targetLaneOffset = -5.4f
+                    targetSpeed *= 0.40f
+                    car.isBraking = true
+                    car.blinkerRight = true
+                    if (car.honkCooldown <= 0f) {
+                        car.honkCooldown = 3.8f
+                        callbacks?.onAiHorn(if (car.type == TrafficVehicleType.TRAILER_TRUCK) 0.70f else 1.22f)
+                    }
+                } else {
+                    car.targetLaneOffset = -3.4f
+                    if (minGap < 36f) {
+                        targetSpeed = max(targetSpeed, aheadSpeed)
+                        car.isBraking = true
+                    }
+                }
+            }
+
+            if (car.blinkerLeft || car.blinkerRight) {
+                anyTrafficBlinker = true
+            }
+
+            val accelRate = if (car.isBraking) 13f else 5.8f
+            car.speedMs = moveToward(car.speedMs, targetSpeed, accelRate * dt)
+
+            // Speed-coupled lateral steering: cars NEVER slide sideways faster than steering geometry allows!
+            val maxLatRate = min(2.4f, abs(car.speedMs) * 0.28f)
+            car.laneOffset = moveToward(car.laneOffset, car.targetLaneOffset, maxLatRate * dt)
+            car.s += car.speedMs * dt
+
+            if (car.s > updatedSample.s + 540f) {
+                car.s = updatedSample.s - 310f
+                car.laneOffset = if (car.isOncoming) -3.4f else 3.4f
+                car.targetLaneOffset = car.laneOffset
+                car.overtakeTimer = 0f
+            } else if (car.s < updatedSample.s - 360f) {
+                car.s = updatedSample.s + 500f
+                car.laneOffset = if (car.isOncoming) -3.4f else 3.4f
+                car.targetLaneOffset = car.laneOffset
+                car.overtakeTimer = 0f
+            }
+            car.s = car.s.coerceIn(20f, roadWorld.totalLength - 20f)
+
+            roadWorld.sampleInto(car.s, carSampleScratch)
+            val latVel = (car.laneOffset - prevLat) / dt
+            if (abs(car.speedMs) > 0.6f) {
+                val targetCarYaw = normalizeAngle(carSampleScratch.headingRad + atan2(-latVel, car.speedMs))
+                car.headingRad = lerpAngle(car.headingRad, targetCarYaw, min(1f, dt * 10f))
+            } else {
+                val neutralYaw = if (car.isOncoming) carSampleScratch.headingRad + PI.toFloat() else carSampleScratch.headingRad
+                car.headingRad = lerpAngle(car.headingRad, normalizeAngle(neutralYaw), min(1f, dt * 5f))
+            }
+
+            // AI-to-Player collision check
+            val crx = -cos(carSampleScratch.headingRad)
+            val crz = sin(carSampleScratch.headingRad)
+            val cx = carSampleScratch.x + crx * car.laneOffset
+            val cz = carSampleScratch.z + crz * car.laneOffset
+            val dx = cx - nextX
+            val dz = cz - nextZ
+            val hitRadiusSq = if (car.type == TrafficVehicleType.TRAILER_TRUCK || car.type == TrafficVehicleType.COACH_BUS) 26f else 18f
+            if (dx * dx + dz * dz < hitRadiusSq && (absSpeed > 2.0f || abs(car.speedMs) > 2.0f)) {
+                val relSpeed = abs(nextSpeedMs - car.speedMs)
+                nextSpeedMs *= 0.42f
+                bumpTimer = 0.65f
+                damagePct = (damagePct + (relSpeed * 0.42f).coerceIn(2f, 18f)).coerceAtMost(100f)
+                car.hasCrashed = true
+                car.crashPulloverTimer = 12f
+                car.speedMs = if (car.isOncoming) -5.5f else 5.5f
+                car.targetLaneOffset = if (car.isOncoming) -5.6f else 5.6f
+                car.blinkerLeft = true
+                car.blinkerRight = true
+                anyTrafficBlinker = true
+                callbacks?.onCollisionImpact((relSpeed / 25f).coerceIn(0.35f, 1.0f))
+                callbacks?.onAiHorn(1.05f)
+            }
+        }
+
+        // 7. Cab suspension pitch/roll (negative X-rotation pitches nose UP on uphill slopes!)
+        val accelMs2 = (nextSpeedMs - speedMs) / dt
+        roadWorld.sampleInto((updatedSample.s + 2.4f).coerceAtMost(roadWorld.totalLength - 0.1f), frontAxleScratch)
+        roadWorld.sampleInto((updatedSample.s - 2.8f).coerceAtLeast(0f), rearAxleScratch)
+        val tractorRoadSlope = atan2(frontAxleScratch.y - rearAxleScratch.y, 5.2f) * headingAlign
+        val targetPitch = (-accelMs2 * 0.010f).coerceIn(-0.040f, 0.040f) - tractorRoadSlope
+        val targetRoll = (-newSteer * (nextSpeedMs / 26f) * 0.055f).coerceIn(-0.06f, 0.06f)
+        val pitchRad = s.pitchRad + (targetPitch - s.pitchRad) * min(1f, dt * 10f)
+        val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * 7f)
+
+        val hitchWorldY = groundY + 2.5f * sin(pitchRad)
+        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f)
+        val trailerPitchRad = s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 12f)
+
+        val (targetShiftPitch, targetShiftRoll) = shifterAnglesForGear(gear)
+        val shifterPitch = s.shifterPitchDeg + (targetShiftPitch - s.shifterPitchDeg) * min(1f, dt * 15f)
+        val shifterRoll = s.shifterRollDeg + (targetShiftRoll - s.shifterRollDeg) * min(1f, dt * 15f)
+
+        val turboTarget = if (engineRunningNow && effThrottle > 0.2f && rpm > 1050f) {
+            ((rpm - 900f) / 1100f) * 28f * effThrottle
+        } else 0f
+        val turbo = s.turboBoostPsi + (turboTarget - s.turboBoostPsi) * min(1f, dt * 5f)
+        if (prevTurboPsi > 12f && effThrottle < 0.08f && turbo < prevTurboPsi - 1.2f) {
+            callbacks?.onTurboBlowOff((prevTurboPsi / 28f).coerceIn(0.3f, 1.0f))
+        }
+        prevTurboPsi = turbo
+
+        if (s.wipersOn || rain > 0.35f) {
+            wiperPhase += dt * (2.6f + rain * 1.6f)
+        }
+        val wiperAngle = if (s.wipersOn || rain > 0.35f) sin(wiperPhase) else -1f
+
+        var blinkerLit = s.blinkerLit
+        if (s.blinkerState != BlinkerState.OFF || anyTrafficBlinker) {
+            blinkerTimer += dt
+            if (blinkerTimer >= 0.42f) {
+                blinkerTimer = 0f
+                blinkerLit = !blinkerLit
+                if (s.blinkerState != BlinkerState.OFF) {
+                    callbacks?.onBlinkerTick(blinkerLit)
+                }
+            }
+        } else {
+            blinkerLit = false
+            blinkerTimer = 0f
+        }
+
+        val fuelUsed = if (engineRunningNow) (0.0010f + effThrottle * 0.0072f) * dt else 0f
+        val nearGas = roadWorld.isNearGasStation(updatedSample.s)
+        var nextFuel = (s.fuelPercent - fuelUsed).coerceAtLeast(0f)
+        if (nextFuel <= 0.05f && engineRunningNow) {
+            engineRunningNow = false
+            callbacks?.onEngineStop()
+        }
+        if (nearGas && absSpeed < 1.5f && nextFuel < 99.5f) {
+            nextFuel = (nextFuel + 16f * dt).coerceAtMost(100f)
+            if (nextFuel >= 99.8f && s.fuelPercent < 99.8f) {
+                callbacks?.onRefuelComplete()
+            }
+        }
+
+        val nightFactor = if (tod > 0.72f || tod < 0.16f) 1.35f else 1.0f
+        val fatigueRate = (0.055f + (absSpeed / 30f) * 0.11f) * nightFactor
+        val nextFatigue = (s.fatiguePercent + fatigueRate * dt).coerceIn(0f, 100f)
+
+        val targetTemp = if (engineRunningNow) {
+            (76f + (effThrottle * 19f) + (abs(sin(effectiveSlope)) * 110f) + (damagePct * 0.14f)).coerceIn(72f, 109f)
+        } else 34f
+        val tempRate = if (engineRunningNow) 0.35f else 0.06f
+        val nextTemp = s.engineTempC + (targetTemp - s.engineTempC) * min(1f, dt * tempRate)
+
+        val delivered = updatedSample.s >= roadWorld.totalLength - 45f
+
+        state = s.copy(
+            distanceMeters = updatedSample.s,
+            speedMs = nextSpeedMs,
+            speedKmh = abs(nextSpeedMs) * 3.6f,
+            rpm = rpm,
+            turboBoostPsi = turbo,
+            engineRunning = engineRunningNow,
+            engineCranking = engineCrankingNow,
+            gear = gear,
+            shifterPitchDeg = shifterPitch,
+            shifterRollDeg = shifterRoll,
+            steeringAngleNorm = newSteer,
+            wheelRotationRad = s.wheelRotationRad + (nextSpeedMs / wheelRadius) * dt,
+            throttleInput = effThrottle,
+            brakeInput = brakeInput,
+            clutchInput = effClutch,
+            clutchWarningTimer = (s.clutchWarningTimer - dt).coerceAtLeast(0f),
+            sleepHintTimer = (s.sleepHintTimer - dt).coerceAtLeast(0f),
+            walkHintTimer = (s.walkHintTimer - dt).coerceAtLeast(0f),
+            jakeBrakeActiveNow = jakeActive,
+            parkingBrakeEngaged = parkingEngaged,
+            primaryAirPsi = airPrimary,
+            secondaryAirPsi = airSecondary,
+            lowAirWarning = lowAir,
+            springBrakeLocked = springLocked,
+            fuelPercent = nextFuel,
+            fatiguePercent = nextFatigue,
+            engineTempC = nextTemp,
+            damagePercent = damagePct,
+            nearGasStation = nearGas,
+            headlightsOn = autoHeadlights,
+            wiperAngleNorm = wiperAngle,
+            blinkerLit = blinkerLit,
+            hornActive = hornActive,
+            worldX = nextX,
+            worldY = groundY,
+            worldZ = nextZ,
+            truckHeadingRad = nextHeading,
+            trailerHeadingRad = trailerHeading,
+            pitchRad = pitchRad,
+            trailerPitchRad = trailerPitchRad,
+            rollRad = rollRad,
+            lateralOffset = clampedLat,
+            isOffRoad = offRoad,
+            roadSlopeRad = effectiveSlope,
+            aheadGradePercent = updatedSample.aheadGradePercent,
+            aheadCurveStrength = updatedSample.aheadCurveStrength,
+            rainIntensity = rain,
+            fogDensity = fog,
+            timeOfDay = tod,
+            deliveryCompleted = delivered,
+            collisionBumpTimer = bumpTimer,
+            odometerMeters = s.odometerMeters + abs(nextSpeedMs) * dt
+        )
+        return state
+    }
+
+    private fun advanceWalkAndInspect(
+        dt: Float,
+        walkForwardInput: Float,
+        walkStrafeLeftInput: Float,
+        walkerCameraYawDeg: Float,
+        engineRunningNow: Boolean,
+        engineCrankingNow: Boolean,
+        callbacks: TruckAudioCallbacks?
+    ): TruckSimulationState {
+        walkPhaseTimer += dt
+        val s = state
+        var nextPhase = s.walkPhase
+        var doorAngle = s.doorOpenAngleDeg
+        var phaseDur = 0.85f
+        var offLeft = s.walkerOffsetLeft
+        var offFwd = s.walkerOffsetForward
+        var report = s.inspectionReport
+
+        when (s.walkPhase) {
+            WalkPhase.OPENING_DOOR_EXIT -> {
+                phaseDur = 0.85f
+                val p = (walkPhaseTimer / phaseDur).coerceIn(0f, 1f)
+                val ease = p * p * (3f - 2f * p)
+                doorAngle = ease * 68f
+                if (walkPhaseTimer >= phaseDur) {
+                    nextPhase = WalkPhase.STEPPING_OUT
+                    walkPhaseTimer = 0f
+                }
+            }
+            WalkPhase.STEPPING_OUT -> {
+                phaseDur = 1.05f
+                val p = (walkPhaseTimer / phaseDur).coerceIn(0f, 1f)
+                val ease = p * p * (3f - 2f * p)
+                doorAngle = if (p > 0.65f) 68f * (1f - (p - 0.65f) / 0.35f) else 68f
+                offLeft = 0.48f + ease * 2.15f
+                offFwd = 0.18f + ease * 0.55f
+                if (walkPhaseTimer >= phaseDur) {
+                    doorAngle = 0f
+                    nextPhase = WalkPhase.WALKING_INSPECT
+                    walkPhaseTimer = 0f
+                    report = "Caminando fuera • Revisa motor, llantas y remolque"
+                    callbacks?.onDoorOpenClose(opening = false)
+                }
+            }
+            WalkPhase.WALKING_INSPECT -> {
+                phaseDur = 1f
+                doorAngle = 0f
+                val yawRad = Math.toRadians(walkerCameraYawDeg.toDouble()).toFloat()
+                // Relative to truck axes (+Left, +Forward): looking yaw=0 is +Fwd; yaw>0 turns Right (-Left)
+                val lookFwdX = -sin(yawRad) // +Left component
+                val lookFwdZ = cos(yawRad)  // +Fwd component
+                val strafeLeftX = cos(yawRad)
+                val strafeLeftZ = sin(yawRad)
+
+                val walkSpeed = 3.6f
+                val dLeft = (lookFwdX * walkForwardInput + strafeLeftX * walkStrafeLeftInput) * walkSpeed * dt
+                val dFwd = (lookFwdZ * walkForwardInput + strafeLeftZ * walkStrafeLeftInput) * walkSpeed * dt
+                var candLeft = (offLeft + dLeft).coerceIn(-6.5f, 6.5f)
+                var candFwd = (offFwd + dFwd).coerceIn(-15.5f, 5.5f)
+
+                // Keep walker outside the truck & trailer hitbox!
+                if (abs(candLeft) < 1.55f && candFwd in -14.2f..3.4f) {
+                    if (abs(offLeft) >= 1.55f) candLeft = offLeft else candFwd = offFwd
+                }
+                val moved = abs(candLeft - offLeft) + abs(candFwd - offFwd)
+                offLeft = candLeft
+                offFwd = candFwd
+                if (moved > 0.002f) {
+                    footstepAccum += moved
+                    if (footstepAccum >= 1.15f) {
+                        footstepAccum = 0f
+                        callbacks?.onFootstep()
+                    }
+                }
+            }
+            WalkPhase.STEPPING_IN -> {
+                phaseDur = 1.05f
+                val p = (walkPhaseTimer / phaseDur).coerceIn(0f, 1f)
+                val ease = p * p * (3f - 2f * p)
+                doorAngle = min(68f, p * 1.4f * 68f)
+                offLeft = s.walkerOffsetLeft + (0.48f - s.walkerOffsetLeft) * ease
+                offFwd = s.walkerOffsetForward + (0.18f - s.walkerOffsetForward) * ease
+                if (walkPhaseTimer >= phaseDur) {
+                    nextPhase = WalkPhase.CLOSING_DOOR_ENTER
+                    walkPhaseTimer = 0f
+                    callbacks?.onDoorOpenClose(opening = false)
+                }
+            }
+            WalkPhase.CLOSING_DOOR_ENTER -> {
+                phaseDur = 0.72f
+                val p = (walkPhaseTimer / phaseDur).coerceIn(0f, 1f)
+                val ease = p * p * (3f - 2f * p)
+                doorAngle = 68f * (1f - ease)
+                if (walkPhaseTimer >= phaseDur) {
+                    doorAngle = 0f
+                    nextPhase = WalkPhase.INSIDE_CAB
+                    walkPhaseTimer = 0f
+                    report = ""
+                }
+            }
+            WalkPhase.INSIDE_CAB -> Unit
+        }
+
+        val idleTargetRpm = when {
+            engineCrankingNow -> 230f
+            engineRunningNow -> 680f
+            else -> 0f
+        }
+        val rpm = s.rpm + (idleTargetRpm - s.rpm) * min(1f, dt * 6f)
+
+        state = s.copy(
+            walkPhase = nextPhase,
+            walkProgress = (walkPhaseTimer / phaseDur).coerceIn(0f, 1f),
+            doorOpenAngleDeg = doorAngle,
+            walkerOffsetLeft = offLeft,
+            walkerOffsetForward = offFwd,
+            walkerYawDeg = walkerCameraYawDeg,
+            inspectionReport = report,
+            engineRunning = engineRunningNow,
+            engineCranking = engineCrankingNow,
+            rpm = rpm,
+            speedMs = 0f,
+            speedKmh = 0f
+        )
+        return state
+    }
+
+    private fun advanceSleepSequence(dt: Float, callbacks: TruckAudioCallbacks?): TruckSimulationState {
+        sleepPhaseTimer += dt
+        val s = state
+        var nextPhase = s.sleepPhase
+        var phaseDuration = 1.15f
+        var eyelid = s.sleepEyelidAlpha
+        var fatigue = s.fatiguePercent
+        var temp = s.engineTempC
+        var air1 = s.primaryAirPsi
+        var air2 = s.secondaryAirPsi
+
+        when (s.sleepPhase) {
+            SleepPhase.STANDING_UP -> {
+                phaseDuration = 1.15f
+                eyelid = 0f
+                if (sleepPhaseTimer >= phaseDuration) {
+                    nextPhase = SleepPhase.LYING_DOWN
+                    sleepPhaseTimer = 0f
+                }
+            }
+            SleepPhase.LYING_DOWN -> {
+                phaseDuration = 1.25f
+                val p = (sleepPhaseTimer / phaseDuration).coerceIn(0f, 1f)
+                eyelid = p
+                if (sleepPhaseTimer >= phaseDuration) {
+                    nextPhase = SleepPhase.SLEEPING
+                    sleepPhaseTimer = 0f
+                }
+            }
+            SleepPhase.SLEEPING -> {
+                phaseDuration = 1.45f
+                eyelid = 1f
+                fatigue = 0f
+                temp = 75f
+                air1 = 122f
+                air2 = 122f
+                if (sleepPhaseTimer >= phaseDuration) {
+                    sleepTimeOffset = (sleepTimeOffset + 0.28f) % 1.0f
+                    nextPhase = SleepPhase.WAKING_UP
+                    sleepPhaseTimer = 0f
+                    callbacks?.onRefuelComplete()
+                }
+            }
+            SleepPhase.WAKING_UP -> {
+                phaseDuration = 1.20f
+                val p = (sleepPhaseTimer / phaseDuration).coerceIn(0f, 1f)
+                eyelid = 1f - p
+                if (sleepPhaseTimer >= phaseDuration) {
+                    nextPhase = SleepPhase.SITTING_BACK
+                    sleepPhaseTimer = 0f
+                }
+            }
+            SleepPhase.SITTING_BACK -> {
+                phaseDuration = 1.10f
+                eyelid = 0f
+                if (sleepPhaseTimer >= phaseDuration) {
+                    nextPhase = SleepPhase.NONE
+                    sleepPhaseTimer = 0f
+                }
+            }
+            SleepPhase.NONE -> Unit
+        }
+
+        val progress = (sleepPhaseTimer / phaseDuration).coerceIn(0f, 1f)
+        state = s.copy(
+            sleepPhase = nextPhase,
+            sleepProgress = progress,
+            sleepEyelidAlpha = eyelid,
+            fatiguePercent = fatigue,
+            engineTempC = temp,
+            primaryAirPsi = air1,
+            secondaryAirPsi = air2,
+            timeOfDay = (s.timeOfDay + if (s.sleepPhase == SleepPhase.SLEEPING && nextPhase == SleepPhase.WAKING_UP) 0.28f else 0f) % 1.0f
+        )
+        return state
+    }
+
+    private fun vehicleCollisionLength(type: TrafficVehicleType): Float = when (type) {
+        TrafficVehicleType.SEDAN -> 4.3f
+        TrafficVehicleType.PICKUP -> 4.8f
+        TrafficVehicleType.COACH_BUS -> 10.6f
+        TrafficVehicleType.TRAILER_TRUCK -> 11.8f
+    }
+
+    /**
+     * Compact, crisp H-pattern shifter angles (±9° pitch, ±7° roll) so chrome stick never touches dash or seats.
+     */
+    private fun shifterAnglesForGear(gear: Int): Pair<Float, Float> = when {
+        gear < 0 -> -9f to -8f
+        gear == 0 -> 0f to 0f
+        else -> {
+            val slot = (gear - 1) % 6
+            val rowPitch = if (slot % 2 == 0) -9f else 9f
+            val colRoll = when (slot / 2) {
+                0 -> -7f
+                1 -> 0f
+                else -> 7f
+            }
+            rowPitch to colRoll
+        }
+    }
+
+    private fun normalizeAngle(a: Float): Float {
+        var r = a % (2f * PI.toFloat())
+        if (r > PI.toFloat()) r -= 2f * PI.toFloat()
+        if (r < -PI.toFloat()) r += 2f * PI.toFloat()
+        return r
+    }
+
+    private fun lerpAngle(a: Float, b: Float, t: Float): Float {
+        val diff = normalizeAngle(b - a)
+        return normalizeAngle(a + diff * t)
+    }
+
+    private fun computeWeather(
+        mode: WeatherMode,
+        dynamicEnabled: Boolean,
+        routeProgress: Float,
+        clock: Float
+    ): Triple<Float, Float, Float> {
+        return when (mode) {
+            WeatherMode.CLEAR_SUNNY -> Triple(0f, 0.0014f, 0.38f)
+            WeatherMode.SUNSET_NIGHT -> Triple(0f, 0.0022f, 0.86f)
+            WeatherMode.RAIN_STORM -> Triple(0.92f, 0.0055f, 0.62f)
+            WeatherMode.MOUNTAIN_FOG -> Triple(0.15f, 0.0115f, 0.48f)
+            WeatherMode.AUTO_DYNAMIC -> {
+                if (!dynamicEnabled) {
+                    Triple(0f, 0.0016f, 0.38f)
+                } else {
+                    val tod = (0.30f + routeProgress * 0.55f + sin(clock * 0.010f) * 0.05f) % 1.0f
+                    val stormWave = sin(clock * 0.04f + routeProgress * 14f)
+                    val rain = ((stormWave - 0.35f) * 1.6f).coerceIn(0f, 0.95f)
+                    val fog = 0.0016f + rain * 0.0045f
+                    Triple(rain, fog, tod)
+                }
+            }
+        }
+    }
+
+    private fun computeWheelRpm(absSpeedMs: Float, gear: Int, maxGears: Int): Float {
+        val ratio = gearRatioFor(gear, maxGears)
+        val wheelRps = absSpeedMs / (2f * PI.toFloat() * 0.52f)
+        return wheelRps * 60f * ratio * 3.55f
+    }
+
+    private fun gearRatioFor(gear: Int, maxGears: Int): Float {
+        if (gear == 0) return 0f
+        if (gear < 0) return 11.8f
+        val norm = (gear - 1).toFloat() / (maxGears - 1).coerceAtLeast(1).toFloat()
+        return 14.4f * 0.051.pow(norm.toDouble()).toFloat()
+    }
+
+    private fun moveToward(current: Float, target: Float, maxDelta: Float): Float {
+        val diff = target - current
+        return if (abs(diff) <= maxDelta) target else current + maxDelta * (if (diff > 0f) 1f else -1f)
+    }
+
+    private fun Float.roundToInt(): Int = kotlin.math.round(this).toInt()
+}

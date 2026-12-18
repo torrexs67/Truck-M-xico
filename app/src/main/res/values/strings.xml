@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Mexico Truck</string>
+    <string name="app_subtitle">Simulador 3D de Tractocamiones</string>
+    <string name="btn_drive_now">CONDUCIR RUTA</string>
+    <string name="btn_mexico_map">MAPA DE MÉXICO</string>
+    <string name="btn_garage">GARAJE AMERICANO</string>
+    <string name="btn_music_mp3">ESTÉREO MP3</string>
+    <string name="btn_settings">GRÁFICOS Y CONTROLES</string>
+    <string name="title_mexico_map">Red Carretera de México</string>
+    <string name="title_garage">Garaje de Tractocamiones</string>
+    <string name="title_music">Estéreo de Cabina (MP3)</string>
+    <string name="title_settings">Opciones Gráficas y Táctiles</string>
+    <string name="music_import_btn">Importar MP3 del Teléfono</string>
+    <string name="music_empty_title">Tu estéreo de cabina está vacío</string>
+    <string name="music_empty_desc">Escanea tu carpeta local (BitChord o Música) o repositorios de BitChord en GitHub para reproducir directo sin descargar MP3.</string>
+    <string name="air_warning_low">¡PRESIÓN DE AIRE BAJA!</string>
+    <string name="air_warning_spring">FRENOS DE EMERGENCIA ACTIVADOS</string>
+    <string name="pause_title">Simulación en Pausa</string>
+    <string name="delivery_complete">¡Entrega Completada!</string>
+</resources>

@@ -1,0 +1,1446 @@
+package com.example.renderer
+
+import android.opengl.GLES20
+import android.opengl.GLSurfaceView
+import android.opengl.Matrix
+import com.example.data.AmericanTruckSpec
+import com.example.data.CameraMode
+import com.example.data.GraphicsSettings
+import com.example.data.TrailerType
+import com.example.data.TruckPaintLivery
+import com.example.simulation.MexicoRoadWorld
+import com.example.simulation.MutableRoadSample
+import com.example.simulation.PropKind
+import com.example.simulation.SceneryProp
+import com.example.simulation.SleepPhase
+import com.example.simulation.TrafficVehicleType
+import com.example.simulation.TruckSimulationState
+import com.example.simulation.WalkPhase
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
+import javax.microedition.khronos.egl.EGLConfig
+import javax.microedition.khronos.opengles.GL10
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
+
+class TruckGLRenderer(
+    private val truckSpec: AmericanTruckSpec,
+    private val livery: TruckPaintLivery,
+    private val trailerType: TrailerType,
+    private val roadWorld: MexicoRoadWorld,
+    private val onFpsMeasured: (Int) -> Unit
+) : GLSurfaceView.Renderer {
+
+    @Volatile
+    var simState: TruckSimulationState = TruckSimulationState()
+
+    @Volatile
+    var cameraMode: CameraMode = CameraMode.CAB_DRIVER
+
+    @Volatile
+    var graphicsSettings: GraphicsSettings = GraphicsSettings()
+
+    @Volatile
+    var cabLookYawDeg: Float = 0f
+
+    @Volatile
+    var cabLookPitchDeg: Float = 0f
+
+    @Volatile
+    var freeCamZoom: Float = 1.0f
+
+    private var program = 0
+    private var lineProgram = 0
+    private var mirrorProgram = 0
+    private var shadowProgram = 0
+
+    private var uMvpHandle = 0
+    private var uModelHandle = 0
+    private var uLightDirHandle = 0
+    private var uSkyColorHandle = 0
+    private var uFogColorHandle = 0
+    private var uFogDensityHandle = 0
+    private var uSunTintHandle = 0
+    private var uCamPosHandle = 0
+    private var uQualityTierHandle = 0
+    private var uRainHandle = 0
+    private var uHeadlightsOnHandle = 0
+    private var uTruckPosHandle = 0
+    private var uTruckFwdHandle = 0
+    private var aPosHandle = 0
+    private var aNormalHandle = 0
+    private var aColorHandle = 0
+
+    private var uLineMvpHandle = 0
+    private var uLineColorHandle = 0
+    private var aLinePosHandle = 0
+
+    private var uMirrorMvpHandle = 0
+    private var uMirrorTexHandle = 0
+    private var aMirrorPosHandle = 0
+    private var aMirrorUvHandle = 0
+
+    private var uShadowMvpHandle = 0
+    private var uShadowAlphaHandle = 0
+    private var aShadowPosHandle = 0
+    private var aShadowUvHandle = 0
+
+    // Mirror FBO resources (GL_RGBA + separate depth RBs for universal driver/emulator compatibility)
+    private var mirrorResAllocated = 0
+    private var leftMirrorFbo = 0
+    private var rightMirrorFbo = 0
+    private var leftMirrorTex = 0
+    private var rightMirrorTex = 0
+    private var leftDepthRb = 0
+    private var rightDepthRb = 0
+    private var mirrorQuadBuf: FloatBuffer? = null
+
+    // Streaming 1:1 road/terrain window cache
+    private val chunkSizeMeters = 160f
+    private val streamChunks = HashMap<Int, MeshData>(10)
+    private var cachedProps: List<SceneryProp> = emptyList()
+    private var lastStreamChunkIndex = Int.MIN_VALUE
+
+    private lateinit var groundPlaneMesh: MeshData
+    private lateinit var skyDomeMesh: MeshData
+    private lateinit var cloudsMesh: MeshData
+    private lateinit var tractorMesh: MeshData
+    private lateinit var trailerMesh: MeshData
+    private lateinit var cabInteriorMesh: MeshData
+    private lateinit var cabDoorMesh: MeshData
+    private lateinit var steeringWheelMesh: MeshData
+    private lateinit var speedNeedleMesh: MeshData
+    private lateinit var rpmNeedleMesh: MeshData
+    private lateinit var gearShifterMesh: MeshData
+    private lateinit var wiperMesh: MeshData
+    private lateinit var brakeLightMesh: MeshData
+    private lateinit var blinkerLightMesh: MeshData
+    private var propMeshes: Map<PropKind, MeshData> = emptyMap()
+    private var trafficMeshes: Map<TrafficVehicleType, List<MeshData>> = emptyMap()
+    private var rainBuffer: FloatBuffer? = null
+    private var sunQuadBuf: FloatBuffer? = null
+    private var shadowQuadBuf: FloatBuffer? = null
+
+    private val projMatrix = FloatArray(16)
+    private val mirrorProjMatrix = FloatArray(16)
+    private val mirrorViewMatrix = FloatArray(16)
+    private val viewMatrix = FloatArray(16)
+    private val vpMatrix = FloatArray(16)
+    private val modelMatrix = FloatArray(16)
+    private val mvpMatrix = FloatArray(16)
+    private val tempMat = FloatArray(16)
+    private val cabParentMatrix = FloatArray(16)
+    private val childMatrixScratch = FloatArray(16)
+    private val carParentMatrix = FloatArray(16)
+    private val carSampleScratch = MutableRoadSample()
+
+    private var skyR = 0.45f
+    private var skyG = 0.68f
+    private var skyB = 0.90f
+    private var skySunBoost = 1.0f
+
+    private var camEyeX = 0f
+    private var camEyeY = 2.54f
+    private var camEyeZ = 0f
+
+    private var viewWidth = 1
+    private var viewHeight = 1
+    private var frameCount = 0
+    private var totalFrames = 0
+    private var lastFpsTime = System.nanoTime()
+    private var rainTime = 0f
+
+    override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glCullFace(GLES20.GL_BACK)
+
+        program = compileProgram(VERTEX_SHADER, FRAGMENT_SHADER)
+        uMvpHandle = GLES20.glGetUniformLocation(program, "uMVP")
+        uModelHandle = GLES20.glGetUniformLocation(program, "uModel")
+        uLightDirHandle = GLES20.glGetUniformLocation(program, "uLightDir")
+        uSkyColorHandle = GLES20.glGetUniformLocation(program, "uSkyColor")
+        uFogColorHandle = GLES20.glGetUniformLocation(program, "uFogColor")
+        uFogDensityHandle = GLES20.glGetUniformLocation(program, "uFogDensity")
+        uSunTintHandle = GLES20.glGetUniformLocation(program, "uSunTint")
+        uCamPosHandle = GLES20.glGetUniformLocation(program, "uCamPos")
+        uQualityTierHandle = GLES20.glGetUniformLocation(program, "uQualityTier")
+        uRainHandle = GLES20.glGetUniformLocation(program, "uRain")
+        uHeadlightsOnHandle = GLES20.glGetUniformLocation(program, "uHeadlightsOn")
+        uTruckPosHandle = GLES20.glGetUniformLocation(program, "uTruckPos")
+        uTruckFwdHandle = GLES20.glGetUniformLocation(program, "uTruckFwd")
+        aPosHandle = GLES20.glGetAttribLocation(program, "aPos")
+        aNormalHandle = GLES20.glGetAttribLocation(program, "aNormal")
+        aColorHandle = GLES20.glGetAttribLocation(program, "aColor")
+
+        lineProgram = compileProgram(LINE_VERTEX_SHADER, LINE_FRAGMENT_SHADER)
+        uLineMvpHandle = GLES20.glGetUniformLocation(lineProgram, "uMVP")
+        uLineColorHandle = GLES20.glGetUniformLocation(lineProgram, "uColor")
+        aLinePosHandle = GLES20.glGetAttribLocation(lineProgram, "aPos")
+
+        mirrorProgram = compileProgram(MIRROR_VERTEX_SHADER, MIRROR_FRAGMENT_SHADER)
+        uMirrorMvpHandle = GLES20.glGetUniformLocation(mirrorProgram, "uMVP")
+        uMirrorTexHandle = GLES20.glGetUniformLocation(mirrorProgram, "uTex")
+        aMirrorPosHandle = GLES20.glGetAttribLocation(mirrorProgram, "aPos")
+        aMirrorUvHandle = GLES20.glGetAttribLocation(mirrorProgram, "aUV")
+
+        shadowProgram = compileProgram(SHADOW_VERTEX_SHADER, SHADOW_FRAGMENT_SHADER)
+        uShadowMvpHandle = GLES20.glGetUniformLocation(shadowProgram, "uMVP")
+        uShadowAlphaHandle = GLES20.glGetUniformLocation(shadowProgram, "uAlpha")
+        aShadowPosHandle = GLES20.glGetAttribLocation(shadowProgram, "aPos")
+        aShadowUvHandle = GLES20.glGetAttribLocation(shadowProgram, "aUV")
+
+        streamChunks.clear()
+        lastStreamChunkIndex = Int.MIN_VALUE
+        mirrorResAllocated = 0
+        leftMirrorFbo = 0
+        rightMirrorFbo = 0
+
+        groundPlaneMesh = LowPolyMeshBuilder.buildBiomeGroundPlane(roadWorld.route.biome)
+        skyDomeMesh = LowPolyMeshBuilder.buildSkyDomeMesh()
+        cloudsMesh = LowPolyMeshBuilder.buildCloudsMesh()
+        tractorMesh = LowPolyMeshBuilder.buildAmericanTractor(truckSpec, livery)
+        trailerMesh = LowPolyMeshBuilder.buildTrailer(trailerType, livery)
+        cabInteriorMesh = LowPolyMeshBuilder.buildCabInteriorAndSleeper(livery)
+        cabDoorMesh = LowPolyMeshBuilder.buildCabDoorMesh(livery)
+        steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh()
+        speedNeedleMesh = LowPolyMeshBuilder.buildGaugeNeedleMesh(0.18f, 0.88f, 1.0f)
+        rpmNeedleMesh = LowPolyMeshBuilder.buildGaugeNeedleMesh(1.0f, 0.34f, 0.14f)
+        gearShifterMesh = LowPolyMeshBuilder.buildGearShifterMesh()
+        wiperMesh = LowPolyMeshBuilder.buildWiperMesh()
+        brakeLightMesh = LowPolyMeshBuilder.buildLightQuadMesh(1.0f, 0.10f, 0.08f)
+        blinkerLightMesh = LowPolyMeshBuilder.buildLightQuadMesh(1.0f, 0.65f, 0.05f)
+        propMeshes = LowPolyMeshBuilder.buildPropMeshes()
+
+        val palette = listOf(
+            floatArrayOf(0.86f, 0.22f, 0.22f),
+            floatArrayOf(0.22f, 0.52f, 0.84f),
+            floatArrayOf(0.92f, 0.92f, 0.94f),
+            floatArrayOf(0.92f, 0.68f, 0.14f),
+            floatArrayOf(0.25f, 0.58f, 0.36f)
+        )
+        trafficMeshes = TrafficVehicleType.entries.associateWith { vType ->
+            palette.map { LowPolyMeshBuilder.buildTrafficVehicle(vType, it) }
+        }
+
+        // Textured mirror quad (-0.5..0.5 in X/Y, facing -Z toward driver)
+        val mq = floatArrayOf(
+            -0.5f, -0.5f, 0f, 1f, 0f,
+            0.5f, -0.5f, 0f, 0f, 0f,
+            0.5f, 0.5f, 0f, 0f, 1f,
+            -0.5f, -0.5f, 0f, 1f, 0f,
+            0.5f, 0.5f, 0f, 0f, 1f,
+            -0.5f, 0.5f, 0f, 1f, 1f
+        )
+        mirrorQuadBuf = ByteBuffer.allocateDirect(mq.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(mq).apply { position(0) }
+
+        val sunQ = floatArrayOf(
+            -14f, -14f, 0f, 14f, -14f, 0f, 14f, 14f, 0f,
+            -14f, -14f, 0f, 14f, 14f, 0f, -14f, 14f, 0f
+        )
+        sunQuadBuf = ByteBuffer.allocateDirect(sunQ.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(sunQ).apply { position(0) }
+
+        // Soft contact shadow unit quad in XZ plane facing +Y (CCW winding)
+        val shQ = floatArrayOf(
+            -0.5f, 0f, -0.5f, 0f, 0f,
+            -0.5f, 0f, 0.5f, 0f, 1f,
+            0.5f, 0f, 0.5f, 1f, 1f,
+            -0.5f, 0f, -0.5f, 0f, 0f,
+            0.5f, 0f, 0.5f, 1f, 1f,
+            0.5f, 0f, -0.5f, 1f, 0f
+        )
+        shadowQuadBuf = ByteBuffer.allocateDirect(shQ.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(shQ).apply { position(0) }
+
+        val rainMax = 160
+        rainBuffer = ByteBuffer.allocateDirect(rainMax * 6 * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+    }
+
+    override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
+        viewWidth = width.coerceAtLeast(1)
+        viewHeight = height.coerceAtLeast(1)
+        GLES20.glViewport(0, 0, viewWidth, viewHeight)
+        val aspect = viewWidth.toFloat() / viewHeight.toFloat()
+        val fovY = if (aspect < 1.0f) 74f else 68f
+        Matrix.perspectiveM(projMatrix, 0, fovY, aspect, 0.12f, 750f)
+    }
+
+    private fun ensureMirrorFbos(res: Int) {
+        if (res == mirrorResAllocated && leftMirrorFbo != 0) return
+        if (leftMirrorFbo != 0) {
+            val fbos = intArrayOf(leftMirrorFbo, rightMirrorFbo)
+            val texs = intArrayOf(leftMirrorTex, rightMirrorTex)
+            val rbs = intArrayOf(leftDepthRb, rightDepthRb)
+            GLES20.glDeleteFramebuffers(2, fbos, 0)
+            GLES20.glDeleteTextures(2, texs, 0)
+            GLES20.glDeleteRenderbuffers(2, rbs, 0)
+        }
+        mirrorResAllocated = res
+        val w = res
+        val h = (res * 1.45f).toInt()
+
+        val fboArr = IntArray(2)
+        val texArr = IntArray(2)
+        val rbArr = IntArray(2)
+        GLES20.glGenFramebuffers(2, fboArr, 0)
+        GLES20.glGenTextures(2, texArr, 0)
+        GLES20.glGenRenderbuffers(2, rbArr, 0)
+
+        leftMirrorFbo = fboArr[0]
+        rightMirrorFbo = fboArr[1]
+        leftMirrorTex = texArr[0]
+        rightMirrorTex = texArr[1]
+        leftDepthRb = rbArr[0]
+        rightDepthRb = rbArr[1]
+
+        for (idx in 0..1) {
+            GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, rbArr[idx])
+            GLES20.glRenderbufferStorage(GLES20.GL_RENDERBUFFER, GLES20.GL_DEPTH_COMPONENT16, w, h)
+
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texArr[idx])
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboArr[idx])
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, texArr[idx], 0)
+            GLES20.glFramebufferRenderbuffer(GLES20.GL_FRAMEBUFFER, GLES20.GL_DEPTH_ATTACHMENT, GLES20.GL_RENDERBUFFER, rbArr[idx])
+        }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, 0)
+    }
+
+    private fun updateStreamingWindow(truckS: Float, drawDist: Float) {
+        val currentIdx = (truckS / chunkSizeMeters).toInt().coerceAtLeast(0)
+        val maxIdx = (roadWorld.totalLength / chunkSizeMeters).toInt()
+        val backCount = 1
+        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 2).coerceIn(2, 4)
+        val minKeep = (currentIdx - backCount).coerceAtLeast(0)
+        val maxKeep = (currentIdx + aheadCount).coerceAtMost(maxIdx)
+
+        if (currentIdx != lastStreamChunkIndex || streamChunks.isEmpty()) {
+            lastStreamChunkIndex = currentIdx
+
+            val iter = streamChunks.entries.iterator()
+            while (iter.hasNext()) {
+                val entry = iter.next()
+                if (entry.key < minKeep - 1 || entry.key > maxKeep + 1) {
+                    deleteVbo(entry.value)
+                    iter.remove()
+                }
+            }
+
+            for (idx in minKeep..maxKeep) {
+                if (!streamChunks.containsKey(idx)) {
+                    val startS = idx * chunkSizeMeters
+                    val endS = ((idx + 1) * chunkSizeMeters).coerceAtMost(roadWorld.totalLength)
+                    if (endS > startS + 1f) {
+                        val nodes = roadWorld.buildWindowNodes(startS, endS, 16f)
+                        streamChunks[idx] = LowPolyMeshBuilder.buildRoadChunk(nodes, roadWorld.route.biome)
+                    }
+                }
+            }
+
+            val propStart = (minKeep * chunkSizeMeters - 120f).coerceAtLeast(0f)
+            val propEnd = ((maxKeep + 1) * chunkSizeMeters + 160f).coerceAtMost(roadWorld.totalLength)
+            cachedProps = roadWorld.generateWindowProps(propStart, propEnd)
+        }
+    }
+
+    override fun onDrawFrame(gl: GL10?) {
+        val state = simState
+        val gfx = graphicsSettings
+        val drawDist = gfx.drawDistanceMeters
+        val truckS = state.distanceMeters
+        val tier = gfx.quality.shaderTier
+        totalFrames++
+
+        updateStreamingWindow(truckS, drawDist)
+
+        val tod = state.timeOfDay
+        val rain = state.rainIntensity
+        updateSkyAtmosphere(tod, rain)
+
+        val isWalkMode = state.walkPhase != WalkPhase.INSIDE_CAB
+        val isCabView = !isWalkMode && (cameraMode == CameraMode.CAB_DRIVER || cameraMode == CameraMode.CAB_SLEEPER)
+
+        // 0. Render real-time Side Mirrors into offscreen FBOs (alternating on Low for 60 FPS lock!)
+        if (gfx.mirrorsEnabled && isCabView && state.sleepPhase == SleepPhase.NONE) {
+            val res = gfx.quality.mirrorResolution
+            ensureMirrorFbos(res)
+            val mW = res
+            val mH = (res * 1.45f).toInt()
+            if (tier == 0) {
+                if (totalFrames % 2 == 0) {
+                    renderMirrorPass(state, leftMirrorFbo, mW, mH, isLeft = true)
+                } else {
+                    renderMirrorPass(state, rightMirrorFbo, mW, mH, isLeft = false)
+                }
+            } else {
+                renderMirrorPass(state, leftMirrorFbo, mW, mH, isLeft = true)
+                renderMirrorPass(state, rightMirrorFbo, mW, mH, isLeft = false)
+            }
+        }
+
+        // Restore main framebuffer & viewport
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        GLES20.glViewport(0, 0, viewWidth, viewHeight)
+        GLES20.glFrontFace(GLES20.GL_CCW)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthMask(true)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+
+        GLES20.glClearColor(skyR, skyG, skyB, 1.0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+        setupCamera(state)
+        Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
+
+        // Cars LP Open World Sky Dome & Drifting Clouds (rendered without fog or depth write)
+        bindWorldShaderUniforms(state, tier, drawDist)
+        GLES20.glUniform1f(uFogDensityHandle, 0.0f)
+        GLES20.glDepthMask(false)
+        setModelTransform(modelMatrix, camEyeX, camEyeY - 14f, camEyeZ, 0f)
+        drawMesh(skyDomeMesh)
+        if (rain < 0.85f) {
+            val cloudDriftRad = ((totalFrames * 0.00035f) % (2f * PI.toFloat()))
+            setModelTransform(modelMatrix, camEyeX, camEyeY - 8f, camEyeZ, cloudDriftRad)
+            drawMesh(cloudsMesh)
+        }
+        GLES20.glDepthMask(true)
+
+        if (rain < 0.7f) {
+            drawCelestialDisc(tod)
+        }
+
+        bindWorldShaderUniforms(state, tier, drawDist)
+
+        // 1. Continuous biome ground plane
+        setModelTransform(modelMatrix, state.worldX, state.worldY - 3.6f, state.worldZ, 0f)
+        drawMesh(groundPlaneMesh)
+
+        // 2. Streamed road & terrain chunks
+        for ((_, mesh) in streamChunks) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            drawMesh(mesh)
+        }
+
+        // 3. Streamed Mexican props
+        val baseLimitSq = drawDist * drawDist
+        val mtnLimit = drawDist + 180f
+        val mtnLimitSq = mtnLimit * mtnLimit
+        for (i in cachedProps.indices) {
+            val prop = cachedProps[i]
+            val dx = prop.x - state.worldX
+            val dz = prop.z - state.worldZ
+            val limitSq = if (prop.kind == PropKind.MOUNTAIN_PEAK) mtnLimitSq else baseLimitSq
+            if (dx * dx + dz * dz <= limitSq) {
+                val mesh = propMeshes[prop.kind] ?: continue
+                setModelTransform(modelMatrix, prop.x, prop.y, prop.z, prop.yawRad, scale = prop.scale)
+                drawMesh(mesh)
+            }
+        }
+
+        // 3b. Grounded soft contact shadows under player rig and nearby AI vehicles
+        drawContactShadows(state, truckS, rain)
+
+        // 4. Traffic AI with exact velocity heading (zero sideways skating!)
+        drawTrafficVehicles(state, drawDist, truckS)
+
+        // 5. Player tractor / 3D Cabin + Rotating Steering Wheel + Moving Gear Shifter + Articulated Door + Mirrors
+        if (!isCabView) {
+            setModelTransform(
+                modelMatrix,
+                state.worldX, state.worldY, state.worldZ,
+                state.truckHeadingRad,
+                state.pitchRad,
+                state.rollRad
+            )
+            drawMesh(tractorMesh)
+            // Also draw animated cab door swinging open on exterior view during exit/enter!
+            if (state.doorOpenAngleDeg > 0.5f) {
+                System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
+                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 1.12f, 1.42f, 1.08f)
+                Matrix.rotateM(childMatrixScratch, 0, -state.doorOpenAngleDeg, 0f, 1f, 0f)
+                System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+                GLES20.glDisable(GLES20.GL_CULL_FACE)
+                drawMesh(cabDoorMesh)
+                GLES20.glEnable(GLES20.GL_CULL_FACE)
+            }
+        } else {
+            GLES20.glDisable(GLES20.GL_CULL_FACE)
+            setModelTransform(
+                modelMatrix,
+                state.worldX, state.worldY, state.worldZ,
+                state.truckHeadingRad,
+                state.pitchRad,
+                state.rollRad
+            )
+            drawMesh(cabInteriorMesh)
+
+            System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
+
+            // Animated Left Driver Door (pivots outward from A-pillar hinge)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 1.10f, 1.42f, 1.10f)
+            Matrix.rotateM(childMatrixScratch, 0, -state.doorOpenAngleDeg, 0f, 1f, 0f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(cabDoorMesh)
+
+            // Sculpted 3D Steering Wheel cleanly framed below the unobstructed gauge cluster
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.11f, 0.61f)
+            Matrix.rotateM(childMatrixScratch, 0, -24f, 1f, 0f, 0f)
+            Matrix.rotateM(childMatrixScratch, 0, state.steeringAngleNorm * 380f, 0f, 0f, 1f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(steeringWheelMesh)
+
+            // Live 3D Speedometer & RPM Tachometer needles mounted right on the cab dash faces
+            val speedFrac = (state.speedKmh / 140f).coerceIn(0f, 1f)
+            val speedNeedleAngle = -135f + speedFrac * 270f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.615f, 2.21f, 0.866f)
+            Matrix.rotateM(childMatrixScratch, 0, speedNeedleAngle, 0f, 0f, 1f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(speedNeedleMesh)
+
+            val rpmFrac = (state.rpm / 2500f).coerceIn(0f, 1f)
+            val rpmNeedleAngle = -135f + rpmFrac * 270f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.355f, 2.21f, 0.866f)
+            Matrix.rotateM(childMatrixScratch, 0, rpmNeedleAngle, 0f, 0f, 1f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(rpmNeedleMesh)
+
+            // Non-clipping Animated 3D H-Pattern Gear Shifter between seats (z = 0.45)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.04f, 1.56f, 0.45f)
+            Matrix.rotateM(childMatrixScratch, 0, state.shifterPitchDeg, 1f, 0f, 0f)
+            Matrix.rotateM(childMatrixScratch, 0, state.shifterRollDeg, 0f, 0f, 1f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(gearShifterMesh)
+
+            // Windshield wipers
+            val wiperDeg = state.wiperAngleNorm * 42f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, -0.46f, 2.18f, 1.20f)
+            Matrix.rotateM(childMatrixScratch, 0, wiperDeg, 0f, 0f, 1f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(wiperMesh)
+
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.36f, 2.18f, 1.20f)
+            Matrix.rotateM(childMatrixScratch, 0, wiperDeg, 0f, 0f, 1f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(wiperMesh)
+
+            // Live FBO Textured Mirrors
+            if (gfx.mirrorsEnabled && leftMirrorTex != 0) {
+                drawCabMirrorAssembly(cabParentMatrix, 0.99f, 2.38f, 1.04f, yawDeg = 22f, 0.21f, 0.44f, leftMirrorTex)
+                drawCabMirrorAssembly(cabParentMatrix, -1.00f, 2.38f, 1.04f, yawDeg = -26f, 0.21f, 0.44f, rightMirrorTex)
+                drawCabMirrorAssembly(cabParentMatrix, -0.74f, 1.98f, 1.94f, yawDeg = -24f, 0.19f, 0.19f, rightMirrorTex)
+                drawCabMirrorAssembly(cabParentMatrix, -0.20f, 2.74f, 1.035f, yawDeg = -14f, 0.33f, 0.14f, rightMirrorTex)
+            }
+
+            GLES20.glEnable(GLES20.GL_CULL_FACE)
+        }
+
+        // Articulated 3D Trailer behind fifth wheel (exact elevation + terrain-following pitch)
+        val hitchBackX = state.worldX - sin(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
+        val hitchBackY = state.worldY + 2.5f * sin(state.pitchRad)
+        val hitchBackZ = state.worldZ - cos(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
+        setModelTransform(
+            modelMatrix,
+            hitchBackX, hitchBackY, hitchBackZ,
+            state.trailerHeadingRad,
+            state.trailerPitchRad,
+            state.rollRad * 0.55f
+        )
+        drawMesh(trailerMesh)
+
+        // 6. Dynamic Rain streaks
+        if (rain > 0.08f) {
+            drawRain(state, rain, gfx.quality.rainParticles)
+        }
+
+        frameCount++
+        val now = System.nanoTime()
+        if (now - lastFpsTime >= 500_000_000L) {
+            val fps = ((frameCount * 1_000_000_000.0) / (now - lastFpsTime)).toInt()
+            onFpsMeasured(fps)
+            frameCount = 0
+            lastFpsTime = now
+        }
+    }
+
+    private fun renderMirrorPass(
+        state: TruckSimulationState,
+        fboId: Int,
+        w: Int,
+        h: Int,
+        isLeft: Boolean
+    ) {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboId)
+        GLES20.glViewport(0, 0, w, h)
+        GLES20.glEnable(GLES20.GL_DEPTH_TEST)
+        GLES20.glDepthMask(true)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glClearColor(skyR, skyG, skyB, 1.0f)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+
+        val aspect = w.toFloat() / h.toFloat()
+        Matrix.perspectiveM(mirrorProjMatrix, 0, 58f, aspect, 0.25f, 160f)
+        Matrix.scaleM(mirrorProjMatrix, 0, -1f, 1f, 1f)
+        GLES20.glFrontFace(GLES20.GL_CW)
+
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        val leftX = cosH
+        val leftZ = -sinH
+        val sideSign = if (isLeft) 1.32f else -1.32f
+
+        val eyeX = state.worldX + leftX * sideSign + sinH * 0.98f
+        val eyeY = state.worldY + 2.40f
+        val eyeZ = state.worldZ + leftZ * sideSign + cosH * 0.98f
+        val aimBackAngle = state.truckHeadingRad + PI.toFloat() + (if (isLeft) 0.11f else -0.11f)
+        val targetX = eyeX + sin(aimBackAngle) * 20f
+        val targetY = eyeY - 0.85f
+        val targetZ = eyeZ + cos(aimBackAngle) * 20f
+        Matrix.setLookAtM(mirrorViewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+        Matrix.multiplyMM(vpMatrix, 0, mirrorProjMatrix, 0, mirrorViewMatrix, 0)
+
+        bindWorldShaderUniforms(state, tier = 0, drawDist = 135f)
+
+        setModelTransform(modelMatrix, state.worldX, state.worldY - 3.6f, state.worldZ, 0f)
+        drawMesh(groundPlaneMesh)
+
+        for ((_, mesh) in streamChunks) {
+            Matrix.setIdentityM(modelMatrix, 0)
+            drawMesh(mesh)
+        }
+
+        // Draw roadside houses/trees in mirrors (cull tiny ground foliage for speed)
+        val mirrorPropDistSq = 105f * 105f
+        for (i in cachedProps.indices) {
+            val prop = cachedProps[i]
+            if (prop.kind == PropKind.MOUNTAIN_PEAK || prop.kind == PropKind.CACTUS_NOPAL) continue
+            val dx = prop.x - state.worldX
+            val dz = prop.z - state.worldZ
+            if (dx * dx + dz * dz <= mirrorPropDistSq) {
+                val mesh = propMeshes[prop.kind] ?: continue
+                setModelTransform(modelMatrix, prop.x, prop.y, prop.z, prop.yawRad, scale = prop.scale)
+                drawMesh(mesh)
+            }
+        }
+
+        // Draw own trailer flank on inner mirror edge
+        val hitchBackX = state.worldX - sinH * 2.5f * cos(state.pitchRad)
+        val hitchBackY = state.worldY + 2.5f * sin(state.pitchRad)
+        val hitchBackZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
+        setModelTransform(modelMatrix, hitchBackX, hitchBackY, hitchBackZ, state.trailerHeadingRad, state.trailerPitchRad, state.rollRad * 0.55f)
+        drawMesh(trailerMesh)
+
+        // Draw nearby AI vehicles with true velocity heading & slope-aligned pitch
+        val traffic = roadWorld.traffic
+        for (i in traffic.indices) {
+            val car = traffic[i]
+            if (abs(car.s - state.distanceMeters) <= 115f) {
+                roadWorld.sampleInto(car.s, carSampleScratch)
+                val rx = -cos(carSampleScratch.headingRad)
+                val rz = sin(carSampleScratch.headingRad)
+                val cx = carSampleScratch.x + rx * car.laneOffset
+                val cz = carSampleScratch.z + rz * car.laneOffset
+                val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
+                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, -carSampleScratch.slopeRad)
+                drawMesh(mesh)
+            }
+        }
+    }
+
+    private fun drawCabMirrorAssembly(
+        baseCabMatrix: FloatArray,
+        localX: Float,
+        localY: Float,
+        localZ: Float,
+        yawDeg: Float,
+        width: Float,
+        height: Float,
+        texId: Int
+    ) {
+        val buf = mirrorQuadBuf ?: return
+        Matrix.translateM(childMatrixScratch, 0, baseCabMatrix, 0, localX, localY, localZ)
+        Matrix.rotateM(childMatrixScratch, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.scaleM(childMatrixScratch, 0, width, height, 1f)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, childMatrixScratch, 0)
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisableVertexAttribArray(aPosHandle)
+        GLES20.glDisableVertexAttribArray(aNormalHandle)
+        GLES20.glDisableVertexAttribArray(aColorHandle)
+
+        GLES20.glUseProgram(mirrorProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glUniform1i(uMirrorTexHandle, 0)
+        GLES20.glUniformMatrix4fv(uMirrorMvpHandle, 1, false, mvpMatrix, 0)
+
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(aMirrorPosHandle)
+        GLES20.glVertexAttribPointer(aMirrorPosHandle, 3, GLES20.GL_FLOAT, false, 20, buf)
+
+        buf.position(3)
+        GLES20.glEnableVertexAttribArray(aMirrorUvHandle)
+        GLES20.glVertexAttribPointer(aMirrorUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+
+        GLES20.glDisableVertexAttribArray(aMirrorPosHandle)
+        GLES20.glDisableVertexAttribArray(aMirrorUvHandle)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glUseProgram(program)
+    }
+
+    private fun drawCelestialDisc(tod: Float) {
+        val buf = sunQuadBuf ?: return
+        val isNight = tod > 0.78f || tod < 0.16f
+        val sunElev = if (isNight) 0.42f else (0.55f - (tod - 0.35f) * 0.75f).coerceIn(0.14f, 0.78f)
+        val sx = camEyeX + 180f
+        val sy = camEyeY + sunElev * 240f
+        val sz = camEyeZ + 320f
+        setModelTransform(modelMatrix, sx, sy, sz, 0f)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+        GLES20.glUseProgram(lineProgram)
+        GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, mvpMatrix, 0)
+        if (isNight) {
+            GLES20.glUniform4f(uLineColorHandle, 0.88f, 0.92f, 1.0f, 1f)
+        } else {
+            GLES20.glUniform4f(uLineColorHandle, 1.0f, 0.92f, 0.68f, 1f)
+        }
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(aLinePosHandle)
+        GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, buf)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        GLES20.glDisableVertexAttribArray(aLinePosHandle)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+    }
+
+    private fun bindWorldShaderUniforms(
+        state: TruckSimulationState,
+        tier: Int,
+        drawDist: Float
+    ) {
+        GLES20.glUseProgram(program)
+        GLES20.glUniform3f(uLightDirHandle, 0.45f, 0.78f, 0.42f)
+        GLES20.glUniform3f(uSkyColorHandle, skyR * 0.48f, skyG * 0.48f, skyB * 0.56f)
+        GLES20.glUniform3f(uFogColorHandle, skyR, skyG, skyB)
+        GLES20.glUniform1f(uFogDensityHandle, state.fogDensity * (320f / drawDist.coerceAtLeast(150f)))
+        GLES20.glUniform3f(uSunTintHandle, skySunBoost, skySunBoost * 0.96f, skySunBoost * (0.90f - state.rainIntensity * 0.1f))
+        GLES20.glUniform3f(uCamPosHandle, camEyeX, camEyeY, camEyeZ)
+        GLES20.glUniform1i(uQualityTierHandle, tier)
+        GLES20.glUniform1f(uRainHandle, state.rainIntensity)
+        GLES20.glUniform1f(uHeadlightsOnHandle, if (state.headlightsOn) 1.0f else 0.0f)
+        GLES20.glUniform3f(uTruckPosHandle, state.worldX, state.worldY, state.worldZ)
+        GLES20.glUniform3f(uTruckFwdHandle, sin(state.truckHeadingRad), 0f, cos(state.truckHeadingRad))
+    }
+
+    private fun drawContactShadows(state: TruckSimulationState, truckS: Float, rain: Float) {
+        val buf = shadowQuadBuf ?: return
+        val alphaBase = (0.48f - rain * 0.14f).coerceIn(0.24f, 0.50f)
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisableVertexAttribArray(aPosHandle)
+        GLES20.glDisableVertexAttribArray(aNormalHandle)
+        GLES20.glDisableVertexAttribArray(aColorHandle)
+
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDepthMask(false)
+
+        GLES20.glUseProgram(shadowProgram)
+        GLES20.glUniform1f(uShadowAlphaHandle, alphaBase)
+
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(aShadowPosHandle)
+        GLES20.glVertexAttribPointer(aShadowPosHandle, 3, GLES20.GL_FLOAT, false, 20, buf)
+
+        buf.position(3)
+        GLES20.glEnableVertexAttribArray(aShadowUvHandle)
+        GLES20.glVertexAttribPointer(aShadowUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
+
+        // Player tractor contact shadow
+        drawSingleContactShadow(
+            state.worldX, state.worldY + 0.055f, state.worldZ,
+            state.truckHeadingRad, state.pitchRad,
+            localZOffset = 1.6f, width = 3.6f, length = 9.8f
+        )
+
+        // Player trailer contact shadow
+        val hitchBackX = state.worldX - sin(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
+        val hitchBackY = state.worldY + 2.5f * sin(state.pitchRad)
+        val hitchBackZ = state.worldZ - cos(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
+        drawSingleContactShadow(
+            hitchBackX, hitchBackY + 0.055f, hitchBackZ,
+            state.trailerHeadingRad, state.trailerPitchRad,
+            localZOffset = -6.7f, width = 3.7f, length = 15.6f
+        )
+
+        // Nearby AI traffic contact shadows
+        val traffic = roadWorld.traffic
+        for (i in traffic.indices) {
+            val car = traffic[i]
+            if (abs(car.s - truckS) <= 95f) {
+                roadWorld.sampleInto(car.s, carSampleScratch)
+                val rx = -cos(carSampleScratch.headingRad)
+                val rz = sin(carSampleScratch.headingRad)
+                val cx = carSampleScratch.x + rx * car.laneOffset
+                val cz = carSampleScratch.z + rz * car.laneOffset
+                val w: Float
+                val len: Float
+                when (car.type) {
+                    TrafficVehicleType.SEDAN -> { w = 2.6f; len = 5.6f }
+                    TrafficVehicleType.PICKUP -> { w = 2.9f; len = 6.4f }
+                    TrafficVehicleType.COACH_BUS -> { w = 3.6f; len = 12.6f }
+                    TrafficVehicleType.TRAILER_TRUCK -> { w = 3.8f; len = 16.8f }
+                }
+                drawSingleContactShadow(
+                    cx, carSampleScratch.y + 0.055f, cz,
+                    car.headingRad, -carSampleScratch.slopeRad,
+                    localZOffset = 0f, width = w, length = len
+                )
+            }
+        }
+
+        GLES20.glDisableVertexAttribArray(aShadowPosHandle)
+        GLES20.glDisableVertexAttribArray(aShadowUvHandle)
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glUseProgram(program)
+    }
+
+    private fun drawSingleContactShadow(
+        x: Float,
+        y: Float,
+        z: Float,
+        headingRad: Float,
+        pitchRad: Float,
+        localZOffset: Float,
+        width: Float,
+        length: Float
+    ) {
+        setModelTransform(childMatrixScratch, x, y, z, headingRad, pitchRad)
+        if (localZOffset != 0f) {
+            Matrix.translateM(childMatrixScratch, 0, 0f, 0f, localZOffset)
+        }
+        Matrix.scaleM(childMatrixScratch, 0, width, 1f, length)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, childMatrixScratch, 0)
+        GLES20.glUniformMatrix4fv(uShadowMvpHandle, 1, false, mvpMatrix, 0)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+    }
+
+    private fun drawTrafficVehicles(state: TruckSimulationState, drawDist: Float, truckS: Float) {
+        val traffic = roadWorld.traffic
+        for (i in traffic.indices) {
+            val car = traffic[i]
+            if (abs(car.s - truckS) <= drawDist) {
+                roadWorld.sampleInto(car.s, carSampleScratch)
+                val rx = -cos(carSampleScratch.headingRad)
+                val rz = sin(carSampleScratch.headingRad)
+                val cx = carSampleScratch.x + rx * car.laneOffset
+                val cz = carSampleScratch.z + rz * car.laneOffset
+                val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
+                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, -carSampleScratch.slopeRad)
+                drawMesh(mesh)
+
+                if (car.isBraking || ((car.blinkerLeft || car.blinkerRight) && state.blinkerLit)) {
+                    val rearZ = when (car.type) {
+                        TrafficVehicleType.SEDAN -> -2.10f
+                        TrafficVehicleType.PICKUP -> -2.42f
+                        TrafficVehicleType.COACH_BUS -> -5.28f
+                        TrafficVehicleType.TRAILER_TRUCK -> -7.28f
+                    }
+                    val lightY = if (car.type == TrafficVehicleType.SEDAN) 0.70f else 1.05f
+                    System.arraycopy(modelMatrix, 0, carParentMatrix, 0, 16)
+
+                    if (car.isBraking) {
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, -0.68f, lightY, rearZ)
+                        drawMesh(brakeLightMesh)
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, 0.68f, lightY, rearZ)
+                        drawMesh(brakeLightMesh)
+                    }
+                    if (car.blinkerLeft && state.blinkerLit) {
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, 0.92f, lightY + 0.18f, rearZ)
+                        drawMesh(blinkerLightMesh)
+                    }
+                    if (car.blinkerRight && state.blinkerLit) {
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, -0.92f, lightY + 0.18f, rearZ)
+                        drawMesh(blinkerLightMesh)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setupCamera(state: TruckSimulationState) {
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        val leftX = cosH
+        val leftZ = -sinH
+
+        // 1. Animated 3D Camarote Sleep Choreography
+        if (state.sleepPhase != SleepPhase.NONE) {
+            val p = state.sleepProgress
+            val ease = p * p * (3f - 2f * p)
+            var localX = 0.48f
+            var localY = 2.54f
+            var localZ = 0.18f
+            var yawOffsetDeg = 0f
+            var pitchDeg = -8f
+            var rollDeg = 0f
+
+            when (state.sleepPhase) {
+                SleepPhase.STANDING_UP -> {
+                    localX = 0.48f - ease * 0.42f
+                    localY = 2.54f + ease * 0.22f
+                    localZ = 0.18f - ease * 0.92f
+                    yawOffsetDeg = ease * 165f
+                    pitchDeg = -8f + ease * 4f
+                }
+                SleepPhase.LYING_DOWN -> {
+                    localX = 0.06f - ease * 0.68f
+                    localY = 2.76f - ease * 0.82f
+                    localZ = -0.74f - ease * 0.60f
+                    yawOffsetDeg = 165f - ease * 45f
+                    pitchDeg = -4f - ease * 16f
+                    rollDeg = -ease * 56f
+                }
+                SleepPhase.SLEEPING -> {
+                    localX = -0.62f; localY = 1.94f; localZ = -1.34f
+                    yawOffsetDeg = 120f; pitchDeg = -20f; rollDeg = -56f
+                }
+                SleepPhase.WAKING_UP -> {
+                    localX = -0.62f + ease * 0.68f
+                    localY = 1.94f + ease * 0.80f
+                    localZ = -1.34f + ease * 0.60f
+                    yawOffsetDeg = 120f + ease * 45f
+                    pitchDeg = -20f + ease * 16f
+                    rollDeg = -56f + ease * 56f
+                }
+                SleepPhase.SITTING_BACK -> {
+                    localX = 0.06f + ease * 0.42f
+                    localY = 2.74f - ease * 0.20f
+                    localZ = -0.74f + ease * 0.92f
+                    yawOffsetDeg = 165f * (1f - ease)
+                    pitchDeg = -4f - ease * 4f
+                }
+                SleepPhase.NONE -> Unit
+            }
+
+            val eyeX = state.worldX + leftX * localX + sinH * localZ
+            val eyeY = state.worldY + localY
+            val eyeZ = state.worldZ + leftZ * localX + cosH * localZ
+            val lookYaw = state.truckHeadingRad - Math.toRadians(yawOffsetDeg.toDouble()).toFloat()
+            val lookPitch = Math.toRadians(pitchDeg.toDouble()).toFloat()
+            val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 10f
+            val targetY = eyeY + sin(lookPitch) * 10f
+            val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 10f
+            camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+            Matrix.setLookAtM(tempMat, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            if (abs(rollDeg) > 0.1f) {
+                val rollMat = FloatArray(16)
+                Matrix.setRotateM(rollMat, 0, rollDeg, 0f, 0f, 1f)
+                Matrix.multiplyMM(viewMatrix, 0, rollMat, 0, tempMat, 0)
+            } else {
+                System.arraycopy(tempMat, 0, viewMatrix, 0, 16)
+            }
+            return
+        }
+
+        // 2. Animated Door Exit / Ground Walk-Around Inspection / Enter Truck
+        if (state.walkPhase != WalkPhase.INSIDE_CAB) {
+            val p = state.walkProgress
+            val ease = p * p * (3f - 2f * p)
+            var localLeft = state.walkerOffsetLeft
+            var localY = 1.72f
+            var localFwd = state.walkerOffsetForward
+            var lookYawDeg = cabLookYawDeg
+            var lookPitchDeg = cabLookPitchDeg
+
+            when (state.walkPhase) {
+                WalkPhase.OPENING_DOOR_EXIT -> {
+                    localLeft = 0.48f + ease * 0.25f
+                    localY = 2.54f
+                    localFwd = 0.18f + ease * 0.20f
+                    lookYawDeg = -ease * 75f // Turn head left toward opening door
+                    lookPitchDeg = -8f
+                }
+                WalkPhase.STEPPING_OUT -> {
+                    localLeft = 0.73f + ease * 1.90f
+                    localY = 2.54f - ease * 0.82f
+                    localFwd = 0.38f + ease * 0.35f
+                    lookYawDeg = -75f - ease * 40f // Turn back to admire truck
+                    lookPitchDeg = -4f
+                }
+                WalkPhase.WALKING_INSPECT -> {
+                    localLeft = state.walkerOffsetLeft
+                    localY = 1.72f
+                    localFwd = state.walkerOffsetForward
+                }
+                WalkPhase.STEPPING_IN -> {
+                    localLeft = state.walkerOffsetLeft + (0.55f - state.walkerOffsetLeft) * ease
+                    localY = 1.72f + ease * 0.82f
+                    localFwd = state.walkerOffsetForward + (0.28f - state.walkerOffsetForward) * ease
+                    lookYawDeg = -85f * (1f - ease)
+                    lookPitchDeg = -4f - ease * 4f
+                }
+                WalkPhase.CLOSING_DOOR_ENTER -> {
+                    localLeft = 0.55f - ease * 0.07f
+                    localY = 2.54f
+                    localFwd = 0.28f - ease * 0.10f
+                    lookYawDeg = -40f * (1f - ease)
+                    lookPitchDeg = -8f
+                }
+                WalkPhase.INSIDE_CAB -> Unit
+            }
+
+            val eyeX = state.worldX + leftX * localLeft + sinH * localFwd
+            val eyeY = state.worldY + localY
+            val eyeZ = state.worldZ + leftZ * localLeft + cosH * localFwd
+            val lookYaw = state.truckHeadingRad - Math.toRadians(lookYawDeg.toDouble()).toFloat()
+            val lookPitch = Math.toRadians(lookPitchDeg.toDouble()).toFloat()
+            val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 10f
+            val targetY = eyeY + sin(lookPitch) * 10f
+            val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 10f
+            camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+            Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            return
+        }
+
+        // 3. Driving Cameras (including FREE_ORBIT with zoom!)
+        when (cameraMode) {
+            CameraMode.CAB_DRIVER -> {
+                val eyeX = state.worldX + leftX * 0.48f + sinH * 0.18f
+                val eyeY = state.worldY + 2.54f
+                val eyeZ = state.worldZ + leftZ * 0.48f + cosH * 0.18f
+                val lookYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
+                val lookPitch = Math.toRadians(cabLookPitchDeg.toDouble()).toFloat() - 0.185f
+                val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 12f
+                val targetY = eyeY + sin(lookPitch) * 12f
+                val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 12f
+                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            }
+            CameraMode.CAB_SLEEPER -> {
+                val eyeX = state.worldX - leftX * 0.12f - sinH * 1.15f
+                val eyeY = state.worldY + 2.42f
+                val eyeZ = state.worldZ - leftZ * 0.12f - cosH * 1.15f
+                val lookYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
+                val lookPitch = Math.toRadians(cabLookPitchDeg.toDouble()).toFloat() - 0.06f
+                val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 10f
+                val targetY = eyeY + sin(lookPitch) * 10f
+                val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 10f
+                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            }
+            CameraMode.EXTERIOR_CHASE -> {
+                val orbitYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
+                val dist = (20.5f * freeCamZoom).coerceIn(8.5f, 44f)
+                val eyeX = state.worldX - sin(orbitYaw) * dist
+                val eyeY = state.worldY + (6.8f * freeCamZoom).coerceIn(2.8f, 15f) + (cabLookPitchDeg * 0.08f).coerceIn(-2.5f, 4f)
+                val eyeZ = state.worldZ - cos(orbitYaw) * dist
+                val targetX = state.worldX + sinH * 4f
+                val targetY = state.worldY + 2.1f
+                val targetZ = state.worldZ + cosH * 4f
+                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            }
+            CameraMode.FREE_ORBIT -> {
+                val orbitYaw = state.truckHeadingRad - Math.toRadians((cabLookYawDeg + 38f).toDouble()).toFloat()
+                val pitchRad = Math.toRadians((cabLookPitchDeg + 14f).coerceIn(-12f, 65f).toDouble()).toFloat()
+                val dist = (15.5f * freeCamZoom).coerceIn(4.2f, 46f)
+                val pivotX = state.worldX - sinH * 2.2f
+                val pivotY = state.worldY + 2.0f
+                val pivotZ = state.worldZ - cosH * 2.2f
+                val eyeX = pivotX - sin(orbitYaw) * cos(pitchRad) * dist
+                val eyeY = (pivotY + sin(pitchRad) * dist).coerceAtLeast(state.worldY + 0.9f)
+                val eyeZ = pivotZ - cos(orbitYaw) * cos(pitchRad) * dist
+                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, pivotX, pivotY, pivotZ, 0f, 1f, 0f)
+            }
+            CameraMode.WHEEL_CAM -> {
+                val eyeX = state.worldX - leftX * 4.2f - sinH * 3.8f
+                val eyeY = state.worldY + 1.55f
+                val eyeZ = state.worldZ - leftZ * 4.2f - cosH * 3.8f
+                val targetX = state.worldX + sinH * 5.5f
+                val targetY = state.worldY + 1.45f
+                val targetZ = state.worldZ + cosH * 5.5f
+                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
+                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            }
+        }
+    }
+
+    private fun ensureVbo(mesh: MeshData) {
+        if (mesh.vboId != 0 || mesh.vertexCount <= 0) return
+        val ids = IntArray(1)
+        GLES20.glGenBuffers(1, ids, 0)
+        val vbo = ids[0]
+        if (vbo != 0) {
+            mesh.vertexBuffer.position(0)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
+            GLES20.glBufferData(
+                GLES20.GL_ARRAY_BUFFER,
+                mesh.vertexCount * 9 * 4,
+                mesh.vertexBuffer,
+                GLES20.GL_STATIC_DRAW
+            )
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            mesh.vboId = vbo
+        }
+    }
+
+    private fun deleteVbo(mesh: MeshData) {
+        if (mesh.vboId != 0) {
+            val ids = intArrayOf(mesh.vboId)
+            GLES20.glDeleteBuffers(1, ids, 0)
+            mesh.vboId = 0
+        }
+    }
+
+    private fun drawMesh(mesh: MeshData) {
+        if (mesh.vertexCount <= 0) return
+        ensureVbo(mesh)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uMvpHandle, 1, false, mvpMatrix, 0)
+        GLES20.glUniformMatrix4fv(uModelHandle, 1, false, modelMatrix, 0)
+
+        val stride = 9 * 4
+        if (mesh.vboId != 0) {
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mesh.vboId)
+            GLES20.glEnableVertexAttribArray(aPosHandle)
+            GLES20.glVertexAttribPointer(aPosHandle, 3, GLES20.GL_FLOAT, false, stride, 0)
+            GLES20.glEnableVertexAttribArray(aNormalHandle)
+            GLES20.glVertexAttribPointer(aNormalHandle, 3, GLES20.GL_FLOAT, false, stride, 12)
+            GLES20.glEnableVertexAttribArray(aColorHandle)
+            GLES20.glVertexAttribPointer(aColorHandle, 3, GLES20.GL_FLOAT, false, stride, 24)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        } else {
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            mesh.vertexBuffer.position(0)
+            GLES20.glEnableVertexAttribArray(aPosHandle)
+            GLES20.glVertexAttribPointer(aPosHandle, 3, GLES20.GL_FLOAT, false, stride, mesh.vertexBuffer)
+            mesh.vertexBuffer.position(3)
+            GLES20.glEnableVertexAttribArray(aNormalHandle)
+            GLES20.glVertexAttribPointer(aNormalHandle, 3, GLES20.GL_FLOAT, false, stride, mesh.vertexBuffer)
+            mesh.vertexBuffer.position(6)
+            GLES20.glEnableVertexAttribArray(aColorHandle)
+            GLES20.glVertexAttribPointer(aColorHandle, 3, GLES20.GL_FLOAT, false, stride, mesh.vertexBuffer)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
+        }
+    }
+
+    private fun drawRain(state: TruckSimulationState, rain: Float, maxParticles: Int) {
+        val buf = rainBuffer ?: return
+        val count = (maxParticles * rain).toInt().coerceIn(10, 160)
+        rainTime += 0.045f
+
+        buf.clear()
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        val fallOffset = rainTime * 16f
+        for (i in 0 until count) {
+            val base = i * 3
+            val rx = RAIN_PATTERN[base]
+            val rz = RAIN_PATTERN[base + 1]
+            val fall = ((RAIN_PATTERN[base + 2] - fallOffset) % 14f + 14f) % 14f
+            val wx = state.worldX + cosH * rx + sinH * rz
+            val wz = state.worldZ - sinH * rx + cosH * rz
+            val wy = state.worldY + 0.5f + fall
+            buf.put(wx); buf.put(wy); buf.put(wz)
+            buf.put(wx - sinH * 0.2f); buf.put(wy - 0.85f); buf.put(wz - cosH * 0.2f)
+        }
+        buf.position(0)
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisableVertexAttribArray(aNormalHandle)
+        GLES20.glDisableVertexAttribArray(aColorHandle)
+
+        GLES20.glUseProgram(lineProgram)
+        GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, vpMatrix, 0)
+        GLES20.glUniform4f(uLineColorHandle, 0.72f, 0.82f, 0.94f, 0.55f)
+        GLES20.glEnableVertexAttribArray(aLinePosHandle)
+        GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, buf)
+        GLES20.glDrawArrays(GLES20.GL_LINES, 0, count * 2)
+        GLES20.glDisableVertexAttribArray(aLinePosHandle)
+    }
+
+    private fun updateSkyAtmosphere(tod: Float, rain: Float) {
+        val r: Float
+        val g: Float
+        val b: Float
+        val sun: Float
+        when {
+            tod < 0.58f -> {
+                r = 0.45f; g = 0.68f; b = 0.90f; sun = 1.0f
+            }
+            tod < 0.74f -> {
+                val t = (tod - 0.58f) / 0.16f
+                r = 0.45f + t * 0.42f
+                g = 0.68f - t * 0.26f
+                b = 0.90f - t * 0.58f
+                sun = 1.0f - t * 0.22f
+            }
+            tod < 0.84f -> {
+                val t = (tod - 0.74f) / 0.10f
+                r = 0.87f - t * 0.79f
+                g = 0.42f - t * 0.32f
+                b = 0.32f - t * 0.16f
+                sun = 0.78f - t * 0.45f
+            }
+            else -> {
+                r = 0.06f; g = 0.09f; b = 0.16f; sun = 0.35f
+            }
+        }
+        val stormDark = 1.0f - rain * 0.42f
+        val gray = 0.32f * rain
+        skyR = r * stormDark + gray
+        skyG = g * stormDark + gray
+        skyB = b * stormDark + gray * 1.1f
+        skySunBoost = sun * (1.0f - rain * 0.30f)
+    }
+
+    private fun compileProgram(vsSrc: String, fsSrc: String): Int {
+        val vs = compileShader(GLES20.GL_VERTEX_SHADER, vsSrc)
+        val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fsSrc)
+        val prog = GLES20.glCreateProgram()
+        GLES20.glAttachShader(prog, vs)
+        GLES20.glAttachShader(prog, fs)
+        GLES20.glLinkProgram(prog)
+        return prog
+    }
+
+    private fun compileShader(type: Int, src: String): Int {
+        val shader = GLES20.glCreateShader(type)
+        GLES20.glShaderSource(shader, src)
+        GLES20.glCompileShader(shader)
+        return shader
+    }
+
+    companion object {
+        internal const val VERTEX_SHADER = """
+            uniform mat4 uMVP;
+            uniform mat4 uModel;
+            attribute vec3 aPos;
+            attribute vec3 aNormal;
+            attribute vec3 aColor;
+            varying vec3 vNormal;
+            varying vec3 vColor;
+            varying vec3 vWorldPos;
+            varying float vDist;
+            void main() {
+                vec4 worldPos = uModel * vec4(aPos, 1.0);
+                vec4 clipPos = uMVP * vec4(aPos, 1.0);
+                gl_Position = clipPos;
+                vWorldPos = worldPos.xyz;
+                vNormal = normalize(mat3(uModel) * aNormal);
+                vColor = aColor;
+                vDist = clipPos.w;
+            }
+        """
+
+        internal const val FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform vec3 uLightDir;
+            uniform vec3 uSkyColor;
+            uniform vec3 uFogColor;
+            uniform float uFogDensity;
+            uniform vec3 uSunTint;
+            uniform vec3 uCamPos;
+            uniform int uQualityTier;
+            uniform float uRain;
+            uniform float uHeadlightsOn;
+            uniform vec3 uTruckPos;
+            uniform vec3 uTruckFwd;
+            varying vec3 vNormal;
+            varying vec3 vColor;
+            varying vec3 vWorldPos;
+            varying float vDist;
+
+            float procNoise(vec2 p) {
+                return sin(p.x * 1.7 + sin(p.y * 1.3)) * cos(p.y * 1.9 - sin(p.x * 1.1));
+            }
+
+            vec3 acesFilmic(vec3 x) {
+                return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+            }
+
+            void main() {
+                if (uFogDensity <= 0.0001) {
+                    // Sky dome & puffy clouds: preserve crisp atmospheric gradient without ground specular artifacts
+                    vec3 skyLit = vColor * (0.86 + 0.22 * uSunTint);
+                    gl_FragColor = vec4(clamp(skyLit, 0.0, 1.0), 1.0);
+                    return;
+                }
+
+                vec3 n = normalize(vNormal);
+                vec3 l = normalize(uLightDir);
+                vec3 viewDir = normalize(uCamPos - vWorldPos);
+                float ndotl = dot(n, l);
+                float wrapDiff = clamp((ndotl + 0.18) / 1.18, 0.0, 1.0);
+                float diff = max(ndotl, 0.0);
+                float hemi = 0.5 + 0.5 * n.y;
+
+                // Subtle world-space surface micro-detail (zero texture RAM, faded gently with distance)
+                vec3 baseColor = vColor;
+                float detailFade = clamp(1.0 - vDist / 130.0, 0.0, 1.0);
+                float maxC = max(baseColor.r, max(baseColor.g, baseColor.b));
+                float minC = min(baseColor.r, min(baseColor.g, baseColor.b));
+                float sat = maxC - minC;
+                float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
+
+                if (detailFade > 0.02 && n.y > 0.78) {
+                    float macroVar = procNoise(vWorldPos.xz * 0.16);
+                    float fineGrain = procNoise(vWorldPos.xz * 1.85);
+                    if (sat < 0.09 && luma < 0.40) {
+                        // Asphalt aggregate grain + subtle wet darkening
+                        baseColor *= (1.0 + (fineGrain * 0.045 + macroVar * 0.025) * detailFade);
+                        baseColor *= (1.0 - uRain * 0.24);
+                    } else {
+                        // Natural desert/soil/grass organic breakup
+                        baseColor *= (1.0 + (macroVar * 0.06 + fineGrain * 0.025) * detailFade);
+                    }
+                }
+
+                // Multi-bounce sky + warm Mexican earth irradiance
+                vec3 groundBounce = vec3(0.30, 0.19, 0.12) * (1.0 - hemi);
+                vec3 lit = baseColor * (
+                    uSkyColor * (0.50 + 0.40 * hemi) +
+                    groundBounce +
+                    uSunTint * (0.34 + 0.78 * wrapDiff)
+                );
+
+                // Dual-lobe automotive clear-coat specular & Fresnel reflection sheen
+                vec3 halfDir = normalize(l + viewDir);
+                float ndoth = max(dot(n, halfDir), 0.0001);
+                float ndotv = max(dot(n, viewDir), 0.0);
+                float fresnel = pow(max(1.0 - ndotv, 0.0001), 3.2);
+
+                float wetAsphaltBoost = (n.y > 0.85 && sat < 0.09 && luma < 0.40) ? (uRain * 0.32) : 0.0;
+                float paintShininess = (uQualityTier >= 2) ? (42.0 + uRain * 28.0) : 26.0;
+                float tierSpecBoost = (uQualityTier >= 1) ? 0.16 : 0.0;
+                float specBroad = pow(ndoth, 14.0) * (0.09 + fresnel * 0.14);
+                float specTight = pow(ndoth, paintShininess) * (0.24 + tierSpecBoost + wetAsphaltBoost);
+
+                // Smooth Fresnel reflection tint (sky above, warm ground below)
+                vec3 reflDir = reflect(-viewDir, n);
+                float reflSky = clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0);
+                vec3 envRefl = mix(vec3(0.36, 0.28, 0.22), uFogColor * 1.15, reflSky);
+                float sheenStrength = (n.y > 0.90 && sat < 0.09 && luma < 0.40)
+                    ? (0.04 + uRain * 0.26)
+                    : ((uQualityTier >= 2) ? 0.26 : (uQualityTier == 1 ? 0.17 : 0.10));
+
+                lit += uSunTint * (specBroad + specTight) * (0.55 + 0.45 * diff);
+                lit = mix(lit, envRefl, clamp(fresnel * sheenStrength, 0.0, 0.42));
+
+                if (uHeadlightsOn > 0.5) {
+                    vec3 toFrag = vWorldPos - uTruckPos;
+                    float fwdProj = dot(toFrag, uTruckFwd);
+                    if (fwdProj > 1.8 && fwdProj < 58.0) {
+                        vec3 rightVec = vec3(-uTruckFwd.z, 0.0, uTruckFwd.x);
+                        float latDist = dot(toFrag, rightVec);
+                        float spread = 2.8 + fwdProj * 0.20;
+                        float leftBeam = clamp(1.0 - abs(latDist + 0.95) / spread, 0.0, 1.0);
+                        float rightBeam = clamp(1.0 - abs(latDist - 0.95) / spread, 0.0, 1.0);
+                        float falloff = (1.0 - fwdProj / 58.0);
+                        float beam = max(leftBeam, rightBeam) * falloff * falloff;
+                        lit += vec3(1.0, 0.93, 0.72) * beam * 0.58;
+                    }
+                }
+
+                lit = acesFilmic(lit * 1.08);
+
+                float fogArg = vDist * uFogDensity;
+                float fogFactor = clamp(exp(-fogArg * fogArg), 0.0, 1.0);
+                vec3 finalColor = mix(uFogColor, lit, fogFactor);
+                gl_FragColor = vec4(finalColor, 1.0);
+            }
+        """
+
+        private val RAIN_PATTERN = FloatArray(160 * 3).apply {
+            val rng = Random(42)
+            for (i in 0 until 160) {
+                val b = i * 3
+                this[b] = (rng.nextFloat() - 0.5f) * 26f
+                this[b + 1] = 2f + rng.nextFloat() * 24f
+                this[b + 2] = rng.nextFloat() * 14f
+            }
+        }
+
+        private const val LINE_VERTEX_SHADER = """
+            uniform mat4 uMVP;
+            attribute vec3 aPos;
+            void main() {
+                gl_Position = uMVP * vec4(aPos, 1.0);
+            }
+        """
+
+        private const val LINE_FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform vec4 uColor;
+            void main() {
+                gl_FragColor = uColor;
+            }
+        """
+
+        private const val MIRROR_VERTEX_SHADER = """
+            uniform mat4 uMVP;
+            attribute vec3 aPos;
+            attribute vec2 aUV;
+            varying vec2 vUV;
+            void main() {
+                gl_Position = uMVP * vec4(aPos, 1.0);
+                vUV = aUV;
+            }
+        """
+
+        private const val MIRROR_FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform sampler2D uTex;
+            varying vec2 vUV;
+            void main() {
+                vec3 c = texture2D(uTex, vUV).rgb;
+                float edge = min(min(vUV.x, 1.0 - vUV.x), min(vUV.y, 1.0 - vUV.y));
+                float frame = smoothstep(0.0, 0.06, edge);
+                gl_FragColor = vec4(mix(vec3(0.18, 0.20, 0.24), c, frame), 1.0);
+            }
+        """
+
+        private const val SHADOW_VERTEX_SHADER = """
+            uniform mat4 uMVP;
+            attribute vec3 aPos;
+            attribute vec2 aUV;
+            varying vec2 vUV;
+            void main() {
+                gl_Position = uMVP * vec4(aPos, 1.0);
+                vUV = aUV;
+            }
+        """
+
+        private const val SHADOW_FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform float uAlpha;
+            varying vec2 vUV;
+            void main() {
+                vec2 p = (vUV - vec2(0.5)) * 2.0;
+                float r2 = dot(p, p);
+                float soft = smoothstep(1.0, 0.08, r2);
+                float alpha = soft * soft * uAlpha;
+                gl_FragColor = vec4(0.04, 0.04, 0.06, alpha);
+            }
+        """
+    }
+}
