@@ -22,13 +22,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.AlertDialog
@@ -81,6 +86,7 @@ import com.example.ui.theme.SteelMuted
 fun MusicManagerScreen(
     musicState: MusicPlayerState,
     audioSettings: AudioSettings,
+    initialScanQuery: String = "bitchord",
     onImportUris: (List<Uri>) -> Unit,
     onScanFolderTree: (Uri) -> Unit,
     onScanBitChordGitHub: (String) -> Unit,
@@ -88,12 +94,17 @@ fun MusicManagerScreen(
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
+    onSeekTo: (Long) -> Unit = {},
+    onToggleShuffle: () -> Unit = {},
+    onToggleRepeat: () -> Unit = {},
+    onClearAllTracks: () -> Unit = {},
     onRemoveTrack: (String) -> Unit,
     onMusicVolumeChange: (Float) -> Unit,
     onBack: () -> Unit
 ) {
     var showGitHubDialog by remember { mutableStateOf(false) }
-    var githubInput by remember { mutableStateOf("bitchord") }
+    var githubInput by remember(initialScanQuery) { mutableStateOf(initialScanQuery.ifBlank { "bitchord" }) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val audioPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments(),
@@ -218,10 +229,25 @@ fun MusicManagerScreen(
                             )
                         }
                     }
+                    Surface(
+                        onClick = { onClearAllTracks() },
+                        enabled = musicState.tracks.isNotEmpty() && !musicState.isImporting,
+                        shape = RoundedCornerShape(12.dp),
+                        color = AirAlertRed.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, AirAlertRed.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("btn_clear_music_list")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Icon(Icons.Default.DeleteSweep, contentDescription = "Limpiar lista", tint = AirAlertRed, modifier = Modifier.size(18.dp))
+                        }
+                    }
                 }
 
                 musicState.lastStatusMessage?.let { msg ->
-                    Text(msg, style = MaterialTheme.typography.bodySmall, color = HighwayGreen)
+                    val isError = msg.contains("Error", true) || msg.contains("No se", true) || msg.contains("Sin conex", true) || msg.contains("Límite", true)
+                    Text(msg, style = MaterialTheme.typography.bodySmall, color = if (isError) DieselAmber else HighwayGreen)
                 }
 
                 // Cab Stereo Head-Unit Card
@@ -256,6 +282,14 @@ fun MusicManagerScreen(
                                 )
                             }
                             Row {
+                                IconButton(onClick = onToggleShuffle, modifier = Modifier.testTag("music_shuffle")) {
+                                    Icon(
+                                        Icons.Default.Shuffle,
+                                        contentDescription = "Aleatorio",
+                                        tint = if (musicState.isShuffle) HighwayGreen else SteelMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                                 IconButton(onClick = onPrev, modifier = Modifier.testTag("music_prev")) {
                                     Icon(Icons.Default.SkipPrevious, contentDescription = "Anterior", tint = ChromeSilver)
                                 }
@@ -269,6 +303,33 @@ fun MusicManagerScreen(
                                 IconButton(onClick = onNext, modifier = Modifier.testTag("music_next")) {
                                     Icon(Icons.Default.SkipNext, contentDescription = "Siguiente", tint = ChromeSilver)
                                 }
+                                IconButton(onClick = onToggleRepeat, modifier = Modifier.testTag("music_repeat")) {
+                                    Icon(
+                                        Icons.Default.RepeatOne,
+                                        contentDescription = "Repetir",
+                                        tint = if (musicState.isRepeatOne) SkyCyan else SteelMuted,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (musicState.durationMs > 0L) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(formatDuration(musicState.currentPositionMs, false), style = MaterialTheme.typography.labelSmall, color = SteelMuted)
+                                Slider(
+                                    value = (musicState.currentPositionMs.toFloat() / musicState.durationMs.toFloat()).coerceIn(0f, 1f),
+                                    onValueChange = { frac -> onSeekTo((frac * musicState.durationMs).toLong()) },
+                                    modifier = Modifier.weight(1f),
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = SkyCyan,
+                                        activeTrackColor = SkyCyan
+                                    )
+                                )
+                                Text(formatDuration(musicState.durationMs, false), style = MaterialTheme.typography.labelSmall, color = SteelMuted)
                             }
                         }
 
@@ -289,6 +350,30 @@ fun MusicManagerScreen(
                             )
                         }
                     }
+                }
+
+                if (musicState.tracks.size > 3) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = SteelMuted) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Default.Close, contentDescription = "Limpiar filtro", tint = SteelMuted)
+                                }
+                            }
+                        },
+                        placeholder = { Text("Buscar canción o artista (${musicState.tracks.size})", fontSize = 12.sp, color = SteelMuted) },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = SkyCyan,
+                            unfocusedBorderColor = CabPanel,
+                            focusedTextColor = ChromeSilver,
+                            unfocusedTextColor = ChromeSilver
+                        ),
+                        modifier = Modifier.fillMaxWidth().testTag("input_music_search")
+                    )
                 }
 
                 // Track list or Empty State
@@ -323,14 +408,21 @@ fun MusicManagerScreen(
                         }
                     }
                 } else {
+                    val filteredTracks = remember(musicState.tracks, searchQuery) {
+                        val q = searchQuery.trim()
+                        if (q.isEmpty()) musicState.tracks.mapIndexed { idx, t -> idx to t }
+                        else musicState.tracks.mapIndexed { idx, t -> idx to t }.filter { (_, t) ->
+                            t.title.contains(q, ignoreCase = true) || t.artist.contains(q, ignoreCase = true)
+                        }
+                    }
                     LazyColumn(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        itemsIndexed(musicState.tracks, key = { _, t -> t.id }) { idx, track ->
-                            val isCurrent = idx == musicState.currentIndex
+                        itemsIndexed(filteredTracks, key = { _, pair -> pair.second.id }) { _, (originalIdx, track) ->
+                            val isCurrent = originalIdx == musicState.currentIndex
                             Surface(
-                                onClick = { onPlayAt(idx) },
+                                onClick = { onPlayAt(originalIdx) },
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isCurrent) CabPanel else CabSlate,
                                 border = BorderStroke(1.dp, if (isCurrent) HighwayGreen else CabPanel),
@@ -397,7 +489,7 @@ fun MusicManagerScreen(
                         value = githubInput,
                         onValueChange = { githubInput = it },
                         singleLine = true,
-                        label = { Text("Repo BitChord o palabra clave", fontSize = 12.sp) },
+                        label = { Text("Repo BitChord, .m3u o palabra clave", fontSize = 12.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = DieselAmber,
                             unfocusedBorderColor = SteelMuted,
@@ -406,6 +498,33 @@ fun MusicManagerScreen(
                         ),
                         modifier = Modifier.fillMaxWidth().testTag("input_bitchord_github")
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Surface(
+                            onClick = { githubInput = "bitchord" },
+                            shape = RoundedCornerShape(8.dp),
+                            color = CabPanel,
+                            border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.5f)),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text("bitchord", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                showGitHubDialog = false
+                                folderTreePicker.launch(null)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            color = CabPanel,
+                            border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.5f)),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text("Usar Carpeta Local", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {

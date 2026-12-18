@@ -579,21 +579,18 @@ object LowPolyMeshBuilder {
         b.addCylinderY(0.99f, 2.12f, 1.04f, 0.016f, 0.016f, 0.42f, 6, 0.82f, 0.85f, 0.89f)
         b.addTaperedBox(0f, 2.08f, 1.16f, 0.05f, 0.07f, 0.05f, 0.06f, 0.86f, topDz = -0.09f, r = 0.18f, g = 0.19f, b = 0.22f)
 
-        // Elevated Sculpted Semi-Truck Dashboard Binnacle (unobstructed directly above wheel at y=2.21, z=0.89!)
-        b.addTaperedBox(0f, 1.56f, 1.10f, 2.12f, 0.46f, 2.08f, 0.40f, 0.72f, topDz = 0.04f, r = 0.15f, g = 0.16f, b = 0.19f)
-        b.addTaperedBox(0.47f, 2.26f, 0.96f, 0.74f, 0.24f, 0.68f, 0.20f, 0.07f, r = 0.11f, g = 0.12f, b = 0.15f) // Gauge hood pad
-        // Woodgrain / brushed aluminum driver instrument panel
-        b.addTaperedBox(0.47f, 2.07f, 0.90f, 0.70f, 0.07f, 0.66f, 0.06f, 0.25f, topDz = 0.02f, r = 0.34f, g = 0.18f, b = 0.09f)
+        // Modern Curved Digital Cockpit Dashboard Binnacle (unobstructed directly above wheel at y=2.21, z=0.88)
+        b.addTaperedBox(0f, 1.56f, 1.10f, 2.12f, 0.46f, 2.08f, 0.40f, 0.72f, topDz = 0.04f, r = 0.11f, g = 0.12f, b = 0.15f)
+        b.addTaperedBox(0.48f, 2.31f, 0.96f, 0.76f, 0.24f, 0.70f, 0.20f, 0.055f, r = 0.08f, g = 0.09f, b = 0.12f) // Sleek low-glare hood pad
+        // Matte graphite bezel with thin satin-aluminum accent trim
+        b.addTaperedBox(0.48f, 2.08f, 0.90f, 0.68f, 0.06f, 0.64f, 0.05f, 0.24f, topDz = 0.01f, r = 0.09f, g = 0.10f, b = 0.13f)
+        b.addBox(0.48f, 2.09f, 0.873f, 0.56f, 0.010f, 0.012f, 0.62f, 0.68f, 0.76f)
+        b.addBox(0.48f, 2.31f, 0.873f, 0.56f, 0.010f, 0.012f, 0.62f, 0.68f, 0.76f)
+        // Dark OLED backing recess (live digital KM/H screen texture renders right over z=0.865)
+        b.addBox(0.48f, 2.20f, 0.878f, 0.54f, 0.205f, 0.014f, 0.02f, 0.03f, 0.05f)
 
-        // 3D Speedometer Dial (x=0.615, y=2.21, z=0.885) & Tachometer Dial (x=0.355, y=2.21, z=0.885)
-        addInteriorGaugeDial(b, cx = 0.615f, cy = 2.21f, z = 0.880f, radius = 0.076f, isTach = false)
-        addInteriorGaugeDial(b, cx = 0.355f, cy = 2.21f, z = 0.880f, radius = 0.076f, isTach = true)
-        // Auxiliary PSI & Oil Temp mini dials
-        b.addBox(0.20f, 2.15f, 0.875f, 0.055f, 0.055f, 0.02f, 0.16f, 0.88f, 0.54f)
-        b.addBox(0.75f, 2.15f, 0.875f, 0.055f, 0.055f, 0.02f, 0.96f, 0.68f, 0.12f)
-
-        // Center angled switch & air brake valve panel
-        b.addBox(-0.10f, 2.12f, 0.91f, 0.34f, 0.22f, 0.08f, 0.12f, 0.13f, 0.15f)
+        // Center angled switch & air brake valve panel (modern gloss-black)
+        b.addBox(-0.10f, 2.12f, 0.91f, 0.34f, 0.22f, 0.08f, 0.09f, 0.10f, 0.13f)
         b.addBox(-0.03f, 2.12f, 0.86f, 0.052f, 0.052f, 0.05f, 0.96f, 0.80f, 0.10f)
         b.addBox(-0.15f, 2.12f, 0.86f, 0.052f, 0.052f, 0.05f, 0.92f, 0.18f, 0.18f)
 

@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,13 +40,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.MexicoRoute
+import com.example.data.SavedTripProgress
 import com.example.data.TruckCatalog
+import kotlin.math.hypot
 import com.example.ui.theme.AirAlertRed
 import com.example.ui.theme.AsphaltDark
 import com.example.ui.theme.CabPanel
@@ -60,6 +64,7 @@ import com.example.ui.theme.SteelMuted
 @Composable
 fun MexicoMapScreen(
     selectedRouteId: String,
+    savedTrip: SavedTripProgress? = null,
     onSelectRoute: (String) -> Unit,
     onStartRoute: (MexicoRoute) -> Unit,
     onBack: () -> Unit
@@ -100,7 +105,9 @@ fun MexicoMapScreen(
                 item {
                     MexicoInteractiveMapCanvas(
                         routes = routes,
-                        selectedRouteId = selectedRouteId
+                        selectedRouteId = selectedRouteId,
+                        savedTrip = savedTrip,
+                        onSelectRoute = onSelectRoute
                     )
                 }
 
@@ -181,6 +188,7 @@ fun MexicoMapScreen(
 
                             if (isSelected) {
                                 Spacer(Modifier.height(4.dp))
+                                val hasSavedHere = savedTrip?.routeId == route.id
                                 Button(
                                     onClick = { onStartRoute(route) },
                                     modifier = Modifier
@@ -189,13 +197,16 @@ fun MexicoMapScreen(
                                         .testTag("btn_launch_route_${route.id}"),
                                     shape = RoundedCornerShape(12.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = DieselAmber,
+                                        containerColor = if (hasSavedHere) HighwayGreen else DieselAmber,
                                         contentColor = Color(0xFF1A1100)
                                     )
                                 ) {
                                     Icon(Icons.Default.PlayArrow, contentDescription = null)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("INICIAR RUTA", fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (hasSavedHere) "CONTINUAR RUTA (${(savedTrip!!.distanceMeters / 1000f).toInt()} KM)" else "INICIAR RUTA",
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
@@ -209,7 +220,9 @@ fun MexicoMapScreen(
 @Composable
 private fun MexicoInteractiveMapCanvas(
     routes: List<MexicoRoute>,
-    selectedRouteId: String
+    selectedRouteId: String,
+    savedTrip: SavedTripProgress?,
+    onSelectRoute: (String) -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -217,14 +230,52 @@ private fun MexicoInteractiveMapCanvas(
         border = BorderStroke(1.dp, ChromeSilver.copy(alpha = 0.16f)),
         modifier = Modifier
             .fillMaxWidth()
-            .height(225.dp)
+            .height(235.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize().padding(12.dp)) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("mexico_interactive_map_canvas")
+                    .pointerInput(routes) {
+                        detectTapGestures { tap ->
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            var bestRoute: MexicoRoute? = null
+                            var bestDist = 42f
+                            for (r in routes) {
+                                val ax = w * r.startMapX
+                                val ay = h * r.startMapY
+                                val bx = w * r.endMapX
+                                val by = h * r.endMapY
+                                val dx = bx - ax
+                                val dy = by - ay
+                                val lenSq = (dx * dx + dy * dy).coerceAtLeast(1f)
+                                val t = (((tap.x - ax) * dx + (tap.y - ay) * dy) / lenSq).coerceIn(0f, 1f)
+                                val px = ax + dx * t
+                                val py = ay + dy * t
+                                val d = hypot(tap.x - px, tap.y - py)
+                                if (d < bestDist) {
+                                    bestDist = d
+                                    bestRoute = r
+                                }
+                            }
+                            bestRoute?.let { onSelectRoute(it.id) }
+                        }
+                    }
+            ) {
                 val w = size.width
                 val h = size.height
 
-                // Stylized low-poly silhouette of Mexico
+                // Subtle grid lines for a real GPS atlas look
+                for (i in 1..4) {
+                    val gx = w * (i * 0.2f)
+                    val gy = h * (i * 0.2f)
+                    drawLine(Color(0xFF223045), Offset(gx, 0f), Offset(gx, h), strokeWidth = 1f)
+                    drawLine(Color(0xFF223045), Offset(0f, gy), Offset(w, gy), strokeWidth = 1f)
+                }
+
+                // Silhouette of Mexico
                 val mexicoPath = Path().apply {
                     moveTo(w * 0.08f, h * 0.12f) // Baja California North
                     lineTo(w * 0.24f, h * 0.12f) // Sonora
@@ -244,39 +295,56 @@ private fun MexicoInteractiveMapCanvas(
                     lineTo(w * 0.12f, h * 0.36f)
                     close()
                 }
-                drawPath(mexicoPath, color = Color(0xFF1E293B))
-                drawPath(mexicoPath, color = HighwayGreen.copy(alpha = 0.55f), style = Stroke(width = 3f))
+                drawPath(mexicoPath, color = Color(0xFF1A2536))
+                drawPath(mexicoPath, color = HighwayGreen.copy(alpha = 0.65f), style = Stroke(width = 3f))
 
-                // Draw highway corridors
+                // Draw clickable highway corridors
                 for (r in routes) {
                     val isSel = r.id == selectedRouteId
                     val start = Offset(w * r.startMapX, h * r.startMapY)
                     val end = Offset(w * r.endMapX, h * r.endMapY)
                     drawLine(
-                        color = if (isSel) DieselAmber else SkyCyan.copy(alpha = 0.45f),
+                        color = if (isSel) DieselAmber else SkyCyan.copy(alpha = 0.50f),
                         start = start,
                         end = end,
-                        strokeWidth = if (isSel) 7f else 3.5f,
+                        strokeWidth = if (isSel) 8f else 4f,
                         cap = StrokeCap.Round
                     )
                     drawCircle(
-                        color = if (isSel) DieselAmber else ChromeSilver.copy(alpha = 0.7f),
-                        radius = if (isSel) 9f else 5f,
+                        color = if (isSel) DieselAmber else ChromeSilver.copy(alpha = 0.75f),
+                        radius = if (isSel) 10f else 6f,
                         center = start
                     )
                     drawCircle(
-                        color = if (isSel) HighwayGreen else ChromeSilver.copy(alpha = 0.7f),
-                        radius = if (isSel) 9f else 5f,
+                        color = if (isSel) HighwayGreen else ChromeSilver.copy(alpha = 0.75f),
+                        radius = if (isSel) 10f else 6f,
                         center = end
                     )
+
+                    // Saved trip GPS position marker
+                    if (savedTrip != null && savedTrip.routeId == r.id) {
+                        val frac = (savedTrip.distanceMeters / (r.realWorldKm * 1000f).coerceAtLeast(1000f)).coerceIn(0f, 1f)
+                        val markerPos = Offset(
+                            start.x + (end.x - start.x) * frac,
+                            start.y + (end.y - start.y) * frac
+                        )
+                        drawCircle(color = Color.White, radius = 12f, center = markerPos)
+                        drawCircle(color = HighwayGreen, radius = 8f, center = markerPos)
+                    }
                 }
             }
-            Text(
-                text = "RED FEDERAL DE CARRETERAS",
-                style = MaterialTheme.typography.labelSmall,
-                color = SteelMuted,
-                modifier = Modifier.align(Alignment.TopEnd)
-            )
+            Column(modifier = Modifier.align(Alignment.TopEnd), horizontalAlignment = Alignment.End) {
+                Text(
+                    text = "RED FEDERAL DE CARRETERAS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ChromeSilver
+                )
+                Text(
+                    text = "Toca una ruta para seleccionarla",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SkyCyan
+                )
+            }
         }
     }
 }

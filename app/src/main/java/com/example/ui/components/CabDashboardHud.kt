@@ -72,6 +72,7 @@ import com.example.data.CameraMode
 import com.example.data.MexicoRoute
 import com.example.data.MusicPlayerState
 import com.example.simulation.BlinkerState
+import com.example.simulation.MexicoRoadWorld
 import com.example.simulation.TruckSimulationState
 import com.example.ui.theme.AirAlertRed
 import com.example.ui.theme.CabPanel
@@ -98,6 +99,8 @@ fun BigRigsTopHud(
     showFps: Boolean,
     cameraMode: CameraMode,
     musicState: MusicPlayerState,
+    roadWorld: MexicoRoadWorld? = null,
+    onOpenFullMap: () -> Unit = {},
     onCycleCamera: () -> Unit,
     onToggleIgnition: () -> Unit,
     onExitTruck: () -> Unit,
@@ -123,10 +126,12 @@ fun BigRigsTopHud(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Top
         ) {
-            // 1. Top-Left: Big Rigs GPS Mini-Radar
+            // 1. Top-Left: Interactive live GPS Mini-Radar (tap to open full map)
             BigRigsGpsMiniRadar(
                 sim = sim,
-                route = route
+                route = route,
+                roadWorld = roadWorld,
+                onClick = onOpenFullMap
             )
 
             // 2. Top-Center: Telemetry & Survival Bars (Fuel, Sleep, Damage, Temp)
@@ -525,87 +530,38 @@ fun TruckDashboardCluster(
     compactLandscape: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val dialSize = if (compactLandscape) 70.dp else 86.dp
+    val speedInt = sim.speedKmh.roundToInt()
+    val speedColor = when {
+        !sim.engineRunning -> SteelMuted
+        speedInt >= 110 -> DieselAmber
+        else -> Color(0xFFF2F7FC)
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xCC0D131D),
-        border = BorderStroke(1.3.dp, ChromeSilver.copy(alpha = 0.24f)),
+        color = Color(0xDC070B12),
+        border = BorderStroke(1.3.dp, Color(0xFF2B4660)),
         modifier = modifier.testTag("truck_dashboard_cluster")
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(horizontal = if (compactLandscape) 20.dp else 26.dp, vertical = if (compactLandscape) 6.dp else 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            // Left Dial: Speedometer 0..140 KM/H
-            AnalogGaugeDial(
-                value = sim.speedKmh.coerceIn(0f, 140f),
-                maxValue = 140f,
-                title = "KM/H",
-                digitalText = "${sim.speedKmh.roundToInt()}",
-                accentColor = SkyCyan,
-                redlineFraction = 0.85f,
-                greenBandStart = null,
-                greenBandEnd = null,
-                sizeDp = dialSize
+            Text(
+                text = if (sim.engineRunning) speedInt.toString() else "--",
+                fontSize = if (compactLandscape) 30.sp else 38.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-1).sp,
+                color = speedColor,
+                lineHeight = if (compactLandscape) 32.sp else 40.sp
             )
-
-            // Center Telltales + Gear Badge
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val leftOn = (sim.blinkerState == BlinkerState.LEFT || sim.blinkerState == BlinkerState.HAZARDS) && sim.blinkerLit
-                    val rightOn = (sim.blinkerState == BlinkerState.RIGHT || sim.blinkerState == BlinkerState.HAZARDS) && sim.blinkerLit
-                    Text("◄", fontSize = 11.sp, color = if (leftOn) HighwayGreen else SteelMuted.copy(alpha = 0.35f))
-                    Text(
-                        text = if (sim.parkingBrakeEngaged) "P" else "●",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (sim.parkingBrakeEngaged) AirAlertRed else HighwayGreen
-                    )
-                    Text("►", fontSize = 11.sp, color = if (rightOn) HighwayGreen else SteelMuted.copy(alpha = 0.35f))
-                }
-
-                val gearText = when {
-                    sim.gear < 0 -> "R"
-                    sim.gear == 0 -> "N"
-                    else -> "M${sim.gear}"
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = DieselAmber.copy(alpha = 0.20f),
-                    border = BorderStroke(1.dp, DieselAmber)
-                ) {
-                    Text(
-                        text = gearText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = DieselAmber,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                    )
-                }
-
-                Text(
-                    text = if (sim.turboBoostPsi > 1f) "${sim.turboBoostPsi.roundToInt()} PSI T" else "TURBO",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = 8.sp,
-                    color = if (sim.turboBoostPsi > 16f) DieselAmber else SteelMuted
-                )
-            }
-
-            // Right Dial: Tachometer 0..2500 RPM
-            AnalogGaugeDial(
-                value = sim.rpm.coerceIn(0f, 2500f),
-                maxValue = 2500f,
-                title = "RPM",
-                digitalText = "${sim.rpm.roundToInt()}",
-                accentColor = DieselAmber,
-                redlineFraction = 0.84f,
-                greenBandStart = 0.44f,
-                greenBandEnd = 0.68f,
-                sizeDp = dialSize
+            Text(
+                text = if (sim.engineRunning) "KM/H" else "OFF",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                letterSpacing = 2.sp,
+                fontWeight = FontWeight.Bold,
+                color = if (sim.engineRunning) SkyCyan else AirAlertRed
             )
         }
     }
@@ -744,13 +700,18 @@ private fun MiniGaugeBar(
 @Composable
 private fun BigRigsGpsMiniRadar(
     sim: TruckSimulationState,
-    route: MexicoRoute
+    route: MexicoRoute,
+    roadWorld: MexicoRoadWorld?,
+    onClick: () -> Unit
 ) {
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = CabSlate.copy(alpha = 0.84f),
-        border = BorderStroke(1.2.dp, if (sim.isOffRoad) DieselAmber else HighwayGreen.copy(alpha = 0.55f)),
-        modifier = Modifier.size(width = 82.dp, height = 84.dp)
+        color = CabSlate.copy(alpha = 0.88f),
+        border = BorderStroke(1.2.dp, if (sim.isOffRoad) DieselAmber else HighwayGreen.copy(alpha = 0.65f)),
+        modifier = Modifier
+            .size(width = 86.dp, height = 88.dp)
+            .testTag("btn_open_full_gps_map")
     ) {
         Column(
             modifier = Modifier
@@ -761,22 +722,82 @@ private fun BigRigsGpsMiniRadar(
         ) {
             val roadPath = remember { Path() }
             val arrowPath = remember { Path() }
+            val radarSample = remember { com.example.simulation.MutableRoadSample() }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width * 0.5f
                     val cy = size.height * 0.72f
                     val curveBend = (sim.aheadCurveStrength * 2800f).coerceIn(-24f, 24f)
 
-                    roadPath.rewind()
-                    roadPath.moveTo(cx, size.height)
-                    roadPath.quadraticTo(cx, cy * 0.55f, cx + curveBend, 2f)
-                    drawPath(roadPath, color = SkyCyan, style = Stroke(width = 7f, cap = StrokeCap.Round))
+                    // Subtle radar background ring
+                    drawCircle(
+                        color = Color(0xFF1E3244),
+                        radius = size.minDimension * 0.46f,
+                        center = Offset(cx, size.height * 0.48f),
+                        style = Stroke(width = 1.2f)
+                    )
 
-                    val truckOffsetPx = (sim.lateralOffset * 1.4f).coerceIn(-18f, 18f)
+                    roadPath.rewind()
+                    if (roadWorld != null) {
+                        val heading = sim.truckHeadingRad
+                        val cosH = cos(heading)
+                        val sinH = sin(heading)
+                        val rangeMeters = 240f
+                        val pxPerMeter = (size.height * 0.65f) / rangeMeters
+                        for (i in 0..10) {
+                            val ds = -40f + i * 28f
+                            roadWorld.sampleInto(sim.distanceMeters + ds, radarSample)
+                            val dx = radarSample.x - sim.worldX
+                            val dz = radarSample.z - sim.worldZ
+                            val localRight = -dx * cosH + dz * sinH
+                            val localFwd = dx * sinH + dz * cosH
+                            val sx = (cx + localRight * pxPerMeter * 1.4f).coerceIn(4f, size.width - 4f)
+                            val sy = (cy - localFwd * pxPerMeter).coerceIn(2f, size.height - 2f)
+                            if (i == 0) roadPath.moveTo(sx, sy) else roadPath.lineTo(sx, sy)
+                        }
+
+                        // Gas station blip if nearby
+                        for (gs in roadWorld.gasStationDistances) {
+                            val ds = gs - sim.distanceMeters
+                            if (ds in -40f..260f) {
+                                roadWorld.sampleInto(gs, radarSample)
+                                val dx = radarSample.x - sim.worldX
+                                val dz = radarSample.z - sim.worldZ
+                                val localRight = -dx * cosH + dz * sinH
+                                val localFwd = dx * sinH + dz * cosH
+                                val gx = (cx + localRight * pxPerMeter * 1.4f + 7f).coerceIn(5f, size.width - 5f)
+                                val gy = (cy - localFwd * pxPerMeter).coerceIn(5f, size.height - 5f)
+                                drawCircle(color = HighwayGreen, radius = 4.5f, center = Offset(gx, gy))
+                            }
+                        }
+
+                        // Nearby AI traffic blips
+                        for (car in roadWorld.traffic) {
+                            val ds = car.s - sim.distanceMeters
+                            if (ds in -55f..220f) {
+                                roadWorld.sampleInto(car.s, radarSample)
+                                val rx = -cos(radarSample.headingRad)
+                                val rz = sin(radarSample.headingRad)
+                                val dx = (radarSample.x + rx * car.laneOffset) - sim.worldX
+                                val dz = (radarSample.z + rz * car.laneOffset) - sim.worldZ
+                                val localRight = -dx * cosH + dz * sinH
+                                val localFwd = dx * sinH + dz * cosH
+                                val tx = (cx + localRight * pxPerMeter * 1.4f).coerceIn(4f, size.width - 4f)
+                                val ty = (cy - localFwd * pxPerMeter).coerceIn(4f, size.height - 4f)
+                                drawCircle(color = Color(0xFFFF6B6B), radius = 2.6f, center = Offset(tx, ty))
+                            }
+                        }
+                    } else {
+                        roadPath.moveTo(cx, size.height)
+                        roadPath.quadraticTo(cx, cy * 0.55f, cx + curveBend, 2f)
+                    }
+                    drawPath(roadPath, color = SkyCyan, style = Stroke(width = 6f, cap = StrokeCap.Round))
+
+                    // Truck heading arrow
                     arrowPath.rewind()
-                    arrowPath.moveTo(cx + truckOffsetPx, cy - 8f)
-                    arrowPath.lineTo(cx + truckOffsetPx - 6f, cy + 5f)
-                    arrowPath.lineTo(cx + truckOffsetPx + 6f, cy + 5f)
+                    arrowPath.moveTo(cx, cy - 8f)
+                    arrowPath.lineTo(cx - 5.5f, cy + 5f)
+                    arrowPath.lineTo(cx + 5.5f, cy + 5f)
                     arrowPath.close()
                     drawPath(arrowPath, color = DieselAmber)
                 }

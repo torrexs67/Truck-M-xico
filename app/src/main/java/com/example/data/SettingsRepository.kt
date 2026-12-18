@@ -156,4 +156,91 @@ class SettingsRepository(context: Context) {
             .putInt("career_mxn", stats.balanceMxn)
             .apply()
     }
+
+    fun saveTripProgress(trip: SavedTripProgress) {
+        prefs.edit()
+            .putBoolean("trip_has_save", true)
+            .putString("trip_route_id", trip.routeId)
+            .putFloat("trip_dist", trip.distanceMeters)
+            .putFloat("trip_world_x", trip.worldX)
+            .putFloat("trip_world_y", trip.worldY)
+            .putFloat("trip_world_z", trip.worldZ)
+            .putFloat("trip_truck_yaw", trip.truckHeadingRad)
+            .putFloat("trip_trailer_yaw", trip.trailerHeadingRad)
+            .putFloat("trip_lat", trip.lateralOffset)
+            .putFloat("trip_fuel", trip.fuelPercent)
+            .putFloat("trip_fatigue", trip.fatiguePercent)
+            .putFloat("trip_damage", trip.damagePercent)
+            .putFloat("trip_temp", trip.engineTempC)
+            .putFloat("trip_air1", trip.primaryAirPsi)
+            .putFloat("trip_air2", trip.secondaryAirPsi)
+            .putFloat("trip_tod", trip.timeOfDay)
+            .putString("trip_weather", trip.weatherMode.name)
+            .putInt("trip_gear", trip.gear)
+            .putFloat("trip_odo", trip.odometerMeters)
+            .putLong("trip_saved_at", trip.savedAtEpochMs)
+            .apply()
+    }
+
+    fun loadSavedTrip(): SavedTripProgress? {
+        if (!prefs.getBoolean("trip_has_save", false)) return null
+        val routeId = prefs.getString("trip_route_id", null) ?: return null
+        val weatherName = prefs.getString("trip_weather", WeatherMode.AUTO_DYNAMIC.name)
+        val weather = runCatching { WeatherMode.valueOf(weatherName ?: "") }
+            .getOrDefault(WeatherMode.AUTO_DYNAMIC)
+        return SavedTripProgress(
+            routeId = routeId,
+            distanceMeters = prefs.getFloat("trip_dist", 16f),
+            worldX = prefs.getFloat("trip_world_x", 0f),
+            worldY = prefs.getFloat("trip_world_y", 0f),
+            worldZ = prefs.getFloat("trip_world_z", 0f),
+            truckHeadingRad = prefs.getFloat("trip_truck_yaw", 0f),
+            trailerHeadingRad = prefs.getFloat("trip_trailer_yaw", 0f),
+            lateralOffset = prefs.getFloat("trip_lat", 3.2f),
+            fuelPercent = prefs.getFloat("trip_fuel", 94f),
+            fatiguePercent = prefs.getFloat("trip_fatigue", 8f),
+            damagePercent = prefs.getFloat("trip_damage", 0f),
+            engineTempC = prefs.getFloat("trip_temp", 82f),
+            primaryAirPsi = prefs.getFloat("trip_air1", 118f),
+            secondaryAirPsi = prefs.getFloat("trip_air2", 118f),
+            timeOfDay = prefs.getFloat("trip_tod", 0.35f),
+            weatherMode = weather,
+            gear = prefs.getInt("trip_gear", 1),
+            odometerMeters = prefs.getFloat("trip_odo", 0f),
+            savedAtEpochMs = prefs.getLong("trip_saved_at", 0L)
+        )
+    }
+
+    fun clearSavedTrip() {
+        prefs.edit().putBoolean("trip_has_save", false).apply()
+    }
+
+    fun loadLastMusicScanQuery(): String =
+        prefs.getString("music_last_query", "bitchord") ?: "bitchord"
+
+    fun saveLastMusicScanQuery(query: String) {
+        prefs.edit().putString("music_last_query", query).apply()
+    }
 }
+
+data class SavedTripProgress(
+    val routeId: String,
+    val distanceMeters: Float,
+    val worldX: Float,
+    val worldY: Float,
+    val worldZ: Float,
+    val truckHeadingRad: Float,
+    val trailerHeadingRad: Float,
+    val lateralOffset: Float,
+    val fuelPercent: Float,
+    val fatiguePercent: Float,
+    val damagePercent: Float,
+    val engineTempC: Float,
+    val primaryAirPsi: Float,
+    val secondaryAirPsi: Float,
+    val timeOfDay: Float,
+    val weatherMode: WeatherMode,
+    val gear: Int,
+    val odometerMeters: Float,
+    val savedAtEpochMs: Long
+)

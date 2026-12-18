@@ -1,12 +1,11 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,16 +47,27 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -81,9 +91,18 @@ import com.example.data.WeatherMode
 import com.example.renderer.TruckGLRenderer
 import com.example.renderer.TruckGLViewport
 import com.example.simulation.BlinkerState
+import com.example.simulation.MexicoRoadWorld
+import com.example.simulation.MutableRoadSample
 import com.example.simulation.SleepPhase
 import com.example.simulation.TruckSimulationState
 import com.example.simulation.WalkPhase
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+import kotlin.random.Random
 import com.example.ui.components.BigRigsLeftCabSwitches
 import com.example.ui.components.BigRigsRightGearAndAirCluster
 import com.example.ui.components.BigRigsTopHud
@@ -110,6 +129,7 @@ private enum class EditableHudTarget(val label: String) {
 @Composable
 fun DriveScreen(
     renderer: TruckGLRenderer?,
+    roadWorld: MexicoRoadWorld? = null,
     route: MexicoRoute,
     trailer: TrailerType,
     sim: TruckSimulationState,
@@ -120,6 +140,7 @@ fun DriveScreen(
     controls: ControlSettings,
     musicState: MusicPlayerState,
     isPaused: Boolean,
+    lastAutoSaveEpochMs: Long = 0L,
     onCabLookDelta: (Float, Float) -> Unit,
     onZoomDelta: (Float) -> Unit,
     onCycleCamera: () -> Unit,
@@ -157,8 +178,12 @@ fun DriveScreen(
     onExitToMenu: () -> Unit
 ) {
     var showWeatherDialog by remember { mutableStateOf(false) }
+    var showFullMap by remember { mutableStateOf(false) }
     var isEditingControls by remember { mutableStateOf(false) }
     var selectedEditTarget by remember { mutableStateOf(EditableHudTarget.STEERING) }
+
+    val latestControls by rememberUpdatedState(controls)
+    val latestOnUpdateControls by rememberUpdatedState(onUpdateControls)
 
     val showClutch = controls.transmissionMode == TransmissionMode.MANUAL_CLUTCH
     val hudLayout = controls.hudLayout
@@ -167,6 +192,23 @@ fun DriveScreen(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         val compactLandscape = maxHeight < 440.dp && maxWidth > 540.dp
+        val density = LocalDensity.current
+        val screenWidthPx = with(density) { maxWidth.toPx() }
+        val screenHeightPx = with(density) { maxHeight.toPx() }
+
+        val commitControlOffset: (EditableHudTarget, Float, Float) -> Unit = remember {
+            { target, x, y ->
+                val cur = latestControls
+                val hl = cur.hudLayout
+                val updated = when (target) {
+                    EditableHudTarget.STEERING -> hl.copy(steering = hl.steering.copy(offsetX = x, offsetY = y))
+                    EditableHudTarget.SWITCHES -> hl.copy(switches = hl.switches.copy(offsetX = x, offsetY = y))
+                    EditableHudTarget.GEARS -> hl.copy(gears = hl.gears.copy(offsetX = x, offsetY = y))
+                    EditableHudTarget.PEDALS -> hl.copy(pedals = hl.pedals.copy(offsetX = x, offsetY = y))
+                }
+                latestOnUpdateControls(cur.copy(hudLayout = updated))
+            }
+        }
 
         if (renderer != null) {
             TruckGLViewport(
@@ -174,6 +216,17 @@ fun DriveScreen(
                 renderScale = graphics.renderScale,
                 onCabLookDelta = onCabLookDelta,
                 onZoomDelta = onZoomDelta,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Animated rain droplets on cab windshield glass (cleared dynamically by left/right wiper arcs)
+        if (cameraMode == CameraMode.CAB_DRIVER && !isWalkingMode && !isSleeping && !isEditingControls && sim.rainIntensity > 0.05f) {
+            WindshieldRainOverlay(
+                rainIntensity = sim.rainIntensity,
+                speedKmh = sim.speedKmh,
+                wiperAngleNorm = sim.wiperAngleNorm,
+                wipersOn = sim.wipersOn,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -223,6 +276,8 @@ fun DriveScreen(
                 showFps = graphics.showFpsCounter,
                 cameraMode = cameraMode,
                 musicState = musicState,
+                roadWorld = roadWorld,
+                onOpenFullMap = { showFullMap = true },
                 onCycleCamera = onCycleCamera,
                 onToggleIgnition = onToggleIgnition,
                 onExitTruck = onExitTruck,
@@ -378,12 +433,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.STEERING,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.STEERING },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    steering = hudLayout.steering.copy(offsetX = hudLayout.steering.offsetX + dx, offsetY = hudLayout.steering.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.STEERING, x, y) }
                         ) {
                             SteeringControlPad(
                                 mode = controls.steeringMode,
@@ -397,12 +450,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.SWITCHES,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.SWITCHES },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    switches = hudLayout.switches.copy(offsetX = hudLayout.switches.offsetX + dx, offsetY = hudLayout.switches.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.SWITCHES, x, y) }
                         ) {
                             BigRigsLeftCabSwitches(
                                 sim = sim,
@@ -426,12 +477,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.SWITCHES,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.SWITCHES },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    switches = hudLayout.switches.copy(offsetX = hudLayout.switches.offsetX + dx, offsetY = hudLayout.switches.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.SWITCHES, x, y) }
                         ) {
                             BigRigsLeftCabSwitches(
                                 sim = sim,
@@ -448,12 +497,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.STEERING,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.STEERING },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    steering = hudLayout.steering.copy(offsetX = hudLayout.steering.offsetX + dx, offsetY = hudLayout.steering.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.STEERING, x, y) }
                         ) {
                             SteeringControlPad(
                                 mode = controls.steeringMode,
@@ -543,12 +590,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.GEARS,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.GEARS },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    gears = hudLayout.gears.copy(offsetX = hudLayout.gears.offsetX + dx, offsetY = hudLayout.gears.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.GEARS, x, y) }
                         ) {
                             BigRigsRightGearAndAirCluster(
                                 sim = sim,
@@ -566,12 +611,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.PEDALS,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.PEDALS },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    pedals = hudLayout.pedals.copy(offsetX = hudLayout.pedals.offsetX + dx, offsetY = hudLayout.pedals.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.PEDALS, x, y) }
                         ) {
                             PedalsControlPad(
                                 mode = controls.pedalMode,
@@ -594,12 +637,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.GEARS,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.GEARS },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    gears = hudLayout.gears.copy(offsetX = hudLayout.gears.offsetX + dx, offsetY = hudLayout.gears.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.GEARS, x, y) }
                         ) {
                             BigRigsRightGearAndAirCluster(
                                 sim = sim,
@@ -617,12 +658,10 @@ fun DriveScreen(
                             opacity = hudLayout.opacity,
                             isEditing = isEditingControls,
                             isSelected = selectedEditTarget == EditableHudTarget.PEDALS,
+                            screenWidthPx = screenWidthPx,
+                            screenHeightPx = screenHeightPx,
                             onSelect = { selectedEditTarget = EditableHudTarget.PEDALS },
-                            onDragDelta = { dx, dy ->
-                                onUpdateControls(controls.copy(hudLayout = hudLayout.copy(
-                                    pedals = hudLayout.pedals.copy(offsetX = hudLayout.pedals.offsetX + dx, offsetY = hudLayout.pedals.offsetY + dy)
-                                )))
-                            }
+                            onCommitOffset = { x, y -> commitControlOffset(EditableHudTarget.PEDALS, x, y) }
                         ) {
                             PedalsControlPad(
                                 mode = controls.pedalMode,
@@ -636,6 +675,16 @@ fun DriveScreen(
                     }
                 }
             }
+        }
+
+        // Expandable Functional GPS Route Map Overlay
+        if (showFullMap) {
+            FullGpsMapOverlay(
+                route = route,
+                roadWorld = roadWorld,
+                sim = sim,
+                onDismiss = { showFullMap = false }
+            )
         }
     }
 
@@ -691,6 +740,13 @@ fun DriveScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = SteelMuted
                     )
+                    if (lastAutoSaveEpochMs > 0L) {
+                        Text(
+                            text = "● Autoguardado activo (${(sim.distanceMeters / 1000f).roundToInt()} km guardados)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HighwayGreen
+                        )
+                    }
 
                     Text("Orientación y Espejos", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
@@ -894,6 +950,7 @@ private fun WalkAroundInspectionOverlay(
                     text = when (sim.walkPhase) {
                         WalkPhase.OPENING_DOOR_EXIT -> "Abriendo puerta del tráiler..."
                         WalkPhase.STEPPING_OUT -> "Bajando al asfalto..."
+                        WalkPhase.OPENING_DOOR_ENTER -> "Abriendo puerta del conductor..."
                         WalkPhase.STEPPING_IN -> "Subiendo a la cabina..."
                         WalkPhase.CLOSING_DOOR_ENTER -> "Cerrando puerta..."
                         else -> "Transición..."
@@ -1057,19 +1114,300 @@ private fun WalkHoldButton(
     }
 }
 
+private class GlassDrop(
+    var x: Float,
+    var y: Float,
+    val radius: Float,
+    val speedMul: Float,
+    var streak: Float,
+    var alpha: Float
+)
+
+@Composable
+private fun WindshieldRainOverlay(
+    rainIntensity: Float,
+    speedKmh: Float,
+    wiperAngleNorm: Float,
+    wipersOn: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val drops = remember {
+        val rng = Random(2026)
+        Array(72) {
+            GlassDrop(
+                x = rng.nextFloat(),
+                y = rng.nextFloat() * 0.78f,
+                radius = 2.6f + rng.nextFloat() * 4.2f,
+                speedMul = 0.55f + rng.nextFloat() * 1.15f,
+                streak = 6f + rng.nextFloat() * 14f,
+                alpha = 0.25f + rng.nextFloat() * 0.55f
+            )
+        }
+    }
+    var frameTick by remember { mutableIntStateOf(0) }
+    val latestIntensity by rememberUpdatedState(rainIntensity)
+    val latestSpeed by rememberUpdatedState(speedKmh)
+    val latestWiper by rememberUpdatedState(wiperAngleNorm)
+    val latestWipersOn by rememberUpdatedState(wipersOn)
+
+    LaunchedEffect(Unit) {
+        var lastNs = System.nanoTime()
+        while (true) {
+            withFrameNanos { now ->
+                val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0.005f, 0.05f)
+                lastNs = now
+                val intensity = latestIntensity.coerceIn(0f, 1f)
+                val speedFactor = (0.14f + latestSpeed / 78f).coerceIn(0.14f, 1.9f)
+                val wiperPos = latestWiper // -1..1
+                val wOn = latestWipersOn
+
+                for (i in drops.indices) {
+                    val d = drops[i]
+                    d.y += dt * (0.08f + intensity * 0.22f) * d.speedMul * speedFactor
+                    d.alpha = (d.alpha + dt * (0.45f + intensity * 0.9f)).coerceAtMost(0.88f)
+                    if (d.y > 0.80f) {
+                        d.y = -0.02f - (i % 7) * 0.03f
+                        d.x = ((d.x + 0.37f) % 1f)
+                        d.alpha = 0.35f + intensity * 0.5f
+                    }
+                    // Wiper sweep clearing both left & right blade arcs
+                    if (wOn && d.y in 0.12f..0.78f) {
+                        val bladeLeftX = 0.28f + wiperPos * 0.22f
+                        val bladeRightX = 0.72f + wiperPos * 0.22f
+                        if (abs(d.x - bladeLeftX) < 0.048f || abs(d.x - bladeRightX) < 0.048f) {
+                            d.alpha *= 0.08f
+                            d.y += dt * 0.4f
+                        }
+                    }
+                }
+                frameTick++
+            }
+        }
+    }
+
+    Canvas(modifier = modifier) {
+        if (frameTick < 0) return@Canvas
+        val w = size.width
+        val h = size.height
+        val intensity = rainIntensity.coerceIn(0f, 1f)
+        val activeCount = (18 + intensity * (drops.size - 18)).toInt().coerceIn(0, drops.size)
+        for (i in 0 until activeCount) {
+            val d = drops[i]
+            if (d.alpha < 0.05f) continue
+            val px = d.x * w
+            val py = d.y * h
+            val streakLen = d.streak * (0.6f + (speedKmh / 100f).coerceAtMost(1.8f))
+            // Soft vertical rain trail on glass
+            drawLine(
+                color = Color(0xFFBFE6FF).copy(alpha = d.alpha * 0.34f),
+                start = Offset(px, (py - streakLen).coerceAtLeast(0f)),
+                end = Offset(px, py),
+                strokeWidth = d.radius * 0.65f,
+                cap = StrokeCap.Round
+            )
+            // Outer glass droplet rim
+            drawCircle(
+                color = Color(0xFFE0F4FF).copy(alpha = d.alpha * 0.55f),
+                radius = d.radius,
+                center = Offset(px, py)
+            )
+            // Bright specular bead highlight
+            drawCircle(
+                color = Color.White.copy(alpha = d.alpha * 0.78f),
+                radius = d.radius * 0.42f,
+                center = Offset(px - d.radius * 0.28f, py - d.radius * 0.28f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FullGpsMapOverlay(
+    route: MexicoRoute,
+    roadWorld: MexicoRoadWorld?,
+    sim: TruckSimulationState,
+    onDismiss: () -> Unit
+) {
+    val roadSample = remember { MutableRoadSample() }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xD8060B12))
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = CabSlate,
+            border = BorderStroke(1.5.dp, SkyCyan.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxWidth()
+                .height(340.dp)
+                .testTag("full_gps_map_overlay")
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "GPS ${route.highwayCode}: ${route.originCity} → ${route.destinationCity}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = ChromeSilver,
+                            fontWeight = FontWeight.Bold
+                        )
+                        val drivenKm = (sim.distanceMeters / 1000f).roundToInt()
+                        val nextGas = roadWorld?.nextGasStationDistance(sim.distanceMeters) ?: -1f
+                        val gasText = if (nextGas >= 0f) "Próx. Gasolinera: ${(nextGas / 1000f).let { String.format(java.util.Locale.US, "%.1f", it) }} km" else "Gasolinera al frente"
+                        Text(
+                            text = "$drivenKm / ${route.realWorldKm} km • $gasText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = HighwayGreen
+                        )
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
+                        modifier = Modifier.height(48.dp).testTag("btn_close_full_gps_map")
+                    ) {
+                        Text("Cerrar", fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .background(Color(0xFF0B1420), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFF20344A), RoundedCornerShape(14.dp))
+                        .padding(10.dp)
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val pts = roadWorld?.mapPoints
+                        if (pts.isNullOrEmpty()) return@Canvas
+
+                        var minX = Float.MAX_VALUE
+                        var maxX = -Float.MAX_VALUE
+                        var minZ = Float.MAX_VALUE
+                        var maxZ = -Float.MAX_VALUE
+                        for ((px, pz) in pts) {
+                            if (px < minX) minX = px
+                            if (px > maxX) maxX = px
+                            if (pz < minZ) minZ = pz
+                            if (pz > maxZ) maxZ = pz
+                        }
+                        val spanX = (maxX - minX).coerceAtLeast(100f)
+                        val spanZ = (maxZ - minZ).coerceAtLeast(100f)
+                        val pad = 18f
+                        val scale = minOf((size.width - pad * 2f) / spanX, (size.height - pad * 2f) / spanZ)
+                        val offX = (size.width - spanX * scale) * 0.5f
+                        val offY = (size.height - spanZ * scale) * 0.5f
+
+                        fun toScreen(wx: Float, wz: Float): Offset =
+                            Offset(offX + (wx - minX) * scale, size.height - (offY + (wz - minZ) * scale))
+
+                        // Subtle radar grid
+                        for (g in 1..5) {
+                            val gx = size.width * (g / 6f)
+                            val gy = size.height * (g / 6f)
+                            drawLine(Color(0xFF162638), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                            drawLine(Color(0xFF162638), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+                        }
+
+                        // Real highway polyline
+                        val path = Path()
+                        for (i in pts.indices) {
+                            val p = toScreen(pts[i].first, pts[i].second)
+                            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                        }
+                        drawPath(path, color = Color(0xFF1E4C6E), style = Stroke(width = 9f, cap = StrokeCap.Round))
+                        drawPath(path, color = SkyCyan, style = Stroke(width = 4f, cap = StrokeCap.Round))
+
+                        // Toll booths (amber)
+                        for (tb in roadWorld.tollBoothDistances) {
+                            roadWorld.sampleInto(tb, roadSample)
+                            val tp = toScreen(roadSample.x, roadSample.z)
+                            drawCircle(color = DieselAmber, radius = 6f, center = tp)
+                        }
+
+                        // Gas stations (green)
+                        for (gs in roadWorld.gasStationDistances) {
+                            roadWorld.sampleInto(gs, roadSample)
+                            val gp = toScreen(roadSample.x, roadSample.z)
+                            drawCircle(color = HighwayGreen, radius = 6.5f, center = gp)
+                        }
+
+                        // Nearby traffic dots
+                        for (car in roadWorld.traffic) {
+                            roadWorld.sampleInto(car.s, roadSample)
+                            val cp = toScreen(roadSample.x, roadSample.z)
+                            drawCircle(color = Color(0xFFFF6B6B).copy(alpha = 0.78f), radius = 3f, center = cp)
+                        }
+
+                        // Origin & Destination markers
+                        val startP = toScreen(pts.first().first, pts.first().second)
+                        val endP = toScreen(pts.last().first, pts.last().second)
+                        drawCircle(color = ChromeSilver, radius = 8f, center = startP)
+                        drawCircle(color = HighwayGreen, radius = 9f, center = endP)
+
+                        // Player truck arrow
+                        val playerP = toScreen(sim.worldX, sim.worldZ)
+                        val hRad = sim.truckHeadingRad
+                        val fx = sin(hRad)
+                        val fz = -cos(hRad)
+                        val rx = -fz
+                        val rz = fx
+                        val arrow = Path().apply {
+                            moveTo(playerP.x + fx * 13f, playerP.y + fz * 13f)
+                            lineTo(playerP.x - fx * 9f + rx * 8f, playerP.y - fz * 9f + rz * 8f)
+                            lineTo(playerP.x - fx * 9f - rx * 8f, playerP.y - fz * 9f - rz * 8f)
+                            close()
+                        }
+                        drawPath(arrow, color = DieselAmber)
+                        drawPath(arrow, color = Color.White, style = Stroke(width = 1.6f))
+                    }
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("▲ Tu Tráiler", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
+                    Text("● Gasolinera", style = MaterialTheme.typography.labelSmall, color = HighwayGreen)
+                    Text("● Caseta", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
+                    Text("● Tráfico", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CustomizableControlWrapper(
     layout: ControlElementLayout,
     opacity: Float,
     isEditing: Boolean,
     isSelected: Boolean,
+    screenWidthPx: Float,
+    screenHeightPx: Float,
     onSelect: () -> Unit,
-    onDragDelta: (Float, Float) -> Unit,
+    onCommitOffset: (Float, Float) -> Unit,
     content: @Composable () -> Unit
 ) {
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    val latestLayout by rememberUpdatedState(layout)
+    val latestOnSelect by rememberUpdatedState(onSelect)
+    val latestOnCommit by rememberUpdatedState(onCommitOffset)
+    val latestMaxW by rememberUpdatedState(screenWidthPx.coerceAtLeast(320f))
+    val latestMaxH by rememberUpdatedState(screenHeightPx.coerceAtLeast(240f))
+
+    val displayX = layout.offsetX + dragX
+    val displayY = layout.offsetY + dragY
+
     Box(
         modifier = Modifier
-            .offset { IntOffset(layout.offsetX.roundToInt(), layout.offsetY.roundToInt()) }
+            .offset { IntOffset(displayX.roundToInt(), displayY.roundToInt()) }
             .graphicsLayer {
                 scaleX = layout.scale
                 scaleY = layout.scale
@@ -1096,17 +1434,38 @@ private fun CustomizableControlWrapper(
             Box(
                 modifier = Modifier
                     .matchParentSize()
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { onSelect() })
-                    }
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDragStart = { onSelect() },
-                            onDrag = { change, dragAmount ->
+                    .pointerInput(isEditing) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            latestOnSelect()
+                            var accX = 0f
+                            var accY = 0f
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull() ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    break
+                                }
+                                val delta = change.positionChange()
                                 change.consume()
-                                onDragDelta(dragAmount.x, dragAmount.y)
+                                val scale = latestLayout.scale.coerceAtLeast(0.5f)
+                                accX += delta.x * scale
+                                accY += delta.y * scale
+                                dragX = accX
+                                dragY = accY
                             }
-                        )
+                            if (accX != 0f || accY != 0f) {
+                                val maxX = latestMaxW * 0.85f
+                                val minY = -latestMaxH * 0.78f
+                                val maxY = latestMaxH * 0.35f
+                                val finalX = (latestLayout.offsetX + accX).coerceIn(-maxX, maxX)
+                                val finalY = (latestLayout.offsetY + accY).coerceIn(minY, maxY)
+                                dragX = 0f
+                                dragY = 0f
+                                latestOnCommit(finalX, finalY)
+                            }
+                        }
                     }
             )
         }

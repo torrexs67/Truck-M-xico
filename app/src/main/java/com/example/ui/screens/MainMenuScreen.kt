@@ -48,7 +48,9 @@ import com.example.R
 import com.example.data.AmericanTruckSpec
 import com.example.data.CareerStats
 import com.example.data.MexicoRoute
+import com.example.data.SavedTripProgress
 import com.example.data.TrailerType
+import com.example.data.TruckCatalog
 import com.example.data.TruckPaintLivery
 import com.example.ui.theme.AsphaltDark
 import com.example.ui.theme.CabPanel
@@ -69,7 +71,9 @@ fun MainMenuScreen(
     selectedRoute: MexicoRoute,
     careerStats: CareerStats,
     mp3Count: Int,
+    savedTrip: SavedTripProgress? = null,
     onStartDrive: () -> Unit,
+    onResumeSavedTrip: () -> Unit = onStartDrive,
     onNavigate: (AppScreen) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -205,25 +209,109 @@ fun MainMenuScreen(
                         ) {}
                     }
 
-                    Button(
-                        onClick = onStartDrive,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(56.dp)
-                            .testTag("btn_drive_now"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = DieselAmber,
-                            contentColor = Color(0xFF1A1100)
-                        )
-                    ) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(26.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(R.string.btn_drive_now),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                    if (savedTrip != null) {
+                        val savedRoute = TruckCatalog.routeById(savedTrip.routeId)
+                        val savedKm = (savedTrip.distanceMeters / 1000f).roundToInt()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = HighwayGreen.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "AUTOGUARDADO EN RUTA",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = HighwayGreen
+                                    )
+                                    Text(
+                                        text = "${savedRoute.originCity} → ${savedRoute.destinationCity} • $savedKm km",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = ChromeSilver,
+                                        maxLines = 1
+                                    )
+                                }
+                                Text(
+                                    text = "${savedTrip.fuelPercent.roundToInt()}% Diesel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = DieselAmber
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = onResumeSavedTrip,
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .height(54.dp)
+                                    .testTag("btn_resume_saved_trip"),
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = HighwayGreen,
+                                    contentColor = Color(0xFF041A0E)
+                                )
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "CONTINUAR RUTA",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            }
+                            Surface(
+                                onClick = onStartDrive,
+                                shape = RoundedCornerShape(14.dp),
+                                color = DieselAmber.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, DieselAmber),
+                                modifier = Modifier
+                                    .weight(0.75f)
+                                    .height(54.dp)
+                                    .testTag("btn_drive_now")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "NUEVA",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = DieselAmber,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        Button(
+                            onClick = onStartDrive,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(56.dp)
+                                .testTag("btn_drive_now"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = DieselAmber,
+                                contentColor = Color(0xFF1A1100)
+                            )
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(26.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.btn_drive_now),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }

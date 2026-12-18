@@ -10,9 +10,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.CameraMode
@@ -53,6 +57,21 @@ class MainActivity : ComponentActivity() {
                 val freeCamZoom by vm.freeCamZoom.collectAsStateWithLifecycle()
                 val isPaused by vm.isPaused.collectAsStateWithLifecycle()
                 val renderer by vm.activeRenderer.collectAsStateWithLifecycle()
+                val savedTrip by vm.savedTrip.collectAsStateWithLifecycle()
+                val activeRoadWorld by vm.activeRoadWorld.collectAsStateWithLifecycle()
+                val lastAutoSaveEpochMs by vm.lastAutoSaveEpochMs.collectAsStateWithLifecycle()
+                val lastMusicScanQuery by vm.lastMusicScanQuery.collectAsStateWithLifecycle()
+
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val observer = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                            vm.saveActiveTripNow()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                }
 
                 LaunchedEffect(graphics.orientationMode) {
                     requestedOrientation = when (graphics.orientationMode) {
@@ -87,7 +106,9 @@ class MainActivity : ComponentActivity() {
                                     selectedRoute = TruckCatalog.routeById(routeId),
                                     careerStats = career,
                                     mp3Count = musicState.tracks.size,
-                                    onStartDrive = { vm.startRouteDrive() },
+                                    savedTrip = savedTrip,
+                                    onStartDrive = { vm.startRouteDrive(resumeSaved = false) },
+                                    onResumeSavedTrip = { vm.startRouteDrive(resumeSaved = true) },
                                     onNavigate = { vm.navigateTo(it) },
                                     modifier = Modifier.safeDrawingPadding()
                                 )
@@ -95,8 +116,9 @@ class MainActivity : ComponentActivity() {
                             AppScreen.MEXICO_MAP -> {
                                 MexicoMapScreen(
                                     selectedRouteId = routeId,
+                                    savedTrip = savedTrip,
                                     onSelectRoute = { vm.selectRoute(it) },
-                                    onStartRoute = { vm.startRouteDrive(it) },
+                                    onStartRoute = { vm.startRouteDrive(routeOverride = it, resumeSaved = savedTrip?.routeId == it.id) },
                                     onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
                                 )
                             }
@@ -115,6 +137,7 @@ class MainActivity : ComponentActivity() {
                                 MusicManagerScreen(
                                     musicState = musicState,
                                     audioSettings = audio,
+                                    initialScanQuery = lastMusicScanQuery,
                                     onImportUris = { vm.importMp3Files(it) },
                                     onScanFolderTree = { vm.scanFolderMusic(it) },
                                     onScanBitChordGitHub = { vm.scanBitChordGitHub(it) },
@@ -122,6 +145,10 @@ class MainActivity : ComponentActivity() {
                                     onTogglePlay = { vm.musicRepo.togglePlayPause() },
                                     onNext = { vm.musicRepo.nextTrack() },
                                     onPrev = { vm.musicRepo.previousTrack() },
+                                    onSeekTo = { vm.musicRepo.seekTo(it) },
+                                    onToggleShuffle = { vm.musicRepo.toggleShuffle() },
+                                    onToggleRepeat = { vm.musicRepo.toggleRepeat() },
+                                    onClearAllTracks = { vm.musicRepo.clearAllTracks() },
                                     onRemoveTrack = { vm.musicRepo.removeTrack(it) },
                                     onMusicVolumeChange = { vm.updateAudioSettings(audio.copy(musicVolume = it)) },
                                     onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
@@ -142,6 +169,7 @@ class MainActivity : ComponentActivity() {
                             AppScreen.DRIVING -> {
                                 DriveScreen(
                                     renderer = renderer,
+                                    roadWorld = activeRoadWorld,
                                     route = TruckCatalog.routeById(routeId),
                                     trailer = trailer,
                                     sim = sim,
@@ -152,6 +180,7 @@ class MainActivity : ComponentActivity() {
                                     controls = controls,
                                     musicState = musicState,
                                     isPaused = isPaused,
+                                    lastAutoSaveEpochMs = lastAutoSaveEpochMs,
                                     onCabLookDelta = { dy, dp -> vm.adjustCabLook(dy, dp) },
                                     onZoomDelta = { factor -> vm.adjustFreeCamZoom(factor) },
                                     onCycleCamera = { vm.cycleCameraMode() },

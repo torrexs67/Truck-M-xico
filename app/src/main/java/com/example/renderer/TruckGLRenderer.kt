@@ -1,7 +1,13 @@
 package com.example.renderer
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color as AndroidColor
+import android.graphics.Paint
+import android.graphics.Typeface
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
+import android.opengl.GLUtils
 import android.opengl.Matrix
 import com.example.data.AmericanTruckSpec
 import com.example.data.CameraMode
@@ -98,6 +104,17 @@ class TruckGLRenderer(
     private var leftDepthRb = 0
     private var rightDepthRb = 0
     private var mirrorQuadBuf: FloatBuffer? = null
+    private var dashQuadBuf: FloatBuffer? = null
+
+    // Modern digital cockpit screen texture (reused 256x128 Bitmap, updated only when integer speed changes!)
+    private var dashTexId = 0
+    private var dashBitmap: Bitmap? = null
+    private var dashCanvas: Canvas? = null
+    private var dashSpeedPaint: Paint? = null
+    private var dashUnitPaint: Paint? = null
+    private var dashBorderPaint: Paint? = null
+    private var lastDashSpeedInt = -999
+    private var lastDashEngineOn = true
 
     // Streaming 1:1 road/terrain window cache
     private val chunkSizeMeters = 160f
@@ -199,6 +216,7 @@ class TruckGLRenderer(
         mirrorResAllocated = 0
         leftMirrorFbo = 0
         rightMirrorFbo = 0
+        initModernDashTexture()
 
         groundPlaneMesh = LowPolyMeshBuilder.buildBiomeGroundPlane(roadWorld.route.biome)
         skyDomeMesh = LowPolyMeshBuilder.buildSkyDomeMesh()
@@ -237,6 +255,17 @@ class TruckGLRenderer(
             -0.5f, 0.5f, 0f, 1f, 1f
         )
         mirrorQuadBuf = ByteBuffer.allocateDirect(mq.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(mq).apply { position(0) }
+
+        // Upright digital dash quad facing -Z toward driver (+X is driver-left, Bitmap v=0 is top)
+        val dq = floatArrayOf(
+            -0.5f, -0.5f, 0f, 1f, 1f,
+            0.5f, -0.5f, 0f, 0f, 1f,
+            0.5f, 0.5f, 0f, 0f, 0f,
+            -0.5f, -0.5f, 0f, 1f, 1f,
+            0.5f, 0.5f, 0f, 0f, 0f,
+            -0.5f, 0.5f, 0f, 1f, 0f
+        )
+        dashQuadBuf = ByteBuffer.allocateDirect(dq.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(dq).apply { position(0) }
 
         val sunQ = floatArrayOf(
             -14f, -14f, 0f, 14f, -14f, 0f, 14f, 14f, 0f,
@@ -501,20 +530,11 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(steeringWheelMesh)
 
-            // Live 3D Speedometer & RPM Tachometer needles mounted right on the cab dash faces
-            val speedFrac = (state.speedKmh / 140f).coerceIn(0f, 1f)
-            val speedNeedleAngle = -135f + speedFrac * 270f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.615f, 2.21f, 0.866f)
-            Matrix.rotateM(childMatrixScratch, 0, speedNeedleAngle, 0f, 0f, 1f)
-            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-            drawMesh(speedNeedleMesh)
-
-            val rpmFrac = (state.rpm / 2500f).coerceIn(0f, 1f)
-            val rpmNeedleAngle = -135f + rpmFrac * 270f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.355f, 2.21f, 0.866f)
-            Matrix.rotateM(childMatrixScratch, 0, rpmNeedleAngle, 0f, 0f, 1f)
-            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-            drawMesh(rpmNeedleMesh)
+            // Modern Digital Cockpit Screen: sleek dark glass displaying ONLY large centered speed numbers!
+            updateModernDashTextureIfNeeded(state.speedKmh.toInt(), state.engineRunning)
+            if (dashTexId != 0) {
+                drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.52f, 0.195f, dashTexId)
+            }
 
             // Non-clipping Animated 3D H-Pattern Gear Shifter between seats (z = 0.45)
             Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.04f, 1.56f, 0.45f)
@@ -671,6 +691,118 @@ class TruckGLRenderer(
         val buf = mirrorQuadBuf ?: return
         Matrix.translateM(childMatrixScratch, 0, baseCabMatrix, 0, localX, localY, localZ)
         Matrix.rotateM(childMatrixScratch, 0, yawDeg, 0f, 1f, 0f)
+        Matrix.scaleM(childMatrixScratch, 0, width, height, 1f)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, childMatrixScratch, 0)
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisableVertexAttribArray(aPosHandle)
+        GLES20.glDisableVertexAttribArray(aNormalHandle)
+        GLES20.glDisableVertexAttribArray(aColorHandle)
+
+        GLES20.glUseProgram(mirrorProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glUniform1i(uMirrorTexHandle, 0)
+        GLES20.glUniformMatrix4fv(uMirrorMvpHandle, 1, false, mvpMatrix, 0)
+
+        buf.position(0)
+        GLES20.glEnableVertexAttribArray(aMirrorPosHandle)
+        GLES20.glVertexAttribPointer(aMirrorPosHandle, 3, GLES20.GL_FLOAT, false, 20, buf)
+
+        buf.position(3)
+        GLES20.glEnableVertexAttribArray(aMirrorUvHandle)
+        GLES20.glVertexAttribPointer(aMirrorUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
+
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+
+        GLES20.glDisableVertexAttribArray(aMirrorPosHandle)
+        GLES20.glDisableVertexAttribArray(aMirrorUvHandle)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+        GLES20.glUseProgram(program)
+    }
+
+    private fun initModernDashTexture() {
+        val ids = IntArray(1)
+        GLES20.glGenTextures(1, ids, 0)
+        dashTexId = ids[0]
+        if (dashTexId == 0) return
+
+        val bmp = dashBitmap ?: Bitmap.createBitmap(256, 128, Bitmap.Config.ARGB_8888).also {
+            dashBitmap = it
+            dashCanvas = Canvas(it)
+            dashSpeedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = 72f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            dashUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                textAlign = Paint.Align.CENTER
+                textSize = 18f
+                letterSpacing = 0.18f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+            dashBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+                color = AndroidColor.rgb(42, 68, 92)
+            }
+        }
+        lastDashSpeedInt = -999
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dashTexId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        updateModernDashTextureIfNeeded(0, true)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    private fun updateModernDashTextureIfNeeded(speedKmhInt: Int, engineRunning: Boolean) {
+        val texId = dashTexId
+        val bmp = dashBitmap ?: return
+        val canvas = dashCanvas ?: return
+        val sPaint = dashSpeedPaint ?: return
+        val uPaint = dashUnitPaint ?: return
+        val bPaint = dashBorderPaint ?: return
+        if (texId == 0 || (speedKmhInt == lastDashSpeedInt && engineRunning == lastDashEngineOn)) return
+        lastDashSpeedInt = speedKmhInt
+        lastDashEngineOn = engineRunning
+
+        // Sleek modern dark OLED background — ONLY centered numeric speed!
+        canvas.drawColor(AndroidColor.rgb(7, 11, 18))
+        canvas.drawRoundRect(4f, 4f, 252f, 124f, 14f, 14f, bPaint)
+
+        if (!engineRunning) {
+            sPaint.color = AndroidColor.rgb(100, 116, 139)
+            uPaint.color = AndroidColor.rgb(239, 68, 68)
+            canvas.drawText("--", 128f, 76f, sPaint)
+            canvas.drawText("OFF", 128f, 108f, uPaint)
+        } else {
+            sPaint.color = when {
+                speedKmhInt >= 110 -> AndroidColor.rgb(245, 158, 11)
+                else -> AndroidColor.rgb(242, 247, 252)
+            }
+            uPaint.color = AndroidColor.rgb(56, 189, 248)
+            canvas.drawText(speedKmhInt.toString(), 128f, 78f, sPaint)
+            canvas.drawText("KM/H", 128f, 108f, uPaint)
+        }
+
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
+    }
+
+    private fun drawCabDashScreen(
+        baseCabMatrix: FloatArray,
+        localX: Float,
+        localY: Float,
+        localZ: Float,
+        width: Float,
+        height: Float,
+        texId: Int
+    ) {
+        val buf = dashQuadBuf ?: return
+        Matrix.translateM(childMatrixScratch, 0, baseCabMatrix, 0, localX, localY, localZ)
         Matrix.scaleM(childMatrixScratch, 0, width, height, 1f)
         Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, childMatrixScratch, 0)
 
@@ -989,18 +1121,29 @@ class TruckGLRenderer(
                     localY = 1.72f
                     localFwd = state.walkerOffsetForward
                 }
+                WalkPhase.OPENING_DOOR_ENTER -> {
+                    localLeft = state.walkerOffsetLeft
+                    localY = 1.72f
+                    localFwd = state.walkerOffsetForward
+                    // Stand outside facing the driver door while it swings open!
+                    lookYawDeg = -72f - ease * 18f
+                    lookPitchDeg = -2f + ease * 4f
+                }
                 WalkPhase.STEPPING_IN -> {
-                    localLeft = state.walkerOffsetLeft + (0.55f - state.walkerOffsetLeft) * ease
+                    localLeft = state.walkerOffsetLeft
                     localY = 1.72f + ease * 0.82f
-                    localFwd = state.walkerOffsetForward + (0.28f - state.walkerOffsetForward) * ease
-                    lookYawDeg = -85f * (1f - ease)
-                    lookPitchDeg = -4f - ease * 4f
+                    localFwd = state.walkerOffsetForward
+                    // Smoothly turn eyes forward toward the steering wheel while climbing in
+                    lookYawDeg = -90f * (1f - ease)
+                    lookPitchDeg = 2f - ease * 8f
                 }
                 WalkPhase.CLOSING_DOOR_ENTER -> {
-                    localLeft = 0.55f - ease * 0.07f
+                    localLeft = 0.48f
                     localY = 2.54f
-                    localFwd = 0.28f - ease * 0.10f
-                    lookYawDeg = -40f * (1f - ease)
+                    localFwd = 0.18f
+                    // Glance left briefly pulling door shut, then look straight ahead
+                    val glance = kotlin.math.sin(ease * PI.toFloat())
+                    lookYawDeg = -glance * 55f
                     lookPitchDeg = -8f
                 }
                 WalkPhase.INSIDE_CAB -> Unit

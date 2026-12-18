@@ -110,9 +110,51 @@ class MexicoRoadWorld(
     val totalLength: Float = route.simulatedLengthMeters
     private var lastHintIdx = 0
 
+    // Precomputed lightweight overview polyline for the functional GPS map (zero runtime allocations!)
+    val mapPoints: List<Pair<Float, Float>> by lazy {
+        val target = 90
+        val step = (coarseNodes.size / target).coerceAtLeast(1)
+        buildList(target + 2) {
+            var i = 0
+            while (i < coarseNodes.size) {
+                add(coarseNodes[i].x to coarseNodes[i].z)
+                i += step
+            }
+            val last = coarseNodes.last()
+            add(last.x to last.z)
+        }
+    }
+
+    val gasStationDistances: List<Float> by lazy {
+        buildList {
+            add(260f)
+            var s = 1320f
+            while (s < totalLength - 500f) {
+                add(s)
+                s += 6500f
+            }
+        }
+    }
+
+    val tollBoothDistances: List<Float> by lazy {
+        if (route.tollBoothCount <= 0) emptyList()
+        else {
+            val interval = totalLength / (route.tollBoothCount + 1)
+            (1..route.tollBoothCount).map { it * interval }
+        }
+    }
+
     fun isNearGasStation(s: Float): Boolean {
         val puebloMod = s % 6500f
         return (s in 180f..340f) || (puebloMod in 1180f..1460f)
+    }
+
+    fun nextGasStationDistance(currentS: Float): Float {
+        for (i in gasStationDistances.indices) {
+            val gs = gasStationDistances[i]
+            if (gs > currentS - 60f) return (gs - currentS).coerceAtLeast(0f)
+        }
+        return -1f
     }
 
     fun sampleInto(dist: Float, out: MutableRoadSample) {

@@ -13,6 +13,7 @@ import com.example.data.GraphicsSettings
 import com.example.data.MexicoRoute
 import com.example.data.MusicPlayerState
 import com.example.data.MusicRepository
+import com.example.data.SavedTripProgress
 import com.example.data.SettingsRepository
 import com.example.data.TrailerType
 import com.example.data.TruckCatalog
@@ -21,6 +22,7 @@ import com.example.data.WeatherMode
 import com.example.renderer.TruckGLRenderer
 import com.example.simulation.BlinkerState
 import com.example.simulation.MexicoRoadGenerator
+import com.example.simulation.MexicoRoadWorld
 import com.example.simulation.TruckAudioEngine
 import com.example.simulation.TruckPhysicsEngine
 import com.example.simulation.TruckSimulationState
@@ -94,6 +96,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _activeRenderer = MutableStateFlow<TruckGLRenderer?>(null)
     val activeRenderer: StateFlow<TruckGLRenderer?> = _activeRenderer.asStateFlow()
 
+    private val _savedTrip = MutableStateFlow(settingsRepo.loadSavedTrip())
+    val savedTrip: StateFlow<SavedTripProgress?> = _savedTrip.asStateFlow()
+
+    private val _activeRoadWorld = MutableStateFlow<MexicoRoadWorld?>(null)
+    val activeRoadWorld: StateFlow<MexicoRoadWorld?> = _activeRoadWorld.asStateFlow()
+
+    private val _lastAutoSaveEpochMs = MutableStateFlow(0L)
+    val lastAutoSaveEpochMs: StateFlow<Long> = _lastAutoSaveEpochMs.asStateFlow()
+
+    private val _lastMusicScanQuery = MutableStateFlow(settingsRepo.loadLastMusicScanQuery())
+    val lastMusicScanQuery: StateFlow<String> = _lastMusicScanQuery.asStateFlow()
+
     private var physicsEngine: TruckPhysicsEngine? = null
     private var simLoopJob: Job? = null
     private var deliveryRewarded = false
@@ -134,27 +148,36 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _currentScreen.value = screen
     }
 
-    fun startRouteDrive(routeOverride: MexicoRoute? = null) {
-        routeOverride?.let {
-            _selectedRouteId.value = it.id
-            settingsRepo.saveSelectedRouteId(it.id)
+    fun startRouteDrive(routeOverride: MexicoRoute? = null, resumeSaved: Boolean = false) {
+        val currentSaved = _savedTrip.value
+        val targetRoute = when {
+            routeOverride != null -> routeOverride
+            resumeSaved && currentSaved != null -> TruckCatalog.routeById(currentSaved.routeId)
+            else -> TruckCatalog.routeById(_selectedRouteId.value)
         }
+        _selectedRouteId.value = targetRoute.id
+        settingsRepo.saveSelectedRouteId(targetRoute.id)
 
-        stopDrivingSession()
+        stopDrivingSession(saveProgress = false)
 
         val truck = TruckCatalog.truckById(_selectedTruckId.value)
         val livery = TruckCatalog.liveryById(_selectedLiveryId.value)
         val trailer = _selectedTrailer.value
-        val route = TruckCatalog.routeById(_selectedRouteId.value)
         val gfx = _graphicsSettings.value
 
         val roadWorld = MexicoRoadGenerator.generate(
-            route = route,
+            route = targetRoute,
             trafficCount = gfx.quality.trafficCount,
             propDensity = gfx.quality.propDensity
         )
         val engine = TruckPhysicsEngine(truck, trailer, roadWorld)
+        if (resumeSaved && currentSaved != null && currentSaved.routeId == targetRoute.id) {
+            engine.restoreFromSave(currentSaved)
+        } else {
+            clearSavedTrip()
+        }
         physicsEngine = engine
+        _activeRoadWorld.value = roadWorld
         deliveryRewarded = false
         _isPaused.value = false
         _cameraMode.value = CameraMode.CAB_DRIVER
@@ -194,6 +217,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         simLoopJob?.cancel()
         simLoopJob = viewModelScope.launch {
             var lastNs = System.nanoTime()
+            var lastSaveNs = lastNs
             var uiTickCounter = 0
             while (isActive) {
                 val targetDelayMs = if (_graphicsSettings.value.targetFps <= 35) 32L else 16L
@@ -254,6 +278,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 if (nextState.deliveryCompleted && !deliveryRewarded) {
                     deliveryRewarded = true
                     awardDeliveryReward()
+                    clearSavedTrip()
+                } else if (!nextState.deliveryCompleted && (now - lastSaveNs) >= 4_000_000_000L) {
+                    lastSaveNs = now
+                    saveActiveTripNow()
                 }
             }
         }
@@ -273,15 +301,35 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         settingsRepo.saveCareerStats(updated)
     }
 
-    fun stopDrivingSession() {
+    fun saveActiveTripNow() {
+        val engine = physicsEngine ?: return
+        val st = engine.currentState()
+        if (st.deliveryCompleted || deliveryRewarded) return
+        val progress = engine.exportTripProgress()
+        settingsRepo.saveTripProgress(progress)
+        _savedTrip.value = progress
+        _lastAutoSaveEpochMs.value = progress.savedAtEpochMs
+    }
+
+    fun clearSavedTrip() {
+        settingsRepo.clearSavedTrip()
+        _savedTrip.value = null
+    }
+
+    fun stopDrivingSession(saveProgress: Boolean = true) {
+        if (saveProgress) {
+            saveActiveTripNow()
+        }
         simLoopJob?.cancel()
         simLoopJob = null
         audioEngine.stop()
         physicsEngine = null
         _activeRenderer.value = null
+        _activeRoadWorld.value = null
     }
 
     fun setPaused(paused: Boolean) {
+        if (paused) saveActiveTripNow()
         _isPaused.value = paused
     }
 
@@ -355,9 +403,18 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         cabLookPitch = -4f
     }
 
-    fun inspectAndServiceTruck() = physicsEngine?.inspectAndServiceTruck(audioEngine)
-    fun refuelDiesel() = physicsEngine?.refuelDiesel(audioEngine)
-    fun repairTruck() = physicsEngine?.repairTruck(audioEngine)
+    fun inspectAndServiceTruck() {
+        physicsEngine?.inspectAndServiceTruck(audioEngine)
+        saveActiveTripNow()
+    }
+    fun refuelDiesel() {
+        physicsEngine?.refuelDiesel(audioEngine)
+        saveActiveTripNow()
+    }
+    fun repairTruck() {
+        physicsEngine?.repairTruck(audioEngine)
+        saveActiveTripNow()
+    }
     fun shiftUp() = physicsEngine?.shiftUp(_controlSettings.value.transmissionMode, clutchInput, audioEngine)
     fun shiftDown() = physicsEngine?.shiftDown(_controlSettings.value.transmissionMode, clutchInput, audioEngine)
     fun setGearDirect(gear: Int) = physicsEngine?.setGearDirect(gear, _controlSettings.value.transmissionMode, clutchInput, audioEngine)
@@ -423,8 +480,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun scanBitChordGitHub(repoOrUrl: String) {
+        val cleaned = repoOrUrl.trim()
+        if (cleaned.isNotEmpty()) {
+            _lastMusicScanQuery.value = cleaned
+            settingsRepo.saveLastMusicScanQuery(cleaned)
+        }
         viewModelScope.launch {
-            musicRepo.scanBitChordGitHub(repoOrUrl)
+            musicRepo.scanBitChordGitHub(cleaned)
         }
     }
 

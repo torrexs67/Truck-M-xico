@@ -59,13 +59,18 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var collisionTimer = 0f
     @Volatile private var collisionStrength = 0f
     @Volatile private var aiHornTimer = 0f
-    @Volatile private var aiHornPitch = 1.0f
+    @Volatile private var aiHornTotalDur = 0.55f
+    @Volatile private var aiHornType = TrafficVehicleType.SEDAN
+    @Volatile private var aiHornGain = 1.0f
+    @Volatile private var aiHornDoubleTap = false
     @Volatile private var refuelChimeTimer = 0f
     @Volatile private var starterClickTimer = 0f
     @Volatile private var shutdownShudderTimer = 0f
     @Volatile private var doorTimer = 0f
     @Volatile private var doorOpening = true
     @Volatile private var footstepTimer = 0f
+    @Volatile private var rainDropTimer = 0f
+    @Volatile private var rainDropFreq = 1200f
 
     fun start() {
         if (running) return
@@ -140,10 +145,20 @@ class TruckAudioEngine : TruckAudioCallbacks {
         collisionTimer = 0.38f
     }
 
-    override fun onAiHorn(pitchFactor: Float) {
-        if (aiHornTimer <= 0.02f) {
-            aiHornPitch = pitchFactor.coerceIn(0.65f, 1.45f)
-            aiHornTimer = 0.42f
+    override fun onAiHorn(vehicleType: TrafficVehicleType, distanceMeters: Float) {
+        if (aiHornTimer <= 0.04f) {
+            aiHornType = vehicleType
+            val distAtten = (1f - (distanceMeters / 135f)).coerceIn(0.18f, 1.0f)
+            aiHornGain = distAtten * distAtten
+            val isDouble = vehicleType == TrafficVehicleType.SEDAN || vehicleType == TrafficVehicleType.PICKUP
+            aiHornDoubleTap = isDouble
+            aiHornTotalDur = when (vehicleType) {
+                TrafficVehicleType.SEDAN -> if (isDouble) 0.62f else 0.36f
+                TrafficVehicleType.PICKUP -> if (isDouble) 0.68f else 0.42f
+                TrafficVehicleType.COACH_BUS -> 0.72f
+                TrafficVehicleType.TRAILER_TRUCK -> 0.92f
+            }
+            aiHornTimer = aiHornTotalDur
         }
     }
 
@@ -216,6 +231,10 @@ class TruckAudioEngine : TruckAudioCallbacks {
         var hornPhase1 = 0f
         var hornPhase2 = 0f
         var hornPhase3 = 0f
+        var aiHornPhase1 = 0f
+        var aiHornPhase2 = 0f
+        var aiHornPhase3 = 0f
+        var aiHornLp = 0f
         var hornTail = 0f
         var buzzerPhase = 0f
         var relayPhase = 0f
@@ -223,6 +242,8 @@ class TruckAudioEngine : TruckAudioCallbacks {
         var reverseClock = 0f
         var thunderCooldown = 8f
         var thunderTimer = 0f
+        var rainDropPhase = 0f
+        var rainDropCooldown = 0.08f
 
         var lp1 = 0f
         var lp2 = 0f
@@ -354,14 +375,18 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += highPassNoise * 0.45f * (starterClickTimer / 0.08f)
                 }
 
-                // Heavy cab door latch / air-sealed slam
+                // Heavy cab door metallic latch + hinge creak (open) / air-sealed steel slam (close)
                 if (doorTimer > 0f) {
                     doorTimer -= dt
                     val env = (doorTimer / 0.22f).coerceIn(0f, 1f)
                     if (doorOpening) {
-                        fxSample += (highPassNoise * 0.42f + sin(doorTimer * 260f) * 0.12f) * env * 0.55f
+                        val t = 0.22f - doorTimer
+                        val latchClick = if (t < 0.045f) highPassNoise * 0.65f * (1f - t / 0.045f) else 0f
+                        val creak = sin(t * 280f + sin(t * 42f) * 2.2f) * 0.14f * env
+                        fxSample += (latchClick + creak + rumbleLp * 0.42f * env)
                     } else {
-                        fxSample += (rumbleLp * 1.55f + highPassNoise * 0.25f) * env * env * 0.85f
+                        val thump = sin((0.22f - doorTimer) * 145f) * 0.45f * env * env
+                        fxSample += (rumbleLp * 1.95f + thump + highPassNoise * 0.34f) * env * 0.92f
                     }
                 }
 
@@ -369,17 +394,17 @@ class TruckAudioEngine : TruckAudioCallbacks {
                 if (footstepTimer > 0f) {
                     footstepTimer -= dt
                     val env = (footstepTimer / 0.09f).coerceIn(0f, 1f)
-                    fxSample += (rumbleLp * 0.75f + noiseLp * 0.45f) * env * 0.42f
+                    fxSample += (rumbleLp * 0.85f + noiseLp * 0.55f) * env * env * 0.48f
                 }
 
                 // Road tire hum + wind rush + off-road gravel crunch
                 val speedNorm = (speedKmh / 110f).coerceIn(0f, 1.2f)
                 if (speedNorm > 0.04f) {
-                    fxSample += rumbleLp * speedNorm * 0.18f
-                    fxSample += noiseLp * speedNorm * speedNorm * 0.09f
+                    fxSample += rumbleLp * speedNorm * 0.20f
+                    fxSample += noiseLp * speedNorm * speedNorm * 0.11f
                     if (offRoad) {
-                        val crunch = if (rng.nextFloat() < 0.08f) white * 0.45f else 0f
-                        fxSample += (noiseLp * 0.24f + crunch) * speedNorm
+                        val crunch = if (rng.nextFloat() < 0.09f) white * 0.48f else 0f
+                        fxSample += (noiseLp * 0.26f + crunch) * speedNorm
                     }
                 }
 
@@ -387,31 +412,32 @@ class TruckAudioEngine : TruckAudioCallbacks {
                 if (hissTimer > 0f) {
                     hissTimer -= dt
                     val p = (hissTimer / 0.42f).coerceIn(0f, 1f)
-                    val initialPop = if (p > 0.86f) rumbleLp * 1.45f * ((p - 0.86f) / 0.14f) else 0f
-                    val shapedAir = highPassNoise * 0.48f + noiseLp * 0.52f
-                    val valveSweep = sin((1f - p) * 95f) * 0.06f * p
-                    fxSample += (initialPop + shapedAir * (p * p * 0.65f + p * 0.35f) + valveSweep) * hissStrength * 0.58f
+                    val initialPop = if (p > 0.84f) rumbleLp * 1.65f * ((p - 0.84f) / 0.16f) else 0f
+                    val shapedAir = highPassNoise * 0.52f + noiseLp * 0.48f
+                    val valveSweep = sin((1f - p) * 110f) * 0.07f * p
+                    fxSample += (initialPop + shapedAir * (p * p * 0.68f + p * 0.32f) + valveSweep) * hissStrength * 0.66f
                 }
 
                 // Maxis parking knob mechanical pop + air lock burst
                 if (parkingPopTimer > 0f) {
                     parkingPopTimer -= dt
                     val p = (parkingPopTimer / 0.06f).coerceIn(0f, 1f)
-                    fxSample += (rumbleLp * 1.75f + highPassNoise * 0.45f) * p
+                    fxSample += (rumbleLp * 1.85f + highPassNoise * 0.55f) * p
                 }
 
                 // Governor air dryer sneeze ("PSSSH-tu!")
                 if (sneezeTimer > 0f) {
                     sneezeTimer -= dt
                     val env = (sneezeTimer / 0.30f).coerceIn(0f, 1f)
-                    fxSample += (highPassNoise * 0.62f + noiseLp * 0.42f + rumbleLp * 0.35f) * env * env * 0.56f
+                    fxSample += (highPassNoise * 0.68f + noiseLp * 0.44f + rumbleLp * 0.40f) * env * env * 0.62f
                 }
 
-                // Eaton Fuller air splitter gear clunk
+                // Eaton Fuller air splitter gear clunk + subtle air pop
                 if (shiftClunkTimer > 0f) {
                     shiftClunkTimer -= dt
                     val env = (shiftClunkTimer / 0.12f).coerceIn(0f, 1f)
-                    fxSample += (rumbleLp * 0.85f + highPassNoise * 0.25f) * env * 0.58f
+                    val gateThud = sin((0.12f - shiftClunkTimer) * 210f) * 0.25f
+                    fxSample += (rumbleLp * 0.95f + gateThud + highPassNoise * 0.30f) * env * 0.64f
                 }
 
                 // Metallic gear grind
@@ -419,26 +445,61 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     grindTimer -= dt
                     val env = (grindTimer / 0.24f).coerceIn(0f, 1f)
                     val chatter = sin(grindTimer * 240f) * (0.5f + 0.5f * highPassNoise)
-                    fxSample += chatter * env * 0.42f
+                    fxSample += chatter * env * 0.46f
                 }
 
-                // Collision impact
+                // Collision impact (metallic crunch + deep frame thud)
                 if (collisionTimer > 0f) {
                     collisionTimer -= dt
                     val env = (collisionTimer / 0.38f).coerceIn(0f, 1f)
-                    fxSample += (rumbleLp * 1.45f + highPassNoise * 0.55f) * env * env * collisionStrength * 0.92f
+                    val frameThud = sin((0.38f - collisionTimer) * 95f) * 0.42f * env
+                    fxSample += (rumbleLp * 1.75f + frameThud + highPassNoise * 0.68f) * env * env * collisionStrength * 0.98f
                 }
 
-                // AI Traffic warning horn
+                // Authentic Vehicle-Specific Traffic Horns (harmonic dual-tone/triple-trumpet brass + double-tap!)
                 if (aiHornTimer > 0f) {
                     aiHornTimer -= dt
-                    val env = if (aiHornTimer > 0.36f) (0.42f - aiHornTimer) / 0.06f else (aiHornTimer / 0.36f).coerceIn(0f, 1f)
-                    val f1 = 415f * aiHornPitch
-                    val f2 = 523f * aiHornPitch
-                    val t = 0.42f - aiHornTimer
-                    val w1 = sin(t * f1 * 2f * PI.toFloat())
-                    val w2 = sin(t * f2 * 2f * PI.toFloat())
-                    fxSample += (w1 + w2) * 0.14f * env.coerceIn(0f, 1f)
+                    val t = aiHornTotalDur - aiHornTimer
+                    val env: Float = if (aiHornDoubleTap) {
+                        val tap1 = if (t < 0.22f) (t / 0.018f).coerceAtMost(1f) * ((0.22f - t) / 0.03f).coerceIn(0f, 1f) else 0f
+                        val gapStart = 0.31f
+                        val tap2 = if (t >= gapStart && t < aiHornTotalDur) {
+                            ((t - gapStart) / 0.018f).coerceAtMost(1f) * ((aiHornTotalDur - t) / 0.045f).coerceIn(0f, 1f)
+                        } else 0f
+                        if (tap1 > tap2) tap1 else tap2
+                    } else {
+                        val attack = (t / 0.028f).coerceIn(0f, 1f)
+                        val release = (aiHornTimer / 0.14f).coerceIn(0f, 1f)
+                        attack * release
+                    }
+
+                    val f1: Float; val f2: Float; val f3: Float; val hornCutoff: Float; val hornVol: Float
+                    when (aiHornType) {
+                        TrafficVehicleType.SEDAN -> {
+                            f1 = 408f; f2 = 512f; f3 = 816f; hornCutoff = 0.26f; hornVol = 0.24f
+                        }
+                        TrafficVehicleType.PICKUP -> {
+                            f1 = 330f; f2 = 415f; f3 = 660f; hornCutoff = 0.22f; hornVol = 0.27f
+                        }
+                        TrafficVehicleType.COACH_BUS -> {
+                            f1 = 262f; f2 = 330f; f3 = 392f; hornCutoff = 0.18f; hornVol = 0.31f
+                        }
+                        TrafficVehicleType.TRAILER_TRUCK -> {
+                            f1 = 185f; f2 = 233f; f3 = 294f; hornCutoff = 0.16f; hornVol = 0.34f
+                        }
+                    }
+
+                    aiHornPhase1 += f1 * dt; if (aiHornPhase1 >= 1f) aiHornPhase1 -= 1f
+                    aiHornPhase2 += f2 * dt; if (aiHornPhase2 >= 1f) aiHornPhase2 -= 1f
+                    aiHornPhase3 += f3 * dt; if (aiHornPhase3 >= 1f) aiHornPhase3 -= 1f
+
+                    // Brass diaphragm wave = sawtooth + odd harmonic richness shaped through horn bell low-pass
+                    val b1 = (aiHornPhase1 * 2f - 1f) * 0.50f + sin(aiHornPhase1 * 2f * PI.toFloat()) * 0.50f
+                    val b2 = (aiHornPhase2 * 2f - 1f) * 0.45f + sin(aiHornPhase2 * 2f * PI.toFloat()) * 0.55f
+                    val b3 = sin(aiHornPhase3 * 2f * PI.toFloat()) * 0.32f
+                    val rawHorn = b1 + b2 + b3 + noiseLp * 0.06f
+                    aiHornLp += (rawHorn - aiHornLp) * hornCutoff
+                    fxSample += aiHornLp * hornVol * env * aiHornGain
                 }
 
                 // Refuel / inspection chime
@@ -491,14 +552,25 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     }
                 }
 
-                // Rain + Thunder
+                // Rain patter on cab roof/glass + discrete droplet pings + distant rolling thunder
                 if (rain > 0.05f) {
-                    fxSample += noiseLp * rain * 0.16f
+                    fxSample += (noiseLp * 0.17f + highPassNoise * 0.05f) * rain
+                    rainDropCooldown -= dt
+                    if (rainDropCooldown <= 0f) {
+                        rainDropTimer = 0.026f
+                        rainDropFreq = 1100f + rng.nextFloat() * 1400f
+                        rainDropCooldown = (0.045f + rng.nextFloat() * 0.12f) / rain.coerceAtLeast(0.25f)
+                    }
+                    if (rainDropTimer > 0f) {
+                        rainDropTimer -= dt
+                        rainDropPhase += rainDropFreq * dt; if (rainDropPhase >= 1f) rainDropPhase -= 1f
+                        fxSample += sin(rainDropPhase * 2f * PI.toFloat()) * (rainDropTimer / 0.026f) * 0.065f * rain
+                    }
                 }
                 if (thunderTimer > 0f) {
                     thunderTimer -= dt
                     val tEnv = (thunderTimer / 2.6f).coerceIn(0f, 1f)
-                    fxSample += rumbleLp * tEnv * tEnv * 0.85f
+                    fxSample += rumbleLp * tEnv * tEnv * 0.92f
                 }
 
                 val mixed = ((dieselSample + turboSample) * eVol) + (fxSample * sVol)
