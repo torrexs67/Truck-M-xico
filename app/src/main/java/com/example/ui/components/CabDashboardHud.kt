@@ -801,6 +801,21 @@ private fun BigRigsGpsMiniRadar(
                     arrowPath.close()
                     drawPath(arrowPath, color = DieselAmber)
                 }
+                Surface(
+                    color = Color(0xD80A1520),
+                    shape = RoundedCornerShape(4.dp),
+                    border = BorderStroke(0.6.dp, SkyCyan.copy(alpha = 0.65f)),
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    Text(
+                        text = "MAPA",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 6.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = SkyCyan,
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                    )
+                }
             }
             LinearProgressIndicator(
                 progress = { sim.progressFraction },

@@ -16,10 +16,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.LocalShipping
 import androidx.compose.material.icons.filled.Map
@@ -28,6 +29,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,7 +45,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AmericanTruckSpec
 import com.example.data.CareerStats
@@ -52,9 +56,6 @@ import com.example.data.SavedTripProgress
 import com.example.data.TrailerType
 import com.example.data.TruckCatalog
 import com.example.data.TruckPaintLivery
-import com.example.ui.theme.AsphaltDark
-import com.example.ui.theme.CabPanel
-import com.example.ui.theme.CabSlate
 import com.example.ui.theme.ChromeSilver
 import com.example.ui.theme.DieselAmber
 import com.example.ui.theme.HighwayGreen
@@ -77,26 +78,34 @@ fun MainMenuScreen(
     onNavigate: (AppScreen) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val bgBrush = Brush.verticalGradient(
+        colors = listOf(
+            Color(0xFF060A11),
+            Color(0xFF0D1420),
+            Color(0xFF070B12)
+        )
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(AsphaltDark),
+            .background(bgBrush),
         contentAlignment = Alignment.TopCenter
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 620.dp)
+                .widthIn(max = 640.dp)
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Hero Banner Card with generated low-poly Mexican highway art
+            // Modern Full-Bleed Hero Banner with embedded floating telemetry pills
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .height(228.dp)
+                    .clip(RoundedCornerShape(26.dp))
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_mexico_highway_hero),
@@ -104,180 +113,244 @@ fun MainMenuScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
+                // Sleek atmospheric vignette + amber sunset sheen
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0x220D1117), Color(0xCC0D1117))
+                                0.0f to Color(0x44050910),
+                                0.45f to Color(0x28050910),
+                                1.0f to Color(0xF0070B12)
                             )
                         )
                 )
+
+                // Top floating glass telemetry strip
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        color = Color(0xAA0A111B),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(DieselAmber)
+                            )
+                            Text(
+                                text = "SIMULADOR 3D",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.sp,
+                                letterSpacing = 1.2.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DieselAmber
+                            )
+                        }
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HeroStatPill(text = "$${careerStats.balanceMxn}", accent = HighwayGreen)
+                        HeroStatPill(text = "${careerStats.totalKmDriven.roundToInt()} km", accent = ChromeSilver)
+                        HeroStatPill(text = "${careerStats.deliveriesCompleted} rutas", accent = SkyCyan)
+                    }
+                }
+
+                // Bottom title block
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(16.dp)
+                        .padding(horizontal = 18.dp, vertical = 16.dp)
                 ) {
-                    Surface(
-                        color = DieselAmber.copy(alpha = 0.22f),
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, DieselAmber)
-                    ) {
-                        Text(
-                            text = "SIMULADOR 3D HD",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DieselAmber,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
                     Text(
                         text = stringResource(R.string.app_name),
-                        style = MaterialTheme.typography.displayLarge,
-                        color = ChromeSilver
+                        style = MaterialTheme.typography.displayLarge.copy(
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = (-0.5).sp
+                        ),
+                        color = Color(0xFFF5F8FC)
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Rutas de México • Cabina 3D y Camarote • Frenos de Aire",
+                        text = "Carreteras de México • Cabina Digital • Frenos de Aire",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = ChromeSilver.copy(alpha = 0.85f)
+                        color = Color(0xFFD0DAE6)
                     )
                 }
             }
 
-            // Career Stats & Balance Strip
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StatBadgeCard(
-                    title = "CAPITAL",
-                    value = "$${careerStats.balanceMxn} MXN",
-                    accent = HighwayGreen,
-                    modifier = Modifier.weight(1f)
-                )
-                StatBadgeCard(
-                    title = "RECORRIDO",
-                    value = "${careerStats.totalKmDriven.roundToInt()} km",
-                    accent = DieselAmber,
-                    modifier = Modifier.weight(1f)
-                )
-                StatBadgeCard(
-                    title = "ENTREGAS",
-                    value = "${careerStats.deliveriesCompleted}",
-                    accent = SkyCyan,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            // Active Rig & Route Summary Card + Primary Launch CTA
+            // Modern Command Rig & Active Route Launch Card
             Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = CabSlate,
-                border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.4f))
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xCC111926),
+                border = BorderStroke(1.2.dp, Color(0xFF28394F))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    // Header with colored livery accent bar
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(6.dp)
+                                .height(46.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(selectedLivery.primaryColor, selectedLivery.accentColor)
+                                    )
+                                )
+                        )
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = selectedRoute.highwayCode,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DieselAmber,
+                                    letterSpacing = 0.8.sp
+                                )
+                                Text(
+                                    text = "• ${selectedRoute.realWorldKm} km • ${selectedRoute.biome.label}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SteelMuted
+                                )
+                            }
                             Text(
-                                text = "CARGA ACTUAL",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = DieselAmber
-                            )
-                            Text(
-                                text = "${selectedRoute.highwayCode}: ${selectedRoute.originCity} → ${selectedRoute.destinationCity}",
+                                text = "${selectedRoute.originCity} → ${selectedRoute.destinationCity}",
                                 style = MaterialTheme.typography.titleMedium,
-                                color = ChromeSilver
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF2F6FA),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "${selectedTruck.name} (${selectedLivery.name}) • ${selectedTrailer.title}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = SteelMuted
+                                style = MaterialTheme.typography.bodySmall,
+                                color = SteelMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
-                            shape = RoundedCornerShape(10.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = selectedLivery.primaryColor,
-                            modifier = Modifier.size(34.dp),
-                            border = BorderStroke(1.5.dp, selectedLivery.accentColor)
+                            border = BorderStroke(1.5.dp, selectedLivery.accentColor),
+                            modifier = Modifier.size(38.dp)
                         ) {}
                     }
 
+                    // Compact technical rig chips
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SpecChip(label = "${selectedTruck.horsePower} HP", color = DieselAmber)
+                        SpecChip(label = "${selectedTruck.sleeperLengthInches}\" Camarote", color = SkyCyan)
+                        SpecChip(label = "${selectedTruck.maxSpeedKmh.roundToInt()} km/h", color = HighwayGreen)
+                    }
+
+                    // Autosaved route progress strip
                     if (savedTrip != null) {
                         val savedRoute = TruckCatalog.routeById(savedTrip.routeId)
                         val savedKm = (savedTrip.distanceMeters / 1000f).roundToInt()
+                        val pct = (savedTrip.distanceMeters / (savedRoute.realWorldKm * 1000f)).coerceIn(0f, 1f)
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = HighwayGreen.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.55f)),
+                            shape = RoundedCornerShape(16.dp),
+                            color = HighwayGreen.copy(alpha = 0.11f),
+                            border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.48f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = "AUTOGUARDADO EN RUTA",
+                                        text = "● RUTA AUTOGUARDADA • ${savedRoute.originCity} → ${savedRoute.destinationCity}",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = HighwayGreen
+                                        color = HighwayGreen,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = "${savedRoute.originCity} → ${savedRoute.destinationCity} • $savedKm km",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = ChromeSilver,
-                                        maxLines = 1
+                                        text = "$savedKm/${savedRoute.realWorldKm} km",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ChromeSilver
                                     )
                                 }
-                                Text(
-                                    text = "${savedTrip.fuelPercent.roundToInt()}% Diesel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = DieselAmber
+                                LinearProgressIndicator(
+                                    progress = { pct },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(5.dp)
+                                        .clip(CircleShape),
+                                    color = HighwayGreen,
+                                    trackColor = Color(0xFF172736)
                                 )
                             }
                         }
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Button(
                                 onClick = onResumeSavedTrip,
                                 modifier = Modifier
-                                    .weight(1.4f)
+                                    .weight(1.45f)
                                     .height(54.dp)
                                     .testTag("btn_resume_saved_trip"),
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = HighwayGreen,
-                                    contentColor = Color(0xFF041A0E)
+                                    contentColor = Color(0xFF031A0F)
                                 )
                             ) {
                                 Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(24.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "CONTINUAR RUTA",
+                                    text = "CONTINUAR",
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1
                                 )
                             }
                             Surface(
                                 onClick = onStartDrive,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = DieselAmber.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, DieselAmber),
+                                border = BorderStroke(1.2.dp, DieselAmber),
                                 modifier = Modifier
-                                    .weight(0.75f)
+                                    .weight(0.8f)
                                     .height(54.dp)
                                     .testTag("btn_drive_now")
                             ) {
@@ -286,7 +359,7 @@ fun MainMenuScreen(
                                         text = "NUEVA",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = DieselAmber,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                             }
@@ -298,10 +371,10 @@ fun MainMenuScreen(
                                 .fillMaxWidth()
                                 .height(56.dp)
                                 .testTag("btn_drive_now"),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(16.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = DieselAmber,
-                                contentColor = Color(0xFF1A1100)
+                                contentColor = Color(0xFF1A1000)
                             )
                         ) {
                             Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(26.dp))
@@ -309,21 +382,22 @@ fun MainMenuScreen(
                             Text(
                                 text = stringResource(R.string.btn_drive_now),
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp
                             )
                         }
                     }
                 }
             }
 
-            // 2x2 Menu Grid
+            // Modern 2x2 Glass Action Grid
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 MenuTileCard(
                     title = stringResource(R.string.btn_mexico_map),
-                    subtitle = "${selectedRoute.realWorldKm} km • ${selectedRoute.biome.label}",
+                    subtitle = "${selectedRoute.realWorldKm} km • ${selectedRoute.highwayCode}",
                     icon = Icons.Default.Map,
                     accent = HighwayGreen,
                     testTag = "menu_mexico_map",
@@ -332,7 +406,7 @@ fun MainMenuScreen(
                 )
                 MenuTileCard(
                     title = stringResource(R.string.btn_garage),
-                    subtitle = "${selectedTruck.horsePower} HP • ${selectedTruck.sleeperLengthInches}\" Camarote",
+                    subtitle = "${selectedTruck.horsePower} HP • 3D",
                     icon = Icons.Default.LocalShipping,
                     accent = DieselAmber,
                     testTag = "menu_garage",
@@ -342,11 +416,11 @@ fun MainMenuScreen(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 MenuTileCard(
                     title = stringResource(R.string.btn_music_mp3),
-                    subtitle = if (mp3Count == 0) "Exportar MP3 del teléfono" else "$mp3Count pistas en cabina",
+                    subtitle = if (mp3Count == 0) "BitChord o carpeta" else "$mp3Count pistas listas",
                     icon = Icons.Default.LibraryMusic,
                     accent = SkyCyan,
                     testTag = "menu_music_mp3",
@@ -355,7 +429,7 @@ fun MainMenuScreen(
                 )
                 MenuTileCard(
                     title = stringResource(R.string.btn_settings),
-                    subtitle = "Gráficos, Volante y Pedales",
+                    subtitle = "Gráficos y controles",
                     icon = Icons.Default.Tune,
                     accent = ChromeSilver,
                     testTag = "menu_settings",
@@ -364,29 +438,46 @@ fun MainMenuScreen(
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
         }
     }
 }
 
 @Composable
-private fun StatBadgeCard(
-    title: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier
-) {
+private fun HeroStatPill(text: String, accent: Color) {
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = CabSlate,
-        border = BorderStroke(1.dp, CabPanel)
+        color = Color(0xB809101A),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f))
     ) {
-        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-            Text(title, style = MaterialTheme.typography.labelSmall, color = SteelMuted)
-            Spacer(Modifier.height(2.dp))
-            Text(value, style = MaterialTheme.typography.labelLarge, color = accent, maxLines = 1)
-        }
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+private fun SpecChip(label: String, color: Color) {
+    Surface(
+        color = color.copy(alpha = 0.12f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, color.copy(alpha = 0.34f))
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = color,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            maxLines = 1
+        )
     }
 }
 
@@ -403,11 +494,11 @@ private fun MenuTileCard(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .height(114.dp)
+            .height(116.dp)
             .testTag(testTag),
-        shape = RoundedCornerShape(18.dp),
-        color = CabSlate,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f))
+        shape = RoundedCornerShape(22.dp),
+        color = Color(0xCC111926),
+        border = BorderStroke(1.1.dp, accent.copy(alpha = 0.30f))
     ) {
         Column(
             modifier = Modifier
@@ -415,10 +506,44 @@ private fun MenuTileCard(
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(28.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accent.copy(alpha = 0.16f),
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.35f)),
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(22.dp))
+                    }
+                }
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = SteelMuted.copy(alpha = 0.7f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
             Column {
-                Text(title, style = MaterialTheme.typography.titleMedium, color = ChromeSilver, maxLines = 1)
-                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = SteelMuted, maxLines = 1)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF2F6FA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = SteelMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

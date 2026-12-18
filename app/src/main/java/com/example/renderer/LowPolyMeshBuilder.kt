@@ -274,7 +274,11 @@ object LowPolyMeshBuilder {
     /**
      * Builds 5 genuinely distinct American tractors with unique hoods, headlights, sleepers, exhausts & aero trim.
      */
-    fun buildAmericanTractor(spec: AmericanTruckSpec, livery: TruckPaintLivery): MeshData {
+    fun buildAmericanTractor(
+        spec: AmericanTruckSpec,
+        livery: TruckPaintLivery,
+        includeWheels: Boolean = true
+    ): MeshData {
         val b = LowPolyBuilder()
         val pR = livery.rgbPrimary[0]; val pG = livery.rgbPrimary[1]; val pB = livery.rgbPrimary[2]
         val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
@@ -434,19 +438,57 @@ object LowPolyMeshBuilder {
             }
         }
 
-        b.addWheelX(-1.10f, 0.52f, 2.25f, 0.30f, 0.52f)
-        b.addWheelX(1.10f, 0.52f, 2.25f, 0.30f, 0.52f)
-        b.addWheelX(-1.08f, 0.52f, -1.85f, 0.42f, 0.52f)
-        b.addWheelX(1.08f, 0.52f, -1.85f, 0.42f, 0.52f)
-        b.addWheelX(-1.08f, 0.52f, -3.15f, 0.42f, 0.52f)
-        b.addWheelX(1.08f, 0.52f, -3.15f, 0.42f, 0.52f)
+        if (includeWheels) {
+            b.addWheelX(-1.10f, 0.52f, 2.25f, 0.30f, 0.52f)
+            b.addWheelX(1.10f, 0.52f, 2.25f, 0.30f, 0.52f)
+            b.addWheelX(-1.08f, 0.52f, -1.85f, 0.42f, 0.52f)
+            b.addWheelX(1.08f, 0.52f, -1.85f, 0.42f, 0.52f)
+            b.addWheelX(-1.08f, 0.52f, -3.15f, 0.42f, 0.52f)
+            b.addWheelX(1.08f, 0.52f, -3.15f, 0.42f, 0.52f)
+        }
+        return b.build()
+    }
+
+    /**
+     * Centered commercial semi-truck wheel mesh (origin at axle center) with visible alloy spokes
+     * & lug bolts so spinning forward/reverse and front steering read unmistakably in 3D.
+     */
+    fun buildTruckWheelMesh(width: Float, radius: Float): MeshData {
+        val b = LowPolyBuilder()
+        b.addWheelX(0f, 0f, 0f, width, radius, sides = 20)
+        val hx = width * 0.5f
+        val spokeCount = 5
+        for (i in 0 until spokeCount) {
+            val ang = (i * (2.0 * Math.PI / spokeCount)).toFloat()
+            val cy = sin(ang) * (radius * 0.42f)
+            val cz = cos(ang) * (radius * 0.42f)
+            // Outer & inner high-contrast vent holes / lug markers so rotation pops visually
+            b.addBox(hx + 0.008f, cy, cz, 0.018f, 0.075f, 0.075f, 0.14f, 0.16f, 0.19f)
+            b.addBox(-hx - 0.008f, cy, cz, 0.018f, 0.075f, 0.075f, 0.14f, 0.16f, 0.19f)
+            val lugY = sin(ang + 0.31f) * (radius * 0.28f)
+            val lugZ = cos(ang + 0.31f) * (radius * 0.28f)
+            b.addBox(hx + 0.016f, lugY, lugZ, 0.022f, 0.042f, 0.042f, 0.94f, 0.96f, 1.0f)
+            b.addBox(-hx - 0.016f, lugY, lugZ, 0.022f, 0.042f, 0.042f, 0.94f, 0.96f, 1.0f)
+        }
+        // Subtle tire sidewall tread marks around circumference
+        for (i in 0 until 8) {
+            val ang = (i * (2.0 * Math.PI / 8.0)).toFloat()
+            val ty = sin(ang) * (radius * 0.78f)
+            val tz = cos(ang) * (radius * 0.78f)
+            b.addBox(hx + 0.004f, ty, tz, 0.010f, 0.035f, 0.085f, 0.24f, 0.26f, 0.30f)
+            b.addBox(-hx - 0.004f, ty, tz, 0.010f, 0.035f, 0.085f, 0.24f, 0.26f, 0.30f)
+        }
         return b.build()
     }
 
     /**
      * 5 distinct low-poly semi-trailers: Dry Van, Reefer, Tanker, Flatbed, and Heavy Lowboy Excavator!
      */
-    fun buildTrailer(type: TrailerType, livery: TruckPaintLivery): MeshData {
+    fun buildTrailer(
+        type: TrailerType,
+        livery: TruckPaintLivery,
+        includeWheels: Boolean = true
+    ): MeshData {
         val b = LowPolyBuilder()
         val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
 
@@ -543,10 +585,12 @@ object LowPolyMeshBuilder {
             }
         }
 
-        b.addWheelX(-1.08f, 0.52f, -9.1f, 0.42f, 0.52f)
-        b.addWheelX(1.08f, 0.52f, -9.1f, 0.42f, 0.52f)
-        b.addWheelX(-1.08f, 0.52f, -10.35f, 0.42f, 0.52f)
-        b.addWheelX(1.08f, 0.52f, -10.35f, 0.42f, 0.52f)
+        if (includeWheels) {
+            b.addWheelX(-1.08f, 0.52f, -9.1f, 0.42f, 0.52f)
+            b.addWheelX(1.08f, 0.52f, -9.1f, 0.42f, 0.52f)
+            b.addWheelX(-1.08f, 0.52f, -10.35f, 0.42f, 0.52f)
+            b.addWheelX(1.08f, 0.52f, -10.35f, 0.42f, 0.52f)
+        }
         return b.build()
     }
 

@@ -56,6 +56,8 @@ class MusicRepository(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     private var volume: Float = 0.75f
     private var lastHttpError: String? = null
+    private var wasPlayingBeforeGamePause = false
+    private var isGamePaused = false
 
     init {
         if (_state.value.tracks.isNotEmpty()) {
@@ -604,15 +606,26 @@ class MusicRepository(private val context: Context) {
                     track.isRemoteStream -> {
                         setDataSource(track.filePath)
                         setOnPreparedListener { mp ->
-                            mp.start()
-                            _state.value = _state.value.copy(
-                                currentIndex = index,
-                                isPlaying = true,
-                                durationMs = mp.duration.toLong().coerceAtLeast(0L),
-                                currentPositionMs = 0L,
-                                lastStatusMessage = "Reproduciendo stream: ${track.title}"
-                            )
-                            startProgressPolling()
+                            if (isGamePaused) {
+                                wasPlayingBeforeGamePause = true
+                                _state.value = _state.value.copy(
+                                    currentIndex = index,
+                                    isPlaying = false,
+                                    durationMs = mp.duration.toLong().coerceAtLeast(0L),
+                                    currentPositionMs = 0L,
+                                    lastStatusMessage = "En pausa: ${track.title}"
+                                )
+                            } else {
+                                mp.start()
+                                _state.value = _state.value.copy(
+                                    currentIndex = index,
+                                    isPlaying = true,
+                                    durationMs = mp.duration.toLong().coerceAtLeast(0L),
+                                    currentPositionMs = 0L,
+                                    lastStatusMessage = "Reproduciendo stream: ${track.title}"
+                                )
+                                startProgressPolling()
+                            }
                         }
                         prepareAsync()
                     }
@@ -646,6 +659,7 @@ class MusicRepository(private val context: Context) {
     }
 
     fun togglePlayPause() {
+        wasPlayingBeforeGamePause = false
         val current = _state.value
         if (current.tracks.isEmpty()) return
         val mp = mediaPlayer
@@ -659,8 +673,35 @@ class MusicRepository(private val context: Context) {
                 mp.pause()
                 _state.value = current.copy(isPlaying = false)
             } else {
+                isGamePaused = false
                 mp.start()
                 _state.value = current.copy(isPlaying = true)
+            }
+        }
+    }
+
+    fun pauseForGamePause() {
+        isGamePaused = true
+        val mp = mediaPlayer
+        val currentlyPlaying = mp != null && runCatching { mp.isPlaying }.getOrDefault(false)
+        if (currentlyPlaying || _state.value.isPlaying) {
+            wasPlayingBeforeGamePause = true
+            runCatching { mp?.pause() }
+            _state.value = _state.value.copy(isPlaying = false)
+        }
+    }
+
+    fun resumeAfterGamePause() {
+        isGamePaused = false
+        if (wasPlayingBeforeGamePause) {
+            wasPlayingBeforeGamePause = false
+            val mp = mediaPlayer
+            if (mp != null) {
+                runCatching {
+                    mp.start()
+                    _state.value = _state.value.copy(isPlaying = true)
+                    startProgressPolling()
+                }
             }
         }
     }
@@ -779,6 +820,7 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun stopInternal() {
+        wasPlayingBeforeGamePause = false
         progressJob?.cancel()
         progressJob = null
         runCatching {

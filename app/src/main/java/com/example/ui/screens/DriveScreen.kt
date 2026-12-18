@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -220,13 +221,15 @@ fun DriveScreen(
             )
         }
 
-        // Animated rain droplets on cab windshield glass (cleared dynamically by left/right wiper arcs)
+        // Animated rain droplets strictly on 3D cab windshield glass (cleared dynamically by left/right wiper arcs)
         if (cameraMode == CameraMode.CAB_DRIVER && !isWalkingMode && !isSleeping && !isEditingControls && sim.rainIntensity > 0.05f) {
             WindshieldRainOverlay(
+                renderer = renderer,
                 rainIntensity = sim.rainIntensity,
                 speedKmh = sim.speedKmh,
                 wiperAngleNorm = sim.wiperAngleNorm,
                 wipersOn = sim.wipersOn,
+                isPaused = isPaused,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -871,6 +874,15 @@ fun DriveScreen(
                     OutlinedButton(
                         onClick = {
                             onPauseChanged(false)
+                            showFullMap = true
+                        },
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("btn_pause_open_map")
+                    ) {
+                        Text("Ver Mapa Completo de la Ruta", color = HighwayGreen, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onPauseChanged(false)
                             isEditingControls = true
                         },
                         modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -1115,40 +1127,47 @@ private fun WalkHoldButton(
 }
 
 private class GlassDrop(
-    var x: Float,
-    var y: Float,
+    var u: Float,
+    var v: Float,
     val radius: Float,
     val speedMul: Float,
     var streak: Float,
-    var alpha: Float
+    var alpha: Float,
+    var clearedCooldown: Float = 0f
 )
 
 @Composable
 private fun WindshieldRainOverlay(
+    renderer: TruckGLRenderer?,
     rainIntensity: Float,
     speedKmh: Float,
     wiperAngleNorm: Float,
     wipersOn: Boolean,
+    isPaused: Boolean,
     modifier: Modifier = Modifier
 ) {
     val drops = remember {
         val rng = Random(2026)
-        Array(72) {
+        Array(78) {
             GlassDrop(
-                x = rng.nextFloat(),
-                y = rng.nextFloat() * 0.78f,
-                radius = 2.6f + rng.nextFloat() * 4.2f,
+                u = rng.nextFloat(),
+                v = rng.nextFloat(),
+                radius = 2.4f + rng.nextFloat() * 4.0f,
                 speedMul = 0.55f + rng.nextFloat() * 1.15f,
-                streak = 6f + rng.nextFloat() * 14f,
-                alpha = 0.25f + rng.nextFloat() * 0.55f
+                streak = 6f + rng.nextFloat() * 13f,
+                alpha = 0.25f + rng.nextFloat() * 0.55f,
+                clearedCooldown = 0f
             )
         }
     }
+    val clipGlassPath = remember { Path() }
     var frameTick by remember { mutableIntStateOf(0) }
+    val latestRenderer by rememberUpdatedState(renderer)
     val latestIntensity by rememberUpdatedState(rainIntensity)
     val latestSpeed by rememberUpdatedState(speedKmh)
     val latestWiper by rememberUpdatedState(wiperAngleNorm)
     val latestWipersOn by rememberUpdatedState(wipersOn)
+    val latestPaused by rememberUpdatedState(isPaused)
 
     LaunchedEffect(Unit) {
         var lastNs = System.nanoTime()
@@ -1156,27 +1175,62 @@ private fun WindshieldRainOverlay(
             withFrameNanos { now ->
                 val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0.005f, 0.05f)
                 lastNs = now
+                if (latestPaused) return@withFrameNanos
+
                 val intensity = latestIntensity.coerceIn(0f, 1f)
-                val speedFactor = (0.14f + latestSpeed / 78f).coerceIn(0.14f, 1.9f)
-                val wiperPos = latestWiper // -1..1
-                val wOn = latestWipersOn
+                val speedFactor = (0.16f + latestSpeed / 72f).coerceIn(0.16f, 2.0f)
+                val wOn = latestWipersOn || intensity > 0.35f
+                val wiperRad = Math.toRadians((latestWiper * 42f).toDouble()).toFloat()
+                // Exact normalized blade axis matching 3D wiper sweep (upward blade tilts screen-right for +wiperAngleNorm)
+                val bladeDirX = sin(wiperRad)
+                val bladeDirY = -cos(wiperRad)
+
+                val quad = latestRenderer?.windshieldScreenQuad
+                val pivots = latestRenderer?.wiperPivotsScreen
 
                 for (i in drops.indices) {
                     val d = drops[i]
-                    d.y += dt * (0.08f + intensity * 0.22f) * d.speedMul * speedFactor
-                    d.alpha = (d.alpha + dt * (0.45f + intensity * 0.9f)).coerceAtMost(0.88f)
-                    if (d.y > 0.80f) {
-                        d.y = -0.02f - (i % 7) * 0.03f
-                        d.x = ((d.x + 0.37f) % 1f)
-                        d.alpha = 0.35f + intensity * 0.5f
+                    if (d.clearedCooldown > 0f) {
+                        d.clearedCooldown = (d.clearedCooldown - dt).coerceAtLeast(0f)
+                        if (d.clearedCooldown <= 0f) {
+                            d.alpha = 0.16f + intensity * 0.42f
+                        }
+                    } else {
+                        d.v += dt * (0.12f + intensity * 0.30f) * d.speedMul * speedFactor
+                        d.alpha = (d.alpha + dt * (0.42f + intensity * 0.85f)).coerceAtMost(0.88f)
+                        if (d.v > 1.02f) {
+                            d.v = -0.04f - (i % 6) * 0.03f
+                            d.u = ((d.u + 0.37f) % 1f)
+                            d.alpha = 0.32f + intensity * 0.5f
+                        }
                     }
-                    // Wiper sweep clearing both left & right blade arcs
-                    if (wOn && d.y in 0.12f..0.78f) {
-                        val bladeLeftX = 0.28f + wiperPos * 0.22f
-                        val bladeRightX = 0.72f + wiperPos * 0.22f
-                        if (abs(d.x - bladeLeftX) < 0.048f || abs(d.x - bladeRightX) < 0.048f) {
-                            d.alpha *= 0.08f
-                            d.y += dt * 0.4f
+
+                    // Accurate polar arc wiper clearing mapped directly against projected glass UV coords
+                    if (wOn && d.alpha > 0.04f) {
+                        val sx: Float
+                        val sy: Float
+                        if (quad != null) {
+                            val topX = quad[0] + (quad[2] - quad[0]) * d.u
+                            val topY = quad[1] + (quad[3] - quad[1]) * d.u
+                            val botX = quad[6] + (quad[4] - quad[6]) * d.u
+                            val botY = quad[7] + (quad[5] - quad[7]) * d.u
+                            sx = topX + (botX - topX) * d.v
+                            sy = topY + (botY - topY) * d.v
+                        } else {
+                            sx = 0.14f + d.u * 0.72f
+                            sy = 0.15f + d.v * 0.42f
+                        }
+
+                        val lpX = pivots?.get(0) ?: 0.36f
+                        val lpY = pivots?.get(1) ?: 0.62f
+                        val rpX = pivots?.get(2) ?: 0.72f
+                        val rpY = pivots?.get(3) ?: 0.62f
+
+                        val clearedByLeft = isDropHitByWiper(sx, sy, lpX, lpY, bladeDirX, bladeDirY)
+                        val clearedByRight = isDropHitByWiper(sx, sy, rpX, rpY, bladeDirX, bladeDirY)
+                        if (clearedByLeft || clearedByRight) {
+                            d.alpha = 0f
+                            d.clearedCooldown = (0.72f - intensity * 0.25f).coerceAtLeast(0.38f) + (i % 5) * 0.11f
                         }
                     }
                 }
@@ -1187,38 +1241,85 @@ private fun WindshieldRainOverlay(
 
     Canvas(modifier = modifier) {
         if (frameTick < 0) return@Canvas
+        val quad = renderer?.windshieldScreenQuad ?: return@Canvas
         val w = size.width
         val h = size.height
+
+        val tlX = quad[0] * w; val tlY = quad[1] * h
+        val trX = quad[2] * w; val trY = quad[3] * h
+        val brX = quad[4] * w; val brY = quad[5] * h
+        val blX = quad[6] * w; val blY = quad[7] * h
+
+        // Skip drawing if the windshield is off-screen (e.g. driver turned completely backward)
+        val minX = minOf(tlX, trX, brX, blX)
+        val maxX = maxOf(tlX, trX, brX, blX)
+        val minY = minOf(tlY, trY, brY, blY)
+        val maxY = maxOf(tlY, trY, brY, blY)
+        if (maxX < 0f || minX > w || maxY < 0f || minY > h) return@Canvas
+
+        clipGlassPath.rewind()
+        clipGlassPath.moveTo(tlX, tlY)
+        clipGlassPath.lineTo(trX, trY)
+        clipGlassPath.lineTo(brX, brY)
+        clipGlassPath.lineTo(blX, blY)
+        clipGlassPath.close()
+
         val intensity = rainIntensity.coerceIn(0f, 1f)
-        val activeCount = (18 + intensity * (drops.size - 18)).toInt().coerceIn(0, drops.size)
-        for (i in 0 until activeCount) {
-            val d = drops[i]
-            if (d.alpha < 0.05f) continue
-            val px = d.x * w
-            val py = d.y * h
-            val streakLen = d.streak * (0.6f + (speedKmh / 100f).coerceAtMost(1.8f))
-            // Soft vertical rain trail on glass
-            drawLine(
-                color = Color(0xFFBFE6FF).copy(alpha = d.alpha * 0.34f),
-                start = Offset(px, (py - streakLen).coerceAtLeast(0f)),
-                end = Offset(px, py),
-                strokeWidth = d.radius * 0.65f,
-                cap = StrokeCap.Round
-            )
-            // Outer glass droplet rim
-            drawCircle(
-                color = Color(0xFFE0F4FF).copy(alpha = d.alpha * 0.55f),
-                radius = d.radius,
-                center = Offset(px, py)
-            )
-            // Bright specular bead highlight
-            drawCircle(
-                color = Color.White.copy(alpha = d.alpha * 0.78f),
-                radius = d.radius * 0.42f,
-                center = Offset(px - d.radius * 0.28f, py - d.radius * 0.28f)
-            )
+        val activeCount = (20 + intensity * (drops.size - 20)).toInt().coerceIn(0, drops.size)
+
+        clipPath(clipGlassPath) {
+            for (i in 0 until activeCount) {
+                val d = drops[i]
+                if (d.alpha < 0.05f || d.clearedCooldown > 0.01f) continue
+
+                val topX = tlX + (trX - tlX) * d.u
+                val topY = tlY + (trY - tlY) * d.u
+                val botX = blX + (brX - blX) * d.u
+                val botY = blY + (brY - blY) * d.u
+                val px = topX + (botX - topX) * d.v
+                val py = topY + (botY - topY) * d.v
+                val streakLen = d.streak * (0.55f + (speedKmh / 100f).coerceAtMost(1.7f))
+
+                // Soft vertical rain trail strictly on glass
+                drawLine(
+                    color = Color(0xFFBFE6FF).copy(alpha = d.alpha * 0.34f),
+                    start = Offset(px, py - streakLen),
+                    end = Offset(px, py),
+                    strokeWidth = d.radius * 0.62f,
+                    cap = StrokeCap.Round
+                )
+                // Translucent outer droplet bead
+                drawCircle(
+                    color = Color(0xFFE0F4FF).copy(alpha = d.alpha * 0.56f),
+                    radius = d.radius,
+                    center = Offset(px, py)
+                )
+                // Bright specular highlight
+                drawCircle(
+                    color = Color.White.copy(alpha = d.alpha * 0.80f),
+                    radius = d.radius * 0.40f,
+                    center = Offset(px - d.radius * 0.28f, py - d.radius * 0.28f)
+                )
+            }
         }
     }
+}
+
+private fun isDropHitByWiper(
+    dropX: Float,
+    dropY: Float,
+    pivotX: Float,
+    pivotY: Float,
+    bladeDirX: Float,
+    bladeDirY: Float
+): Boolean {
+    val dx = dropX - pivotX
+    val dy = dropY - pivotY
+    // Project onto wiper blade arm (swept radius covers glass height)
+    val along = dx * bladeDirX + dy * bladeDirY
+    if (along !in 0.03f..0.49f) return false
+    val perp = abs(-dx * bladeDirY + dy * bladeDirX)
+    return perp < 0.056f
 }
 
 @Composable
@@ -1229,21 +1330,33 @@ private fun FullGpsMapOverlay(
     onDismiss: () -> Unit
 ) {
     val roadSample = remember { MutableRoadSample() }
+    val drivenKm = (sim.distanceMeters / 1000f).roundToInt().coerceAtMost(route.realWorldKm)
+    val remainingKm = (route.realWorldKm - drivenKm).coerceAtLeast(0)
+    val progressPct = (sim.progressFraction * 100f).roundToInt().coerceIn(0, 100)
+    val nextGas = roadWorld?.nextGasStationDistance(sim.distanceMeters) ?: -1f
+    val gasText = if (nextGas >= 0f) {
+        "Próx. gasolinera: ${String.format(java.util.Locale.US, "%.1f", nextGas / 1000f)} km"
+    } else {
+        "Sin gasolinera cercana"
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xD8060B12))
-            .padding(16.dp),
+            .background(Color(0xE0050A12))
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(14.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = CabSlate,
+            color = Color(0xFF0E1622),
             border = BorderStroke(1.5.dp, SkyCyan.copy(alpha = 0.65f)),
             modifier = Modifier
-                .widthIn(max = 680.dp)
+                .widthIn(max = 760.dp)
                 .fillMaxWidth()
-                .height(340.dp)
+                .height(370.dp)
                 .testTag("full_gps_map_overlay")
         ) {
             Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1252,18 +1365,34 @@ private fun FullGpsMapOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = SkyCyan.copy(alpha = 0.18f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.6f))
+                            ) {
+                                Text(
+                                    text = route.highwayCode,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SkyCyan,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                            Text(
+                                text = "${route.originCity} → ${route.destinationCity}",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = ChromeSilver,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
                         Text(
-                            text = "GPS ${route.highwayCode}: ${route.originCity} → ${route.destinationCity}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = ChromeSilver,
-                            fontWeight = FontWeight.Bold
-                        )
-                        val drivenKm = (sim.distanceMeters / 1000f).roundToInt()
-                        val nextGas = roadWorld?.nextGasStationDistance(sim.distanceMeters) ?: -1f
-                        val gasText = if (nextGas >= 0f) "Próx. Gasolinera: ${(nextGas / 1000f).let { String.format(java.util.Locale.US, "%.1f", it) }} km" else "Gasolinera al frente"
-                        Text(
-                            text = "$drivenKm / ${route.realWorldKm} km • $gasText",
+                            text = "$drivenKm km recorridos • Faltan $remainingKm km ($progressPct%) • $gasText",
                             style = MaterialTheme.typography.labelSmall,
                             color = HighwayGreen
                         )
@@ -1277,12 +1406,20 @@ private fun FullGpsMapOverlay(
                     }
                 }
 
+                // Route completion bar
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { sim.progressFraction.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp),
+                    color = HighwayGreen,
+                    trackColor = Color(0xFF1B2B3D)
+                )
+
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .background(Color(0xFF0B1420), RoundedCornerShape(14.dp))
-                        .border(1.dp, Color(0xFF20344A), RoundedCornerShape(14.dp))
+                        .background(Color(0xFF070F18), RoundedCornerShape(14.dp))
+                        .border(1.dp, Color(0xFF20384E), RoundedCornerShape(14.dp))
                         .padding(10.dp)
                 ) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1301,7 +1438,7 @@ private fun FullGpsMapOverlay(
                         }
                         val spanX = (maxX - minX).coerceAtLeast(100f)
                         val spanZ = (maxZ - minZ).coerceAtLeast(100f)
-                        val pad = 18f
+                        val pad = 22f
                         val scale = minOf((size.width - pad * 2f) / spanX, (size.height - pad * 2f) / spanZ)
                         val offX = (size.width - spanX * scale) * 0.5f
                         val offY = (size.height - spanZ * scale) * 0.5f
@@ -1309,73 +1446,102 @@ private fun FullGpsMapOverlay(
                         fun toScreen(wx: Float, wz: Float): Offset =
                             Offset(offX + (wx - minX) * scale, size.height - (offY + (wz - minZ) * scale))
 
-                        // Subtle radar grid
-                        for (g in 1..5) {
-                            val gx = size.width * (g / 6f)
-                            val gy = size.height * (g / 6f)
-                            drawLine(Color(0xFF162638), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
-                            drawLine(Color(0xFF162638), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
+                        // Subtle navigation radar grid
+                        for (g in 1..6) {
+                            val gx = size.width * (g / 7f)
+                            val gy = size.height * (g / 7f)
+                            drawLine(Color(0xFF122334), Offset(gx, 0f), Offset(gx, size.height), strokeWidth = 1f)
+                            drawLine(Color(0xFF122334), Offset(0f, gy), Offset(size.width, gy), strokeWidth = 1f)
                         }
 
-                        // Real highway polyline
-                        val path = Path()
+                        // Remaining full route outline + bright cyan line
+                        val splitIdx = ((pts.lastIndex) * sim.progressFraction.coerceIn(0f, 1f)).roundToInt()
+                        val fullPath = Path()
                         for (i in pts.indices) {
                             val p = toScreen(pts[i].first, pts[i].second)
-                            if (i == 0) path.moveTo(p.x, p.y) else path.lineTo(p.x, p.y)
+                            if (i == 0) fullPath.moveTo(p.x, p.y) else fullPath.lineTo(p.x, p.y)
                         }
-                        drawPath(path, color = Color(0xFF1E4C6E), style = Stroke(width = 9f, cap = StrokeCap.Round))
-                        drawPath(path, color = SkyCyan, style = Stroke(width = 4f, cap = StrokeCap.Round))
+                        drawPath(fullPath, color = Color(0xFF1A3E59), style = Stroke(width = 11f, cap = StrokeCap.Round))
+                        drawPath(fullPath, color = SkyCyan.copy(alpha = 0.85f), style = Stroke(width = 4.5f, cap = StrokeCap.Round))
 
-                        // Toll booths (amber)
+                        // Completed portion highlighted in vivid HighwayGreen
+                        if (splitIdx >= 1) {
+                            val donePath = Path()
+                            for (i in 0..splitIdx.coerceAtMost(pts.lastIndex)) {
+                                val p = toScreen(pts[i].first, pts[i].second)
+                                if (i == 0) donePath.moveTo(p.x, p.y) else donePath.lineTo(p.x, p.y)
+                            }
+                            drawPath(donePath, color = HighwayGreen, style = Stroke(width = 5.5f, cap = StrokeCap.Round))
+                        }
+
+                        // Toll booths (amber diamond/ring)
                         for (tb in roadWorld.tollBoothDistances) {
                             roadWorld.sampleInto(tb, roadSample)
                             val tp = toScreen(roadSample.x, roadSample.z)
+                            drawCircle(color = Color(0xFF070F18), radius = 8f, center = tp)
                             drawCircle(color = DieselAmber, radius = 6f, center = tp)
                         }
 
-                        // Gas stations (green)
+                        // Gas stations (green circle with white ring)
                         for (gs in roadWorld.gasStationDistances) {
                             roadWorld.sampleInto(gs, roadSample)
                             val gp = toScreen(roadSample.x, roadSample.z)
-                            drawCircle(color = HighwayGreen, radius = 6.5f, center = gp)
+                            drawCircle(color = Color.White, radius = 7.5f, center = gp)
+                            drawCircle(color = HighwayGreen, radius = 5.5f, center = gp)
                         }
 
-                        // Nearby traffic dots
+                        // Active traffic dots across route
                         for (car in roadWorld.traffic) {
                             roadWorld.sampleInto(car.s, roadSample)
                             val cp = toScreen(roadSample.x, roadSample.z)
-                            drawCircle(color = Color(0xFFFF6B6B).copy(alpha = 0.78f), radius = 3f, center = cp)
+                            drawCircle(color = Color(0xFFFF6B6B).copy(alpha = 0.82f), radius = 3.2f, center = cp)
                         }
 
-                        // Origin & Destination markers
+                        // Origin (white) & Destination (green target) markers
                         val startP = toScreen(pts.first().first, pts.first().second)
                         val endP = toScreen(pts.last().first, pts.last().second)
                         drawCircle(color = ChromeSilver, radius = 8f, center = startP)
-                        drawCircle(color = HighwayGreen, radius = 9f, center = endP)
+                        drawCircle(color = Color.White, radius = 11f, center = endP, style = Stroke(width = 2.5f))
+                        drawCircle(color = HighwayGreen, radius = 8.5f, center = endP)
 
-                        // Player truck arrow
+                        // Player truck heading arrow + glow ring
                         val playerP = toScreen(sim.worldX, sim.worldZ)
+                        drawCircle(color = DieselAmber.copy(alpha = 0.25f), radius = 18f, center = playerP)
                         val hRad = sim.truckHeadingRad
                         val fx = sin(hRad)
                         val fz = -cos(hRad)
                         val rx = -fz
                         val rz = fx
                         val arrow = Path().apply {
-                            moveTo(playerP.x + fx * 13f, playerP.y + fz * 13f)
-                            lineTo(playerP.x - fx * 9f + rx * 8f, playerP.y - fz * 9f + rz * 8f)
-                            lineTo(playerP.x - fx * 9f - rx * 8f, playerP.y - fz * 9f - rz * 8f)
+                            moveTo(playerP.x + fx * 14f, playerP.y + fz * 14f)
+                            lineTo(playerP.x - fx * 9f + rx * 8.5f, playerP.y - fz * 9f + rz * 8.5f)
+                            lineTo(playerP.x - fx * 9f - rx * 8.5f, playerP.y - fz * 9f - rz * 8.5f)
                             close()
                         }
                         drawPath(arrow, color = DieselAmber)
-                        drawPath(arrow, color = Color.White, style = Stroke(width = 1.6f))
+                        drawPath(arrow, color = Color.White, style = Stroke(width = 1.8f))
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("▲ Tu Tráiler", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
-                    Text("● Gasolinera", style = MaterialTheme.typography.labelSmall, color = HighwayGreen)
-                    Text("● Caseta", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
-                    Text("● Tráfico", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("▲ Tu Tráiler", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
+                        Text("━ Recorrido", style = MaterialTheme.typography.labelSmall, color = HighwayGreen)
+                        Text("━ Pendiente", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
+                        Text("● Gas", style = MaterialTheme.typography.labelSmall, color = HighwayGreen)
+                        Text("● Caseta", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
+                        Text("● Tráfico", style = MaterialTheme.typography.labelSmall, color = Color(0xFFFF6B6B))
+                    }
+                    Text(
+                        text = "Meta: ${route.destinationCity}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ChromeSilver,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

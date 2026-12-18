@@ -59,6 +59,24 @@ class TruckGLRenderer(
     @Volatile
     var freeCamZoom: Float = 1.0f
 
+    @Volatile
+    var isPaused: Boolean = false
+
+    @Volatile
+    var windshieldScreenQuad: FloatArray? = null
+
+    @Volatile
+    var wiperPivotsScreen: FloatArray? = null
+
+    private val wsLocalPts = FloatArray(16)
+    private val wsClipPt = FloatArray(4)
+    private val wsMvpScratch = FloatArray(16)
+    private val wsQuadOutA = FloatArray(8)
+    private val wsQuadOutB = FloatArray(8)
+    private val wsWiperOutA = FloatArray(4)
+    private val wsWiperOutB = FloatArray(4)
+    private var wsSwapToggle = false
+
     private var program = 0
     private var lineProgram = 0
     private var mirrorProgram = 0
@@ -127,6 +145,8 @@ class TruckGLRenderer(
     private lateinit var cloudsMesh: MeshData
     private lateinit var tractorMesh: MeshData
     private lateinit var trailerMesh: MeshData
+    private lateinit var steerWheelMesh: MeshData
+    private lateinit var driveWheelMesh: MeshData
     private lateinit var cabInteriorMesh: MeshData
     private lateinit var cabDoorMesh: MeshData
     private lateinit var steeringWheelMesh: MeshData
@@ -170,6 +190,7 @@ class TruckGLRenderer(
     private var totalFrames = 0
     private var lastFpsTime = System.nanoTime()
     private var rainTime = 0f
+    private var animFrames = 0L
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
@@ -221,8 +242,10 @@ class TruckGLRenderer(
         groundPlaneMesh = LowPolyMeshBuilder.buildBiomeGroundPlane(roadWorld.route.biome)
         skyDomeMesh = LowPolyMeshBuilder.buildSkyDomeMesh()
         cloudsMesh = LowPolyMeshBuilder.buildCloudsMesh()
-        tractorMesh = LowPolyMeshBuilder.buildAmericanTractor(truckSpec, livery)
-        trailerMesh = LowPolyMeshBuilder.buildTrailer(trailerType, livery)
+        tractorMesh = LowPolyMeshBuilder.buildAmericanTractor(truckSpec, livery, includeWheels = false)
+        trailerMesh = LowPolyMeshBuilder.buildTrailer(trailerType, livery, includeWheels = false)
+        steerWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.30f, 0.52f)
+        driveWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.42f, 0.52f)
         cabInteriorMesh = LowPolyMeshBuilder.buildCabInteriorAndSleeper(livery)
         cabDoorMesh = LowPolyMeshBuilder.buildCabDoorMesh(livery)
         steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh()
@@ -391,6 +414,7 @@ class TruckGLRenderer(
         val truckS = state.distanceMeters
         val tier = gfx.quality.shaderTier
         totalFrames++
+        if (!isPaused) animFrames++
 
         updateStreamingWindow(truckS, drawDist)
 
@@ -440,7 +464,7 @@ class TruckGLRenderer(
         setModelTransform(modelMatrix, camEyeX, camEyeY - 14f, camEyeZ, 0f)
         drawMesh(skyDomeMesh)
         if (rain < 0.85f) {
-            val cloudDriftRad = ((totalFrames * 0.00035f) % (2f * PI.toFloat()))
+            val cloudDriftRad = ((animFrames * 0.00035f) % (2f * PI.toFloat()))
             setModelTransform(modelMatrix, camEyeX, camEyeY - 8f, camEyeZ, cloudDriftRad)
             drawMesh(cloudsMesh)
         }
@@ -494,9 +518,11 @@ class TruckGLRenderer(
                 state.rollRad
             )
             drawMesh(tractorMesh)
+            System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
+            // Animated spinning & steering tractor wheels
+            drawTractorWheels(cabParentMatrix, state)
             // Also draw animated cab door swinging open on exterior view during exit/enter!
             if (state.doorOpenAngleDeg > 0.5f) {
-                System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
                 Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 1.12f, 1.42f, 1.08f)
                 Matrix.rotateM(childMatrixScratch, 0, -state.doorOpenAngleDeg, 0f, 1f, 0f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
@@ -504,6 +530,8 @@ class TruckGLRenderer(
                 drawMesh(cabDoorMesh)
                 GLES20.glEnable(GLES20.GL_CULL_FACE)
             }
+            windshieldScreenQuad = null
+            wiperPivotsScreen = null
         } else {
             GLES20.glDisable(GLES20.GL_CULL_FACE)
             setModelTransform(
@@ -563,6 +591,13 @@ class TruckGLRenderer(
                 drawCabMirrorAssembly(cabParentMatrix, -0.20f, 2.74f, 1.035f, yawDeg = -14f, 0.33f, 0.14f, rightMirrorTex)
             }
 
+            if (cameraMode == CameraMode.CAB_DRIVER) {
+                updateWindshieldScreenProjection(cabParentMatrix)
+            } else {
+                windshieldScreenQuad = null
+                wiperPivotsScreen = null
+            }
+
             GLES20.glEnable(GLES20.GL_CULL_FACE)
         }
 
@@ -578,6 +613,8 @@ class TruckGLRenderer(
             state.rollRad * 0.55f
         )
         drawMesh(trailerMesh)
+        System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
+        drawTrailerWheels(cabParentMatrix, state)
 
         // 6. Dynamic Rain streaks
         if (rain > 0.08f) {
@@ -660,6 +697,8 @@ class TruckGLRenderer(
         val hitchBackZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
         setModelTransform(modelMatrix, hitchBackX, hitchBackY, hitchBackZ, state.trailerHeadingRad, state.trailerPitchRad, state.rollRad * 0.55f)
         drawMesh(trailerMesh)
+        System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
+        drawTrailerWheels(cabParentMatrix, state)
 
         // Draw nearby AI vehicles with true velocity heading & slope-aligned pitch
         val traffic = roadWorld.traffic
@@ -1149,9 +1188,14 @@ class TruckGLRenderer(
                 WalkPhase.INSIDE_CAB -> Unit
             }
 
-            val eyeX = state.worldX + leftX * localLeft + sinH * localFwd
-            val eyeY = state.worldY + localY
-            val eyeZ = state.worldZ + leftZ * localLeft + cosH * localFwd
+            var eyeX = state.worldX + leftX * localLeft + sinH * localFwd
+            var eyeY = state.worldY + localY
+            var eyeZ = state.worldZ + leftZ * localLeft + cosH * localFwd
+            // Keep walking camera safely outside tractor & trailer bodies (never clip through!)
+            if (state.walkPhase == WalkPhase.WALKING_INSPECT) {
+                val safe = pushCameraOutsideRig(eyeX, eyeY, eyeZ, state, margin = 0.45f)
+                eyeX = safe[0]; eyeY = safe[1]; eyeZ = safe[2]
+            }
             val lookYaw = state.truckHeadingRad - Math.toRadians(lookYawDeg.toDouble()).toFloat()
             val lookPitch = Math.toRadians(lookPitchDeg.toDouble()).toFloat()
             val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 10f
@@ -1162,14 +1206,16 @@ class TruckGLRenderer(
             return
         }
 
-        // 3. Driving Cameras (including FREE_ORBIT with zoom!)
+        // 3. Driving Cameras (including FREE_ORBIT with zoom & anti-clipping!)
         when (cameraMode) {
             CameraMode.CAB_DRIVER -> {
                 val eyeX = state.worldX + leftX * 0.48f + sinH * 0.18f
                 val eyeY = state.worldY + 2.54f
                 val eyeZ = state.worldZ + leftZ * 0.48f + cosH * 0.18f
-                val lookYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
-                val lookPitch = Math.toRadians(cabLookPitchDeg.toDouble()).toFloat() - 0.185f
+                val safeYaw = cabLookYawDeg.coerceIn(-115f, 115f)
+                val safePitch = cabLookPitchDeg.coerceIn(-32f, 28f)
+                val lookYaw = state.truckHeadingRad - Math.toRadians(safeYaw.toDouble()).toFloat()
+                val lookPitch = Math.toRadians(safePitch.toDouble()).toFloat() - 0.185f
                 val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 12f
                 val targetY = eyeY + sin(lookPitch) * 12f
                 val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 12f
@@ -1181,7 +1227,7 @@ class TruckGLRenderer(
                 val eyeY = state.worldY + 2.42f
                 val eyeZ = state.worldZ - leftZ * 0.12f - cosH * 1.15f
                 val lookYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
-                val lookPitch = Math.toRadians(cabLookPitchDeg.toDouble()).toFloat() - 0.06f
+                val lookPitch = Math.toRadians(cabLookPitchDeg.coerceIn(-35f, 30f).toDouble()).toFloat() - 0.06f
                 val targetX = eyeX + sin(lookYaw) * cos(lookPitch) * 10f
                 val targetY = eyeY + sin(lookPitch) * 10f
                 val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 10f
@@ -1190,38 +1236,197 @@ class TruckGLRenderer(
             }
             CameraMode.EXTERIOR_CHASE -> {
                 val orbitYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
-                val dist = (20.5f * freeCamZoom).coerceIn(8.5f, 44f)
-                val eyeX = state.worldX - sin(orbitYaw) * dist
-                val eyeY = state.worldY + (6.8f * freeCamZoom).coerceIn(2.8f, 15f) + (cabLookPitchDeg * 0.08f).coerceIn(-2.5f, 4f)
-                val eyeZ = state.worldZ - cos(orbitYaw) * dist
+                val dist = (20.5f * freeCamZoom).coerceIn(10.5f, 44f)
+                val rawX = state.worldX - sin(orbitYaw) * dist
+                val rawY = state.worldY + (6.8f * freeCamZoom).coerceIn(3.2f, 15f) + (cabLookPitchDeg * 0.08f).coerceIn(-2.0f, 4.5f)
+                val rawZ = state.worldZ - cos(orbitYaw) * dist
+                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.75f)
                 val targetX = state.worldX + sinH * 4f
                 val targetY = state.worldY + 2.1f
                 val targetZ = state.worldZ + cosH * 4f
-                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
-                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+                camEyeX = safe[0]; camEyeY = safe[1]; camEyeZ = safe[2]
+                Matrix.setLookAtM(viewMatrix, 0, camEyeX, camEyeY, camEyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
             }
             CameraMode.FREE_ORBIT -> {
                 val orbitYaw = state.truckHeadingRad - Math.toRadians((cabLookYawDeg + 38f).toDouble()).toFloat()
-                val pitchRad = Math.toRadians((cabLookPitchDeg + 14f).coerceIn(-12f, 65f).toDouble()).toFloat()
-                val dist = (15.5f * freeCamZoom).coerceIn(4.2f, 46f)
+                val pitchRad = Math.toRadians((cabLookPitchDeg + 14f).coerceIn(-6f, 65f).toDouble()).toFloat()
+                val dist = (15.5f * freeCamZoom).coerceIn(6.2f, 46f)
                 val pivotX = state.worldX - sinH * 2.2f
-                val pivotY = state.worldY + 2.0f
+                val pivotY = state.worldY + 2.1f
                 val pivotZ = state.worldZ - cosH * 2.2f
-                val eyeX = pivotX - sin(orbitYaw) * cos(pitchRad) * dist
-                val eyeY = (pivotY + sin(pitchRad) * dist).coerceAtLeast(state.worldY + 0.9f)
-                val eyeZ = pivotZ - cos(orbitYaw) * cos(pitchRad) * dist
-                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
-                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, pivotX, pivotY, pivotZ, 0f, 1f, 0f)
+                val rawX = pivotX - sin(orbitYaw) * cos(pitchRad) * dist
+                val rawY = (pivotY + sin(pitchRad) * dist).coerceAtLeast(state.worldY + 1.15f)
+                val rawZ = pivotZ - cos(orbitYaw) * cos(pitchRad) * dist
+                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.75f)
+                camEyeX = safe[0]; camEyeY = safe[1]; camEyeZ = safe[2]
+                Matrix.setLookAtM(viewMatrix, 0, camEyeX, camEyeY, camEyeZ, pivotX, pivotY, pivotZ, 0f, 1f, 0f)
             }
             CameraMode.WHEEL_CAM -> {
-                val eyeX = state.worldX - leftX * 4.2f - sinH * 3.8f
-                val eyeY = state.worldY + 1.55f
-                val eyeZ = state.worldZ - leftZ * 4.2f - cosH * 3.8f
+                val rawX = state.worldX - leftX * 4.2f - sinH * 3.8f
+                val rawY = state.worldY + 1.55f
+                val rawZ = state.worldZ - leftZ * 4.2f - cosH * 3.8f
+                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.65f)
                 val targetX = state.worldX + sinH * 5.5f
                 val targetY = state.worldY + 1.45f
                 val targetZ = state.worldZ + cosH * 5.5f
-                camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
-                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+                camEyeX = safe[0]; camEyeY = safe[1]; camEyeZ = safe[2]
+                Matrix.setLookAtM(viewMatrix, 0, camEyeX, camEyeY, camEyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+            }
+        }
+    }
+
+    private val camSafeOut = FloatArray(3)
+
+    private fun pushCameraOutsideRig(
+        eyeX: Float,
+        eyeY: Float,
+        eyeZ: Float,
+        state: TruckSimulationState,
+        margin: Float
+    ): FloatArray {
+        var cx = eyeX
+        var cy = eyeY.coerceAtLeast(state.worldY + 0.85f)
+        var cz = eyeZ
+
+        // Check against tractor bounding box (local X: ±1.35, Y: 0..3.45, Z: -3.95..3.50)
+        pushOutsideLocalBox(cx, cy, cz, state.worldX, state.worldY, state.worldZ, state.truckHeadingRad, 1.35f + margin, 3.45f + margin, -3.95f - margin, 3.50f + margin)
+        cx = camSafeOut[0]; cy = camSafeOut[1]; cz = camSafeOut[2]
+
+        // Check against articulated trailer bounding box (local X: ±1.38, Y: 0..4.05, Z: -11.55..0.45)
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        val hitchX = state.worldX - sinH * 2.5f * cos(state.pitchRad)
+        val hitchY = state.worldY + 2.5f * sin(state.pitchRad)
+        val hitchZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
+        pushOutsideLocalBox(cx, cy, cz, hitchX, hitchY, hitchZ, state.trailerHeadingRad, 1.38f + margin, 4.05f + margin, -11.55f - margin, 0.45f + margin)
+        camSafeOut[1] = camSafeOut[1].coerceAtLeast(state.worldY + 0.85f)
+        return camSafeOut
+    }
+
+    private fun pushOutsideLocalBox(
+        camX: Float,
+        camY: Float,
+        camZ: Float,
+        boxX: Float,
+        boxY: Float,
+        boxZ: Float,
+        headingRad: Float,
+        halfW: Float,
+        maxH: Float,
+        minZ: Float,
+        maxZ: Float
+    ) {
+        val dx = camX - boxX
+        val dy = camY - boxY
+        val dz = camZ - boxZ
+        val sinH = sin(headingRad)
+        val cosH = cos(headingRad)
+        // Local coords: +X is left (cosH, -sinH), +Z is forward (sinH, cosH)
+        var lx = dx * cosH - dz * sinH
+        var ly = dy
+        var lz = dx * sinH + dz * cosH
+
+        if (lx > -halfW && lx < halfW && ly >= -0.4f && ly < maxH && lz > minZ && lz < maxZ) {
+            val dLeft = halfW - lx
+            val dRight = lx + halfW
+            val dFront = maxZ - lz
+            val dBack = lz - minZ
+            val dTop = maxH - ly
+            val minD = minOf(dLeft, dRight, dFront, dBack, dTop)
+            when (minD) {
+                dLeft -> lx = halfW
+                dRight -> lx = -halfW
+                dFront -> lz = maxZ
+                dBack -> lz = minZ
+                else -> ly = maxH
+            }
+            camSafeOut[0] = boxX + lx * cosH + lz * sinH
+            camSafeOut[1] = boxY + ly
+            camSafeOut[2] = boxZ - lx * sinH + lz * cosH
+        } else {
+            camSafeOut[0] = camX
+            camSafeOut[1] = camY
+            camSafeOut[2] = camZ
+        }
+    }
+
+    /**
+     * Projects the exact 3D cab windshield glass opening & both wiper pivots into normalized
+     * screen coordinates (0..1) so rain droplets stay strictly on the windshield glass even when
+     * the driver turns the camera inside the cab.
+     */
+    private fun updateWindshieldScreenProjection(cabMat: FloatArray) {
+        Matrix.multiplyMM(wsMvpScratch, 0, vpMatrix, 0, cabMat, 0)
+        // Corners in cab-local space (x=+left/driver, y=up, z=+forward):
+        // TL, TR, BR, BL — snugly inside A-pillars (±1.005), below overhead shelf (2.66), above cowl/binnacle (2.25)
+        wsLocalPts[0] = 0.99f;  wsLocalPts[1] = 2.66f;  wsLocalPts[2] = 1.07f;  wsLocalPts[3] = 1f
+        wsLocalPts[4] = -0.99f; wsLocalPts[5] = 2.66f;  wsLocalPts[6] = 1.07f;  wsLocalPts[7] = 1f
+        wsLocalPts[8] = -1.00f; wsLocalPts[9] = 2.24f;  wsLocalPts[10] = 1.14f; wsLocalPts[11] = 1f
+        wsLocalPts[12] = 1.00f; wsLocalPts[13] = 2.24f; wsLocalPts[14] = 1.14f; wsLocalPts[15] = 1f
+
+        val quadOut = if (wsSwapToggle) wsQuadOutA else wsQuadOutB
+        val wiperOut = if (wsSwapToggle) wsWiperOutA else wsWiperOutB
+        wsSwapToggle = !wsSwapToggle
+
+        for (i in 0 until 4) {
+            Matrix.multiplyMV(wsClipPt, 0, wsMvpScratch, 0, wsLocalPts, i * 4)
+            val w = wsClipPt[3]
+            if (w <= 0.15f) {
+                windshieldScreenQuad = null
+                wiperPivotsScreen = null
+                return
+            }
+            val ndcX = wsClipPt[0] / w
+            val ndcY = wsClipPt[1] / w
+            quadOut[i * 2] = (ndcX + 1f) * 0.5f
+            quadOut[i * 2 + 1] = (1f - ndcY) * 0.5f
+        }
+
+        // Left (driver side, +0.36) and Right (passenger side, -0.46) wiper pivots
+        wsLocalPts[0] = 0.36f;  wsLocalPts[1] = 2.18f; wsLocalPts[2] = 1.20f; wsLocalPts[3] = 1f
+        wsLocalPts[4] = -0.46f; wsLocalPts[5] = 2.18f; wsLocalPts[6] = 1.20f; wsLocalPts[7] = 1f
+        for (i in 0 until 2) {
+            Matrix.multiplyMV(wsClipPt, 0, wsMvpScratch, 0, wsLocalPts, i * 4)
+            val w = wsClipPt[3].coerceAtLeast(0.15f)
+            wiperOut[i * 2] = ((wsClipPt[0] / w) + 1f) * 0.5f
+            wiperOut[i * 2 + 1] = (1f - (wsClipPt[1] / w)) * 0.5f
+        }
+
+        windshieldScreenQuad = quadOut
+        wiperPivotsScreen = wiperOut
+    }
+
+    private fun drawTractorWheels(parentMat: FloatArray, state: TruckSimulationState) {
+        val spinDeg = Math.toDegrees(state.wheelRotationRad.toDouble()).toFloat()
+        val steerDeg = -state.steeringAngleNorm * 29.8f
+
+        // Steerable front axle
+        for (side in floatArrayOf(-1.10f, 1.10f)) {
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, 2.25f)
+            Matrix.rotateM(childMatrixScratch, 0, steerDeg, 0f, 1f, 0f)
+            Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
+            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+            drawMesh(steerWheelMesh)
+        }
+        // Tandem rear drive axles
+        for (az in floatArrayOf(-1.85f, -3.15f)) {
+            for (side in floatArrayOf(-1.08f, 1.08f)) {
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, az)
+                Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
+                System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+                drawMesh(driveWheelMesh)
+            }
+        }
+    }
+
+    private fun drawTrailerWheels(parentMat: FloatArray, state: TruckSimulationState) {
+        val spinDeg = Math.toDegrees(state.wheelRotationRad.toDouble()).toFloat()
+        for (az in floatArrayOf(-9.1f, -10.35f)) {
+            for (side in floatArrayOf(-1.08f, 1.08f)) {
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, az)
+                Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
+                System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+                drawMesh(driveWheelMesh)
             }
         }
     }
@@ -1289,7 +1494,7 @@ class TruckGLRenderer(
     private fun drawRain(state: TruckSimulationState, rain: Float, maxParticles: Int) {
         val buf = rainBuffer ?: return
         val count = (maxParticles * rain).toInt().coerceIn(10, 160)
-        rainTime += 0.045f
+        if (!isPaused) rainTime += 0.045f
 
         buf.clear()
         val sinH = sin(state.truckHeadingRad)

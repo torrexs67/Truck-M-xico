@@ -26,6 +26,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
     private val bufferSamples = 256 // ~5.8 ms synth slice for instant zero-lag action response!
 
     @Volatile private var running = false
+    @Volatile private var paused = false
     @Volatile private var audioThread: Thread? = null
 
     @Volatile private var currentRpm = 680f
@@ -75,6 +76,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
     fun start() {
         if (running) return
         running = true
+        paused = false
         audioThread = Thread { runSynthLoop() }.apply {
             name = "TractoAudio44k"
             priority = Thread.MAX_PRIORITY
@@ -82,8 +84,16 @@ class TruckAudioEngine : TruckAudioCallbacks {
         }
     }
 
+    fun setPaused(isPaused: Boolean) {
+        paused = isPaused
+        if (isPaused) {
+            hornActive = false
+        }
+    }
+
     fun stop() {
         running = false
+        paused = false
         runCatching { audioThread?.join(300) }
         audioThread = null
     }
@@ -254,7 +264,24 @@ class TruckAudioEngine : TruckAudioCallbacks {
 
         val dt = 1f / sampleRate
 
+        var wasTrackPaused = false
+
         while (running) {
+            if (paused) {
+                if (!wasTrackPaused) {
+                    runCatching {
+                        track.pause()
+                        track.flush()
+                    }
+                    wasTrackPaused = true
+                }
+                runCatching { Thread.sleep(24L) }
+                continue
+            } else if (wasTrackPaused) {
+                runCatching { track.play() }
+                wasTrackPaused = false
+            }
+
             val rpm = currentRpm
             val throttle = currentThrottle
             val turbo = currentTurbo

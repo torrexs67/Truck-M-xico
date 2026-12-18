@@ -323,14 +323,47 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         simLoopJob?.cancel()
         simLoopJob = null
         audioEngine.stop()
+        musicRepo.resumeAfterGamePause()
+        _isPaused.value = false
         physicsEngine = null
         _activeRenderer.value = null
         _activeRoadWorld.value = null
     }
 
     fun setPaused(paused: Boolean) {
-        if (paused) saveActiveTripNow()
+        if (paused) {
+            saveActiveTripNow()
+            hornInput = false
+            throttleInput = 0f
+            brakeInput = 0f
+            walkForwardInput = 0f
+            walkStrafeLeftInput = 0f
+            audioEngine.setPaused(true)
+            _activeRenderer.value?.isPaused = true
+            musicRepo.pauseForGamePause()
+        } else {
+            audioEngine.setPaused(false)
+            _activeRenderer.value?.isPaused = false
+            musicRepo.resumeAfterGamePause()
+        }
         _isPaused.value = paused
+    }
+
+    fun setAppBackgroundPaused(backgroundPaused: Boolean) {
+        if (backgroundPaused) {
+            saveActiveTripNow()
+            audioEngine.setPaused(true)
+            _activeRenderer.value?.isPaused = true
+            musicRepo.pauseForGamePause()
+        } else {
+            if (_currentScreen.value == AppScreen.DRIVING && !_isPaused.value) {
+                audioEngine.setPaused(false)
+                _activeRenderer.value?.isPaused = false
+                musicRepo.resumeAfterGamePause()
+            } else if (_currentScreen.value != AppScreen.DRIVING) {
+                musicRepo.resumeAfterGamePause()
+            }
+        }
     }
 
     fun cycleCameraMode() {
