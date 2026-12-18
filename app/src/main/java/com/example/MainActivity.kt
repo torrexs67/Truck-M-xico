@@ -196,8 +196,11 @@ class MainActivity : ComponentActivity() {
                                     onInspectService = { vm.inspectAndServiceTruck() },
                                     onJumpInspectZone = { l, f, y, msg -> vm.jumpToInspectZone(l, f, y, msg) },
                                     onSleepInCab = { vm.startSleepSequence() },
-                                    onRefuelDiesel = { vm.refuelDiesel() },
                                     onRepairTruck = { vm.repairTruck() },
+                                    onGrabFuelHose = { vm.grabFuelHose() },
+                                    onHangFuelHose = { vm.hangFuelHose() },
+                                    onRefuelHoldChanged = { vm.refuelHoldInput = it },
+                                    onJumpToFuelPump = { vm.jumpToFuelPump() },
                                     onResetCabView = {
                                         vm.setCameraPreset(CameraMode.CAB_DRIVER, yawDeg = 0f, pitchDeg = 0f)
                                     },
@@ -217,7 +220,6 @@ class MainActivity : ComponentActivity() {
                                         vm.setGearDirect(if (sim.gear < 0) 1 else -1)
                                     },
                                     onSetNeutral = { vm.setGearDirect(0) },
-                                    onSelectWeather = { vm.setWeatherMode(it) },
                                     onUpdateControls = { vm.updateControlSettings(it) },
                                     onUpdateGraphics = { vm.updateGraphicsSettings(it) },
                                     onToggleMusic = { vm.musicRepo.togglePlayPause() },

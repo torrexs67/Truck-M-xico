@@ -36,7 +36,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -275,10 +278,33 @@ private fun GarageSelectionList(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("TRACTOCAMIONES AMERICANOS (VISTA 3D)", style = MaterialTheme.typography.labelLarge, color = DieselAmber)
+        Text("TRACTOCAMIONES AMERICANOS Y EUROPEOS (3D)", style = MaterialTheme.typography.labelLarge, color = DieselAmber)
 
-        TruckCatalog.trucks.forEach { truck ->
+        var originFilter by remember { mutableStateOf<com.example.data.TruckOrigin?>(null) }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf(null to "Todos (${TruckCatalog.trucks.size})", com.example.data.TruckOrigin.AMERICAN to "EE. UU.", com.example.data.TruckOrigin.EUROPEAN to "Europa").forEach { (filterVal, label) ->
+                val active = originFilter == filterVal
+                Surface(
+                    onClick = { originFilter = filterVal },
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (active) DieselAmber.copy(alpha = 0.24f) else CabSlate,
+                    border = BorderStroke(1.dp, if (active) DieselAmber else ChromeSilver.copy(alpha = 0.18f)),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) DieselAmber else ChromeSilver)
+                    }
+                }
+            }
+        }
+
+        val visibleTrucks = if (originFilter == null) TruckCatalog.trucks else TruckCatalog.trucks.filter { it.origin == originFilter }
+        visibleTrucks.forEach { truck ->
             val selected = truck.id == selectedTruckId
+            val originColor = if (truck.origin == com.example.data.TruckOrigin.EUROPEAN) SkyCyan else DieselAmber
             Surface(
                 onClick = { onSelectTruck(truck.id) },
                 modifier = Modifier
@@ -299,11 +325,26 @@ private fun GarageSelectionList(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.LocalShipping, contentDescription = null, tint = DieselAmber)
+                            Icon(Icons.Default.LocalShipping, contentDescription = null, tint = originColor)
                             Column {
-                                Text(truck.name, style = MaterialTheme.typography.titleLarge, color = ChromeSilver)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(truck.name, style = MaterialTheme.typography.titleLarge, color = ChromeSilver)
+                                    Surface(
+                                        color = originColor.copy(alpha = 0.18f),
+                                        shape = RoundedCornerShape(6.dp),
+                                        border = BorderStroke(1.dp, originColor.copy(alpha = 0.55f))
+                                    ) {
+                                        Text(
+                                            text = truck.origin.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = originColor,
+                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
                                 Text(truck.nickname, style = MaterialTheme.typography.bodyMedium, color = SkyCyan)
                             }
                         }

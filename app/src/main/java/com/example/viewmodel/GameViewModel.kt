@@ -134,6 +134,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     @Volatile
     var walkStrafeLeftInput: Float = 0f
 
+    @Volatile
+    var refuelHoldInput: Boolean = false
+
     private var cabLookYaw = 0f
     private var cabLookPitch = 0f
 
@@ -191,6 +194,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         hornInput = false
         walkForwardInput = 0f
         walkStrafeLeftInput = 0f
+        refuelHoldInput = false
 
         val renderer = TruckGLRenderer(
             truckSpec = truck,
@@ -229,6 +233,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 if (_isPaused.value) continue
 
                 val gfx = _graphicsSettings.value
+                engine.setRefuelingHeld(refuelHoldInput)
                 val nextState = engine.step(
                     dtRaw = dt,
                     steerTargetNorm = steerTargetNorm,
@@ -240,7 +245,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     walkStrafeLeftInput = walkStrafeLeftInput,
                     walkerCameraYawDeg = cabLookYaw,
                     controls = _controlSettings.value,
-                    dynamicWeatherEnabled = gfx.dynamicWeatherEnabled,
+                    dynamicWeatherEnabled = true,
                     callbacks = audioEngine
                 )
 
@@ -267,6 +272,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     nextState.walkPhase != prevUi.walkPhase ||
                     nextState.sleepPhase != prevUi.sleepPhase ||
                     nextState.nearGasStation != prevUi.nearGasStation ||
+                    nextState.fuelHoseState != prevUi.fuelHoseState ||
+                    nextState.nearFuelPump != prevUi.nearFuelPump ||
+                    nextState.nearFuelTank != prevUi.nearFuelTank ||
+                    nextState.refuelCostMxn != prevUi.refuelCostMxn ||
                     nextState.lowAirWarning != prevUi.lowAirWarning ||
                     nextState.springBrakeLocked != prevUi.springBrakeLocked ||
                     nextState.deliveryCompleted != prevUi.deliveryCompleted
@@ -338,6 +347,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             brakeInput = 0f
             walkForwardInput = 0f
             walkStrafeLeftInput = 0f
+            refuelHoldInput = false
             audioEngine.setPaused(true)
             _activeRenderer.value?.isPaused = true
             musicRepo.pauseForGamePause()
@@ -424,10 +434,28 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         if (ok) {
             walkForwardInput = 0f
             walkStrafeLeftInput = 0f
+            refuelHoldInput = false
             cabLookYaw = 0f
             cabLookPitch = 0f
         }
         return ok
+    }
+
+    fun grabFuelHose() {
+        physicsEngine?.grabFuelHose(audioEngine)
+    }
+
+    fun hangFuelHose() {
+        refuelHoldInput = false
+        physicsEngine?.hangFuelHose(audioEngine)
+    }
+
+    fun jumpToFuelPump() {
+        val ok = physicsEngine?.jumpToFuelPump() ?: false
+        if (ok) {
+            cabLookYaw = -85f
+            cabLookPitch = -6f
+        }
     }
 
     fun jumpToInspectZone(offsetLeft: Float, offsetForward: Float, yawDeg: Float, report: String) {

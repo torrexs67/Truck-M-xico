@@ -2,12 +2,24 @@ package com.example.data
 
 import androidx.compose.ui.graphics.Color
 
+enum class TruckOrigin(val label: String) {
+    AMERICAN("EE. UU."),
+    EUROPEAN("Europa")
+}
+
 enum class TruckModelId {
     KENVORT_W900L,
     PETERBILD_389,
     FREIGHLINER_CASCADIA,
     INTERNACIONAL_LONESTAR,
-    MACKO_ANTHEM
+    MACKO_ANTHEM,
+    VOLVOX_VNL_860,
+    WESTERNO_STAR_57X,
+    SCANYO_S770,
+    VOLVOX_FH16,
+    MERCEDEZ_ACTROS,
+    MANO_TGX,
+    DAFO_XG_PLUS
 }
 
 data class AmericanTruckSpec(
@@ -22,7 +34,8 @@ data class AmericanTruckSpec(
     val chassisMassKg: Float,
     val fuelCapacityLiters: Float,
     val maxSpeedKmh: Float,
-    val hoodStyle: HoodStyle
+    val hoodStyle: HoodStyle,
+    val origin: TruckOrigin = TruckOrigin.AMERICAN
 )
 
 enum class HoodStyle {
@@ -30,7 +43,14 @@ enum class HoodStyle {
     LONG_NOSE_389,
     AERO_SLOPED,
     RETRO_LONESTAR,
-    CHISELED_MACKO
+    CHISELED_MACKO,
+    AERO_VOLVOX_US,
+    MUSCLE_WESTERNO,
+    EURO_COE_SCANYO,
+    EURO_COE_FH16,
+    EURO_COE_ACTROS,
+    EURO_COE_MANO,
+    EURO_COE_DAFO
 }
 
 enum class TrailerType(
@@ -289,6 +309,109 @@ object TruckCatalog {
             fuelCapacityLiters = 1150f,
             maxSpeedKmh = 112f,
             hoodStyle = HoodStyle.CHISELED_MACKO
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.VOLVOX_VNL_860,
+            name = "Volvox VNL 860",
+            nickname = "Confort Transcontinental",
+            description = "Trompa inclinada ultra aerodinámica, cabina silenciosa y gran eficiencia en rutas largas del Bajío y norte.",
+            horsePower = 500,
+            torqueLbFt = 1850,
+            gearCount = 12,
+            sleeperLengthInches = 77,
+            chassisMassKg = 8450f,
+            fuelCapacityLiters = 1135f,
+            maxSpeedKmh = 124f,
+            hoodStyle = HoodStyle.AERO_VOLVOX_US
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.WESTERNO_STAR_57X,
+            name = "Westerno Star 57X",
+            nickname = "Trueno Cromado",
+            description = "Tractocamión americano moderno de parrilla robusta, gran estabilidad lateral y respuesta deportiva en autopista.",
+            horsePower = 605,
+            torqueLbFt = 2050,
+            gearCount = 18,
+            sleeperLengthInches = 72,
+            chassisMassKg = 8900f,
+            fuelCapacityLiters = 1080f,
+            maxSpeedKmh = 136f,
+            hoodStyle = HoodStyle.MUSCLE_WESTERNO
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.SCANYO_S770,
+            name = "Scanyo S770 V8",
+            nickname = "Rey Europeo V8",
+            description = "Cabina frontal europea (chato) con motor V8 de 770 HP, parrilla oscura escalonada y enorme visibilidad.",
+            horsePower = 770,
+            torqueLbFt = 2730,
+            gearCount = 14,
+            sleeperLengthInches = 62,
+            chassisMassKg = 8600f,
+            fuelCapacityLiters = 1200f,
+            maxSpeedKmh = 138f,
+            hoodStyle = HoodStyle.EURO_COE_SCANYO,
+            origin = TruckOrigin.EUROPEAN
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.VOLVOX_FH16,
+            name = "Volvox FH16 750",
+            nickname = "Titan Nórdico",
+            description = "Chato europeo sueco de cabina Globetrotter XL, faros LED en forma de martillo y fuerza descomunal en subidas.",
+            horsePower = 750,
+            torqueLbFt = 2620,
+            gearCount = 14,
+            sleeperLengthInches = 60,
+            chassisMassKg = 8550f,
+            fuelCapacityLiters = 1180f,
+            maxSpeedKmh = 134f,
+            hoodStyle = HoodStyle.EURO_COE_FH16,
+            origin = TruckOrigin.EUROPEAN
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.MERCEDEZ_ACTROS,
+            name = "Mercedez Actros L",
+            nickname = "Elegancia Alemana",
+            description = "Cabina europea GigaSpace de líneas limpias, parrilla ancha con barra central cromada y frenado electrónico suave.",
+            horsePower = 625,
+            torqueLbFt = 2210,
+            gearCount = 12,
+            sleeperLengthInches = 60,
+            chassisMassKg = 8350f,
+            fuelCapacityLiters = 1100f,
+            maxSpeedKmh = 128f,
+            hoodStyle = HoodStyle.EURO_COE_ACTROS,
+            origin = TruckOrigin.EUROPEAN
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.MANO_TGX,
+            name = "Mano TGX 18.640",
+            nickname = "León de Carretera",
+            description = "Cabina frontal alemana ágil con visera deportiva y gran equilibrio para carreteras federales estrechas como la 110.",
+            horsePower = 640,
+            torqueLbFt = 2210,
+            gearCount = 14,
+            sleeperLengthInches = 58,
+            chassisMassKg = 8280f,
+            fuelCapacityLiters = 1060f,
+            maxSpeedKmh = 130f,
+            hoodStyle = HoodStyle.EURO_COE_MANO,
+            origin = TruckOrigin.EUROPEAN
+        ),
+        AmericanTruckSpec(
+            id = TruckModelId.DAFO_XG_PLUS,
+            name = "Dafo XG+ 530",
+            nickname = "Flecha Holandesa",
+            description = "Cabina extendida de última generación con parabrisas panorámico, faldones integrales y consumo mínimo de diésel.",
+            horsePower = 530,
+            torqueLbFt = 1990,
+            gearCount = 12,
+            sleeperLengthInches = 64,
+            chassisMassKg = 8150f,
+            fuelCapacityLiters = 1160f,
+            maxSpeedKmh = 126f,
+            hoodStyle = HoodStyle.EURO_COE_DAFO,
+            origin = TruckOrigin.EUROPEAN
         )
     )
 
@@ -443,6 +566,106 @@ object TruckCatalog {
             startMapY = 0.36f,
             endMapX = 0.57f,
             endMapY = 0.27f
+        ),
+        MexicoRoute(
+            id = "mx_110_salamanca",
+            highwayCode = "CARR. 110",
+            originCity = "La Piedad",
+            destinationCity = "Salamanca",
+            routeTitle = "Carretera 110 a Salamanca",
+            description = "Tramo federal real pasando por Abasolo, campos agrícolas del Bajío y la zona petrolera hacia Salamanca (92 km).",
+            realWorldKm = 92,
+            simulatedLengthMeters = 92_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Fácil",
+            maxGradePercent = 4,
+            tollBoothCount = 2,
+            basePayoutMxn = 24800,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.43f,
+            startMapY = 0.65f,
+            endMapX = 0.48f,
+            endMapY = 0.61f
+        ),
+        MexicoRoute(
+            id = "mx_110_irapuato",
+            highwayCode = "CARR. 110 / 45",
+            originCity = "Irapuato",
+            destinationCity = "Salamanca",
+            routeTitle = "Corredor Corto a Salamanca",
+            description = "Viaje regional rápido por el corazón de Guanajuato ideal para probar camiones nuevos y recargas de diésel (28 km).",
+            realWorldKm = 28,
+            simulatedLengthMeters = 28_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Rápida",
+            maxGradePercent = 3,
+            tollBoothCount = 1,
+            basePayoutMxn = 13500,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.46f,
+            startMapY = 0.61f,
+            endMapX = 0.49f,
+            endMapY = 0.62f
+        ),
+        MexicoRoute(
+            id = "mx_45d_bajio",
+            highwayCode = "CARR. 45D",
+            originCity = "Celaya",
+            destinationCity = "León",
+            routeTitle = "Autopista Industrial del Bajío",
+            description = "Corredor logístico entre Celaya, Salamanca, Irapuato, Silao y León con abundante tráfico comercial (125 km).",
+            realWorldKm = 125,
+            simulatedLengthMeters = 125_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Media",
+            maxGradePercent = 5,
+            tollBoothCount = 3,
+            basePayoutMxn = 31200,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.50f,
+            startMapY = 0.62f,
+            endMapX = 0.43f,
+            endMapY = 0.57f
+        ),
+        MexicoRoute(
+            id = "mx_57_matehuala",
+            highwayCode = "CARR. 57",
+            originCity = "San Luis Potosí",
+            destinationCity = "Matehuala",
+            routeTitle = "Rectas del Altiplano Potosino",
+            description = "Tramo semidesértico veloz de 192 km con vientos cruzados, paradores diesel y largos rebases en carretera federal.",
+            realWorldKm = 192,
+            simulatedLengthMeters = 192_000f,
+            biome = MexicoBiome.DESIERTO_SONORA,
+            difficultyLabel = "Media",
+            maxGradePercent = 5,
+            tollBoothCount = 2,
+            basePayoutMxn = 37400,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.49f,
+            startMapY = 0.52f,
+            endMapX = 0.51f,
+            endMapY = 0.42f
+        ),
+        MexicoRoute(
+            id = "mx_15d_gdl_tepic",
+            highwayCode = "CARR. 15D",
+            originCity = "Guadalajara",
+            destinationCity = "Tepic",
+            routeTitle = "Plan de Barrancas",
+            description = "Curvas intensas, túneles y puentes monumentales desde Tequila hasta la sierra de Nayarit (215 km).",
+            realWorldKm = 215,
+            simulatedLengthMeters = 215_000f,
+            biome = MexicoBiome.SIERRA_MADRE,
+            difficultyLabel = "Difícil",
+            maxGradePercent = 9,
+            tollBoothCount = 4,
+            basePayoutMxn = 46800,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.37f,
+            startMapY = 0.62f,
+            endMapX = 0.32f,
+            endMapY = 0.56f
         )
     )
 

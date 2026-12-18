@@ -38,6 +38,12 @@ enum class WalkPhase {
     CLOSING_DOOR_ENTER
 }
 
+enum class FuelHoseState {
+    HOLSTERED,
+    HOLDING_NOZZLE,
+    REFUELING
+}
+
 data class TruckSimulationState(
     val distanceMeters: Float = 0f,
     val totalRouteMeters: Float = 425_000f,
@@ -95,6 +101,7 @@ data class TruckSimulationState(
     val pitchRad: Float = 0f,
     val trailerPitchRad: Float = 0f,
     val rollRad: Float = 0f,
+    val trailerRollRad: Float = 0f,
     val lateralOffset: Float = 3.2f,
     val isOffRoad: Boolean = false,
     val roadSlopeRad: Float = 0f,
@@ -106,7 +113,15 @@ data class TruckSimulationState(
     val timeOfDay: Float = 0.35f,
     val deliveryCompleted: Boolean = false,
     val collisionBumpTimer: Float = 0f,
-    val odometerMeters: Float = 0f
+    val odometerMeters: Float = 0f,
+    val fuelHoseState: FuelHoseState = FuelHoseState.HOLSTERED,
+    val nearFuelPump: Boolean = false,
+    val nearFuelTank: Boolean = false,
+    val refuelCostMxn: Int = 0,
+    val hasPumpAnchor: Boolean = false,
+    val pumpAnchorX: Float = 0f,
+    val pumpAnchorY: Float = 0f,
+    val pumpAnchorZ: Float = 0f
 ) {
     val progressFraction: Float
         get() = (distanceMeters / totalRouteMeters.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -127,6 +142,7 @@ interface TruckAudioCallbacks {
     fun onEngineStop()
     fun onDoorOpenClose(opening: Boolean)
     fun onFootstep()
+    fun onRefuelFlow(active: Boolean)
 }
 
 class TruckPhysicsEngine(
@@ -152,6 +168,8 @@ class TruckPhysicsEngine(
     private var walkPhaseTimer = 0f
     private var crankTimer = 0f
     private var footstepAccum = 0f
+    private var refuelHoldActive = false
+    private var refuelLitersSession = 0f
     private val carSampleScratch = MutableRoadSample()
     private val frontAxleScratch = MutableRoadSample()
     private val rearAxleScratch = MutableRoadSample()
@@ -330,14 +348,46 @@ class TruckPhysicsEngine(
     fun startEnterTruck(callbacks: TruckAudioCallbacks?): Boolean {
         if (state.walkPhase != WalkPhase.WALKING_INSPECT) return false
         walkPhaseTimer = 0f
+        refuelHoldActive = false
+        callbacks?.onRefuelFlow(false)
         state = state.copy(
             walkPhase = WalkPhase.OPENING_DOOR_ENTER,
             walkProgress = 0f,
             doorOpenAngleDeg = 0f,
+            fuelHoseState = FuelHoseState.HOLSTERED,
             inspectionReport = "Abriendo puerta para subir..."
         )
         callbacks?.onDoorOpenClose(opening = true)
         return true
+    }
+
+    fun grabFuelHose(callbacks: TruckAudioCallbacks?): Boolean {
+        if (state.walkPhase != WalkPhase.WALKING_INSPECT || !state.nearFuelPump) return false
+        refuelHoldActive = false
+        refuelLitersSession = 0f
+        state = state.copy(
+            fuelHoseState = FuelHoseState.HOLDING_NOZZLE,
+            refuelCostMxn = 0,
+            inspectionReport = "Manguera lista • Camina al tanque del tráiler"
+        )
+        callbacks?.onGearShift()
+        return true
+    }
+
+    fun hangFuelHose(callbacks: TruckAudioCallbacks?): Boolean {
+        if (state.fuelHoseState == FuelHoseState.HOLSTERED) return false
+        refuelHoldActive = false
+        callbacks?.onRefuelFlow(false)
+        state = state.copy(
+            fuelHoseState = FuelHoseState.HOLSTERED,
+            inspectionReport = "Manguera colgada en la bomba"
+        )
+        callbacks?.onGearShift()
+        return true
+    }
+
+    fun setRefuelingHeld(held: Boolean) {
+        refuelHoldActive = held
     }
 
     fun jumpToInspectZone(offsetLeft: Float, offsetForward: Float, yawDeg: Float, report: String) {
@@ -348,6 +398,27 @@ class TruckPhysicsEngine(
             walkerYawDeg = yawDeg,
             inspectionReport = report
         )
+    }
+
+    fun jumpToFuelPump(): Boolean {
+        if (state.walkPhase != WalkPhase.WALKING_INSPECT || !state.hasPumpAnchor) return false
+        val dx = state.pumpAnchorX - state.worldX
+        val dz = state.pumpAnchorZ - state.worldZ
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        // Project world delta onto truck axes (+Left = (cosH, -sinH), +Fwd = (sinH, cosH))
+        val pumpLeft = dx * cosH - dz * sinH
+        val pumpFwd = dx * sinH + dz * cosH
+        // Stand slightly closer toward the road facing the pump island
+        val standLeft = (pumpLeft - 1.6f).coerceIn(-19.5f, 19.5f)
+        val standFwd = pumpFwd.coerceIn(-16.0f, 11.5f)
+        state = state.copy(
+            walkerOffsetLeft = standLeft,
+            walkerOffsetForward = standFwd,
+            walkerYawDeg = -85f,
+            inspectionReport = "En la bomba de diésel • Agarra la manguera"
+        )
+        return true
     }
 
     fun inspectAndServiceTruck(callbacks: TruckAudioCallbacks?) {
@@ -662,7 +733,7 @@ class TruckPhysicsEngine(
         var damagePct = s.damagePercent
         val traffic = roadWorld.traffic
 
-        // 6a. Pairwise AI-to-AI solid collision detection & physical separation (zero ghosting!)
+        // 6a. Pairwise AI-to-AI solid collision detection & mass-weighted physical separation
         for (i in traffic.indices) {
             val a = traffic[i]
             if (abs(a.s - updatedSample.s) > 360f) continue
@@ -672,11 +743,15 @@ class TruckPhysicsEngine(
                 val ds = b.s - a.s
                 val dLat = b.laneOffset - a.laneOffset
                 if (abs(ds) < minLen && abs(dLat) < 2.35f) {
-                    // Push cars physically apart along road axis so they never overlap/ghost
+                    val mA = vehicleMassRatio(a.type)
+                    val mB = vehicleMassRatio(b.type)
+                    val invSum = 1f / (mA + mB)
+                    val shareA = mB * invSum
+                    val shareB = mA * invSum
                     val overlapS = minLen - abs(ds)
                     val pushSign = if (ds >= 0f) 1f else -1f
-                    a.s = (a.s - pushSign * overlapS * 0.5f).coerceIn(20f, roadWorld.totalLength - 20f)
-                    b.s = (b.s + pushSign * overlapS * 0.5f).coerceIn(20f, roadWorld.totalLength - 20f)
+                    a.s = (a.s - pushSign * overlapS * shareA).coerceIn(20f, roadWorld.totalLength - 20f)
+                    b.s = (b.s + pushSign * overlapS * shareB).coerceIn(20f, roadWorld.totalLength - 20f)
 
                     if (!a.hasCrashed || !b.hasCrashed) {
                         val relDist = abs(a.s - updatedSample.s)
@@ -684,8 +759,9 @@ class TruckPhysicsEngine(
                         b.hasCrashed = true
                         a.crashPulloverTimer = 14f
                         b.crashPulloverTimer = 14f
-                        a.speedMs *= 0.35f
-                        b.speedMs *= 0.35f
+                        val momSpeed = (a.speedMs * mA + b.speedMs * mB) * invSum
+                        a.speedMs = (a.speedMs * 0.35f + momSpeed * 0.65f) * 0.55f
+                        b.speedMs = (b.speedMs * 0.35f + momSpeed * 0.65f) * 0.55f
                         a.targetLaneOffset = if (a.isOncoming) -5.8f else 5.8f
                         b.targetLaneOffset = if (b.isOncoming) -5.8f else 5.8f
                         if (relDist < 120f) {
@@ -693,7 +769,7 @@ class TruckPhysicsEngine(
                             callbacks?.onAiHorn(a.type, relDist)
                         }
                     } else {
-                        val avg = (a.speedMs + b.speedMs) * 0.5f
+                        val avg = (a.speedMs * mA + b.speedMs * mB) * invSum
                         a.speedMs = avg
                         b.speedMs = avg
                     }
@@ -751,7 +827,9 @@ class TruckPhysicsEngine(
                 TrafficVehicleType.COACH_BUS -> (1f - sin(carSampleScratch.slopeRad) * 2.4f).coerceIn(0.65f, 1.12f)
                 else -> (1f - sin(carSampleScratch.slopeRad) * 1.0f).coerceIn(0.85f, 1.10f)
             }
-            var targetSpeed = car.desiredSpeedMs * gradeFactor
+            // Realistic curve speed braking so traffic leans naturally through Sierra curves
+            val curvFactor = (1f - abs(carSampleScratch.curvature) * 78f).coerceIn(0.56f, 1.0f)
+            var targetSpeed = car.desiredSpeedMs * gradeFactor * curvFactor
             car.isBraking = false
             car.blinkerLeft = false
             car.blinkerRight = false
@@ -914,6 +992,7 @@ class TruckPhysicsEngine(
                 anyTrafficBlinker = true
             }
 
+            val prevCarSpeed = car.speedMs
             val accelRate = if (car.isBraking) 16f else 6.0f
             car.speedMs = moveToward(car.speedMs, targetSpeed, accelRate * dt)
 
@@ -945,6 +1024,16 @@ class TruckPhysicsEngine(
                 car.headingRad = lerpAngle(car.headingRad, normalizeAngle(neutralYaw), min(1f, dt * 5f))
             }
 
+            // Realistic traffic suspension dynamics: dive on braking, squat on accel, lean on curves/lane changes
+            val carAccel = (car.speedMs - prevCarSpeed) / dt
+            val carSlopePitch = if (car.isOncoming) carSampleScratch.slopeRad else -carSampleScratch.slopeRad
+            val targetCarPitch = carSlopePitch - (carAccel * 0.0085f).coerceIn(-0.045f, 0.045f)
+            val latForce = (carSampleScratch.curvature * car.speedMs * car.speedMs * 0.065f) + (latVel * car.speedMs * 0.0032f)
+            val targetCarRoll = latForce.coerceIn(-0.075f, 0.075f)
+            car.pitchRad += (targetCarPitch - car.pitchRad) * min(1f, dt * 8f)
+            car.rollRad += (targetCarRoll - car.rollRad) * min(1f, dt * 6.5f)
+            car.wheelSpinRad += (car.speedMs / 0.40f) * dt
+
             // SOLID AI-to-Player Collision Resolution against BOTH Tractor AND full 12m Trailer (ZERO pass-through!)
             val carHalfLen = vehicleCollisionLength(car.type) * 0.5f
             val carHalfWid = if (car.type == TrafficVehicleType.SEDAN) 0.98f else 1.22f
@@ -973,27 +1062,29 @@ class TruckPhysicsEngine(
             val hitMtv = hitTractor ?: hitTrailer
             if (hitMtv != null) {
                 val (pushX, pushZ) = hitMtv
-                // Convert world MTV push back onto spline (s, laneOffset) so the car NEVER penetrates!
+                // Convert world MTV push back onto spline (s, laneOffset) using mass-weighted collision impulses!
                 val cfX = sin(carSampleScratch.headingRad)
                 val cfZ = cos(carSampleScratch.headingRad)
                 val pushS = pushX * cfX + pushZ * cfZ
                 val pushLat = pushX * crx + pushZ * crz
-                car.s = (car.s + pushS).coerceIn(20f, roadWorld.totalLength - 20f)
-                car.laneOffset = (car.laneOffset + pushLat).coerceIn(-9.5f, 9.5f)
-                // Also nudge player slightly away laterally for physical weight feel
-                nextX -= pushX * 0.14f
-                nextZ -= pushZ * 0.14f
+                val carMass = vehicleMassRatio(car.type)
+                val playerMass = 12.0f
+                val carShare = playerMass / (playerMass + carMass)
+                val playerShare = carMass / (playerMass + carMass)
+                car.s = (car.s + pushS * carShare).coerceIn(20f, roadWorld.totalLength - 20f)
+                car.laneOffset = (car.laneOffset + pushLat * carShare).coerceIn(-9.5f, 9.5f)
+                nextX -= pushX * playerShare * 0.65f
+                nextZ -= pushZ * playerShare * 0.65f
 
                 val relSpeed = abs(nextSpeedMs - car.speedMs)
                 if (abs(pushS) >= abs(pushLat)) {
-                    // Longitudinal bumper impact — clamp speeds so neither tunnels through the other
-                    if (pushS > 0f && car.speedMs < nextSpeedMs) car.speedMs = max(nextSpeedMs * 0.9f, 0f)
-                    if (pushS < 0f && car.speedMs > nextSpeedMs) car.speedMs = min(nextSpeedMs * 0.9f, 0f)
-                    nextSpeedMs *= if (relSpeed > 4f) 0.52f else 0.85f
+                    if (pushS > 0f && car.speedMs < nextSpeedMs) car.speedMs = max(nextSpeedMs * 0.92f, 0f)
+                    if (pushS < 0f && car.speedMs > nextSpeedMs) car.speedMs = min(nextSpeedMs * 0.92f, 0f)
+                    nextSpeedMs *= if (relSpeed > 4f) (1f - 0.50f * playerShare).coerceIn(0.45f, 0.92f) else 0.90f
                 } else {
-                    // Side swipe — deflect car to shoulder
                     car.targetLaneOffset = if (pushLat >= 0f) 5.8f else -5.8f
-                    car.speedMs *= 0.65f
+                    car.speedMs *= 0.62f
+                    car.rollRad += (if (pushLat >= 0f) 0.08f else -0.08f)
                 }
 
                 if (bumpTimer <= 0.05f && relSpeed > 2.2f) {
@@ -1010,19 +1101,37 @@ class TruckPhysicsEngine(
             }
         }
 
-        // 7. Cab suspension pitch/roll (negative X-rotation pitches nose UP on uphill slopes!)
+        // 7. Realistic Independent Tractor & Trailer Suspension Tilt (roll + pitch + fifth-wheel sway!)
         val accelMs2 = (nextSpeedMs - speedMs) / dt
+        val yawVel = yawDelta / dt
         roadWorld.sampleInto((updatedSample.s + 2.4f).coerceAtMost(roadWorld.totalLength - 0.1f), frontAxleScratch)
         roadWorld.sampleInto((updatedSample.s - 2.8f).coerceAtLeast(0f), rearAxleScratch)
         val tractorRoadSlope = atan2(frontAxleScratch.y - rearAxleScratch.y, 5.2f) * headingAlign
-        val targetPitch = (-accelMs2 * 0.010f).coerceIn(-0.040f, 0.040f) - tractorRoadSlope
-        val targetRoll = (-newSteer * (nextSpeedMs / 26f) * 0.055f).coerceIn(-0.06f, 0.06f)
+        val targetPitch = (-accelMs2 * 0.013f).coerceIn(-0.052f, 0.052f) - tractorRoadSlope
+        val shoulderTilt = if (offRoad) (if (clampedLat >= 0f) 0.032f else -0.032f) else 0f
+        val cornerRoll = (-nextSpeedMs * yawVel * 0.052f) + (-newSteer * (nextSpeedMs / 24f) * 0.062f)
+        val targetRoll = (cornerRoll + shoulderTilt).coerceIn(-0.115f, 0.115f)
         val pitchRad = s.pitchRad + (targetPitch - s.pitchRad) * min(1f, dt * 10f)
-        val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * 7f)
+        val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * 6.5f)
 
         val hitchWorldY = groundY + 2.5f * sin(pitchRad)
-        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f)
-        val trailerPitchRad = s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 12f)
+        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f) - (accelMs2 * 0.005f).coerceIn(-0.024f, 0.024f)
+        val trailerPitchRad = s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 10f)
+
+        // Independent Trailer Body Roll based on trailer angular velocity, cargo CoG & fifth-wheel lag
+        val cargoRollMult = when (trailerType) {
+            TrailerType.TANKER, TrailerType.REEFER -> 1.38f
+            TrailerType.DRY_VAN -> 1.18f
+            TrailerType.FLATBED, TrailerType.LOWBOY -> 0.88f
+        }
+        val trailerYawRate = normalizeAngle(trailerHeading - s.trailerHeadingRad) / dt
+        val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 22f) * 0.08f
+        val trailerShoulderTilt = if (abs(rearLat) > 7.6f) (if (rearLat >= 0f) 0.042f else -0.042f) else 0f
+        val targetTrailerRoll = (
+            ((-nextSpeedMs * trailerYawRate * 0.062f) + fifthWheelSway) * cargoRollMult +
+                rollRad * 0.34f + trailerShoulderTilt
+        ).coerceIn(-0.155f, 0.155f)
+        val trailerRollRad = s.trailerRollRad + (targetTrailerRoll - s.trailerRollRad) * min(1f, dt * 4.6f)
 
         val (targetShiftPitch, targetShiftRoll) = shifterAnglesForGear(gear)
         val shifterPitch = s.shifterPitchDeg + (targetShiftPitch - s.shifterPitchDeg) * min(1f, dt * 15f)
@@ -1058,18 +1167,14 @@ class TruckPhysicsEngine(
         }
 
         val fuelUsed = if (engineRunningNow) (0.0010f + effThrottle * 0.0072f) * dt else 0f
-        val nearGas = roadWorld.isNearGasStation(updatedSample.s)
-        var nextFuel = (s.fuelPercent - fuelUsed).coerceAtLeast(0f)
+        val pumpAnchor = roadWorld.gasStationAnchorNear(updatedSample.s, maxDistMeters = 85f)
+        val nearGas = pumpAnchor != null
+        val nextFuel = (s.fuelPercent - fuelUsed).coerceAtLeast(0f)
         if (nextFuel <= 0.05f && engineRunningNow) {
             engineRunningNow = false
             callbacks?.onEngineStop()
         }
-        if (nearGas && absSpeed < 1.5f && nextFuel < 99.5f) {
-            nextFuel = (nextFuel + 16f * dt).coerceAtMost(100f)
-            if (nextFuel >= 99.8f && s.fuelPercent < 99.8f) {
-                callbacks?.onRefuelComplete()
-            }
-        }
+        // Manual refueling ONLY: players exit the cab, grab the hose at the pump, and hold to fill their tank!
 
         val nightFactor = if (tod > 0.72f || tod < 0.16f) 1.35f else 1.0f
         val fatigueRate = (0.055f + (absSpeed / 30f) * 0.11f) * nightFactor
@@ -1125,6 +1230,7 @@ class TruckPhysicsEngine(
             pitchRad = pitchRad,
             trailerPitchRad = trailerPitchRad,
             rollRad = rollRad,
+            trailerRollRad = trailerRollRad,
             lateralOffset = clampedLat,
             isOffRoad = offRoad,
             roadSlopeRad = effectiveSlope,
@@ -1135,7 +1241,11 @@ class TruckPhysicsEngine(
             timeOfDay = tod,
             deliveryCompleted = delivered,
             collisionBumpTimer = bumpTimer,
-            odometerMeters = s.odometerMeters + abs(nextSpeedMs) * dt
+            odometerMeters = s.odometerMeters + abs(nextSpeedMs) * dt,
+            hasPumpAnchor = pumpAnchor != null,
+            pumpAnchorX = pumpAnchor?.first ?: 0f,
+            pumpAnchorY = pumpAnchor?.second ?: 0f,
+            pumpAnchorZ = pumpAnchor?.third ?: 0f
         )
         return state
     }
@@ -1197,8 +1307,10 @@ class TruckPhysicsEngine(
                 val walkSpeed = 3.6f
                 val dLeft = (lookFwdX * walkForwardInput + strafeLeftX * walkStrafeLeftInput) * walkSpeed * dt
                 val dFwd = (lookFwdZ * walkForwardInput + strafeLeftZ * walkStrafeLeftInput) * walkSpeed * dt
-                var candLeft = (offLeft + dLeft).coerceIn(-6.5f, 6.5f)
-                var candFwd = (offFwd + dFwd).coerceIn(-15.5f, 5.5f)
+                val maxLatWalk = if (s.nearGasStation) 20f else 6.8f
+                val maxFwdWalk = if (s.nearGasStation) 12f else 5.5f
+                var candLeft = (offLeft + dLeft).coerceIn(-maxLatWalk, maxLatWalk)
+                var candFwd = (offFwd + dFwd).coerceIn(-16.5f, maxFwdWalk)
 
                 // Keep walker outside the truck & trailer hitbox!
                 if (abs(candLeft) < 1.55f && candFwd in -14.2f..3.4f) {
@@ -1263,6 +1375,48 @@ class TruckPhysicsEngine(
             WalkPhase.INSIDE_CAB -> Unit
         }
 
+        // Manual Diesel Refueling distance checks & pouring logic
+        val pumpAnchor = roadWorld.gasStationAnchorNear(s.distanceMeters, maxDistMeters = 85f)
+        val sinH = sin(s.truckHeadingRad)
+        val cosH = cos(s.truckHeadingRad)
+        val walkerWX = s.worldX + cosH * offLeft + sinH * offFwd
+        val walkerWZ = s.worldZ - sinH * offLeft + cosH * offFwd
+        val nearPump = if (pumpAnchor != null && nextPhase == WalkPhase.WALKING_INSPECT) {
+            val dx = walkerWX - pumpAnchor.first
+            val dz = walkerWZ - pumpAnchor.third
+            (dx * dx + dz * dz) <= 4.4f * 4.4f
+        } else false
+        val nearTank = nextPhase == WalkPhase.WALKING_INSPECT &&
+            abs(offLeft) in 1.20f..3.90f && offFwd in -2.10f..1.65f
+
+        var hoseState = s.fuelHoseState
+        var nextFuel = s.fuelPercent
+        var costMxn = s.refuelCostMxn
+        var isFlowing = false
+        if (nextPhase == WalkPhase.WALKING_INSPECT && hoseState != FuelHoseState.HOLSTERED) {
+            if (nearTank && refuelHoldActive && nextFuel < 99.9f) {
+                hoseState = FuelHoseState.REFUELING
+                isFlowing = true
+                val fillPct = 12.5f * dt
+                val actualAdd = min(fillPct, 100f - nextFuel)
+                nextFuel += actualAdd
+                val litersAdded = (actualAdd / 100f) * truckSpec.fuelCapacityLiters
+                refuelLitersSession += litersAdded
+                costMxn = (refuelLitersSession * 24.6f).toInt()
+                report = "Llenando diésel: ${nextFuel.roundToInt()}% • \$$costMxn MXN"
+                if (nextFuel >= 99.9f) {
+                    nextFuel = 100f
+                    isFlowing = false
+                    hoseState = FuelHoseState.HOLDING_NOZZLE
+                    callbacks?.onRefuelComplete()
+                    report = "¡Tanque lleno! Cuelga la manguera"
+                }
+            } else if (hoseState == FuelHoseState.REFUELING) {
+                hoseState = FuelHoseState.HOLDING_NOZZLE
+            }
+        }
+        callbacks?.onRefuelFlow(isFlowing)
+
         val idleTargetRpm = when {
             engineCrankingNow -> 230f
             engineRunningNow -> 680f
@@ -1282,7 +1436,17 @@ class TruckPhysicsEngine(
             engineCranking = engineCrankingNow,
             rpm = rpm,
             speedMs = 0f,
-            speedKmh = 0f
+            speedKmh = 0f,
+            fuelPercent = nextFuel,
+            nearGasStation = pumpAnchor != null,
+            fuelHoseState = hoseState,
+            nearFuelPump = nearPump,
+            nearFuelTank = nearTank,
+            refuelCostMxn = costMxn,
+            hasPumpAnchor = pumpAnchor != null,
+            pumpAnchorX = pumpAnchor?.first ?: 0f,
+            pumpAnchorY = pumpAnchor?.second ?: 0f,
+            pumpAnchorZ = pumpAnchor?.third ?: 0f
         )
         return state
     }
@@ -1371,6 +1535,13 @@ class TruckPhysicsEngine(
         TrafficVehicleType.TRAILER_TRUCK -> 11.8f
     }
 
+    private fun vehicleMassRatio(type: TrafficVehicleType): Float = when (type) {
+        TrafficVehicleType.SEDAN -> 1.0f
+        TrafficVehicleType.PICKUP -> 1.65f
+        TrafficVehicleType.COACH_BUS -> 5.6f
+        TrafficVehicleType.TRAILER_TRUCK -> 9.2f
+    }
+
     /**
      * Computes exact Minimum Translation Vector (pushX, pushZ) in world space to eject an AI car
      * outside the player tractor/trailer oriented box. Returns null if no overlap.
@@ -1445,23 +1616,12 @@ class TruckPhysicsEngine(
         routeProgress: Float,
         clock: Float
     ): Triple<Float, Float, Float> {
-        return when (mode) {
-            WeatherMode.CLEAR_SUNNY -> Triple(0f, 0.0014f, 0.38f)
-            WeatherMode.SUNSET_NIGHT -> Triple(0f, 0.0022f, 0.86f)
-            WeatherMode.RAIN_STORM -> Triple(0.92f, 0.0055f, 0.62f)
-            WeatherMode.MOUNTAIN_FOG -> Triple(0.15f, 0.0115f, 0.48f)
-            WeatherMode.AUTO_DYNAMIC -> {
-                if (!dynamicEnabled) {
-                    Triple(0f, 0.0016f, 0.38f)
-                } else {
-                    val tod = (0.30f + routeProgress * 0.55f + sin(clock * 0.010f) * 0.05f) % 1.0f
-                    val stormWave = sin(clock * 0.04f + routeProgress * 14f)
-                    val rain = ((stormWave - 0.35f) * 1.6f).coerceIn(0f, 0.95f)
-                    val fog = 0.0016f + rain * 0.0045f
-                    Triple(rain, fog, tod)
-                }
-            }
-        }
+        // Automatic dynamic weather cycle (manual weather picker removed per user request)
+        val tod = (0.30f + routeProgress * 0.55f + sin(clock * 0.010f) * 0.05f) % 1.0f
+        val stormWave = sin(clock * 0.036f + routeProgress * 14f)
+        val rain = ((stormWave - 0.30f) * 1.55f).coerceIn(0f, 0.95f)
+        val fog = 0.0016f + rain * 0.0046f + if (tod in 0.14f..0.24f) 0.0018f else 0f
+        return Triple(rain, fog, tod)
     }
 
     private fun computeWheelRpm(absSpeedMs: Float, gear: Int, maxGears: Int): Float {

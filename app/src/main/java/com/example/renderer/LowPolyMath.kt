@@ -463,41 +463,41 @@ class LowPolyBuilder {
                 cx - hxIn, y1, z1, -0.15f, s1 * 0.98f, c1 * 0.98f, 0.12f, 0.13f, 0.15f,
                 cx - hx, yb1, zb1, -0.72f, s1 * 0.69f, c1 * 0.69f, 0.14f, 0.15f, 0.17f
             )
-            // Sidewalls + shiny alloy/chrome rim dish + domed center hub
+            // Sidewalls + shiny alloy/chrome rim dish + domed center hub (verified outward CCW winding!)
             addSmoothQuad(
                 cx + hx, ry0, rz0, 1f, 0f, 0f, 0.16f, 0.17f, 0.19f,
-                cx + hx, yb0, zb0, 0.92f, s0 * 0.38f, c0 * 0.38f, 0.15f, 0.16f, 0.18f,
+                cx + hx, ry1, rz1, 1f, 0f, 0f, 0.16f, 0.17f, 0.19f,
                 cx + hx, yb1, zb1, 0.92f, s1 * 0.38f, c1 * 0.38f, 0.15f, 0.16f, 0.18f,
-                cx + hx, ry1, rz1, 1f, 0f, 0f, 0.16f, 0.17f, 0.19f
+                cx + hx, yb0, zb0, 0.92f, s0 * 0.38f, c0 * 0.38f, 0.15f, 0.16f, 0.18f
             )
             addSmoothQuad(
                 cx + hx - 0.025f, hy0, hz0, 0.96f, s0 * 0.25f, c0 * 0.25f, 0.86f, 0.89f, 0.93f,
-                cx + hx + 0.006f, ry0, rz0, 0.90f, -s0 * 0.43f, -c0 * 0.43f, 0.78f, 0.82f, 0.87f,
+                cx + hx - 0.025f, hy1, hz1, 0.96f, s1 * 0.25f, c1 * 0.25f, 0.86f, 0.89f, 0.93f,
                 cx + hx + 0.006f, ry1, rz1, 0.90f, -s1 * 0.43f, -c1 * 0.43f, 0.78f, 0.82f, 0.87f,
-                cx + hx - 0.025f, hy1, hz1, 0.96f, s1 * 0.25f, c1 * 0.25f, 0.86f, 0.89f, 0.93f
+                cx + hx + 0.006f, ry0, rz0, 0.90f, -s0 * 0.43f, -c0 * 0.43f, 0.78f, 0.82f, 0.87f
             )
             addSmoothTriangle(
                 cx + hx + 0.022f, cy, cz, 1f, 0f, 0f, 0.88f, 0.90f, 0.94f,
-                cx + hx - 0.025f, hy0, hz0, 0.82f, s0 * 0.56f, c0 * 0.56f, 0.74f, 0.78f, 0.84f,
-                cx + hx - 0.025f, hy1, hz1, 0.82f, s1 * 0.56f, c1 * 0.56f, 0.74f, 0.78f, 0.84f
+                cx + hx - 0.025f, hy1, hz1, 0.82f, s1 * 0.56f, c1 * 0.56f, 0.74f, 0.78f, 0.84f,
+                cx + hx - 0.025f, hy0, hz0, 0.82f, s0 * 0.56f, c0 * 0.56f, 0.74f, 0.78f, 0.84f
             )
 
             addSmoothQuad(
                 cx - hx, yb0, zb0, -0.92f, s0 * 0.38f, c0 * 0.38f, 0.15f, 0.16f, 0.18f,
-                cx - hx, ry0, rz0, -1f, 0f, 0f, 0.16f, 0.17f, 0.19f,
+                cx - hx, yb1, zb1, -0.92f, s1 * 0.38f, c1 * 0.38f, 0.15f, 0.16f, 0.18f,
                 cx - hx, ry1, rz1, -1f, 0f, 0f, 0.16f, 0.17f, 0.19f,
-                cx - hx, yb1, zb1, -0.92f, s1 * 0.38f, c1 * 0.38f, 0.15f, 0.16f, 0.18f
+                cx - hx, ry0, rz0, -1f, 0f, 0f, 0.16f, 0.17f, 0.19f
             )
             addSmoothQuad(
                 cx - hx - 0.006f, ry0, rz0, -0.90f, -s0 * 0.43f, -c0 * 0.43f, 0.78f, 0.82f, 0.87f,
-                cx - hx + 0.025f, hy0, hz0, -0.96f, s0 * 0.25f, c0 * 0.25f, 0.86f, 0.89f, 0.93f,
+                cx - hx - 0.006f, ry1, rz1, -0.90f, -s1 * 0.43f, -c1 * 0.43f, 0.78f, 0.82f, 0.87f,
                 cx - hx + 0.025f, hy1, hz1, -0.96f, s1 * 0.25f, c1 * 0.25f, 0.86f, 0.89f, 0.93f,
-                cx - hx - 0.006f, ry1, rz1, -0.90f, -s1 * 0.43f, -c1 * 0.43f, 0.78f, 0.82f, 0.87f
+                cx - hx + 0.025f, hy0, hz0, -0.96f, s0 * 0.25f, c0 * 0.25f, 0.86f, 0.89f, 0.93f
             )
             addSmoothTriangle(
                 cx - hx - 0.022f, cy, cz, -1f, 0f, 0f, 0.88f, 0.90f, 0.94f,
-                cx - hx + 0.025f, hy1, hz1, -0.82f, s1 * 0.56f, c1 * 0.56f, 0.74f, 0.78f, 0.84f,
-                cx - hx + 0.025f, hy0, hz0, -0.82f, s0 * 0.56f, c0 * 0.56f, 0.74f, 0.78f, 0.84f
+                cx - hx + 0.025f, hy0, hz0, -0.82f, s0 * 0.56f, c0 * 0.56f, 0.74f, 0.78f, 0.84f,
+                cx - hx + 0.025f, hy1, hz1, -0.82f, s1 * 0.56f, c1 * 0.56f, 0.74f, 0.78f, 0.84f
             )
         }
     }

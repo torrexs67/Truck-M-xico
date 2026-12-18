@@ -92,7 +92,10 @@ data class TrafficVehicle(
     var crashPulloverTimer: Float = 0f,
     var honkCooldown: Float = 0f,
     var yawJitterRad: Float = 0f,
-    var headingRad: Float = 0f
+    var headingRad: Float = 0f,
+    var pitchRad: Float = 0f,
+    var rollRad: Float = 0f,
+    var wheelSpinRad: Float = 0f
 )
 
 /**
@@ -145,8 +148,32 @@ class MexicoRoadWorld(
     }
 
     fun isNearGasStation(s: Float): Boolean {
-        val puebloMod = s % 6500f
-        return (s in 180f..340f) || (puebloMod in 1180f..1460f)
+        return gasStationAnchorNear(s, maxDistMeters = 90f) != null
+    }
+
+    /**
+     * Returns world (x, y, z) of the nearest diesel pump dispenser within maxDistMeters along the highway.
+     * Matches the exact station generation coordinates in [generateWindowProps] (lat=14.6m on +left side).
+     */
+    fun gasStationAnchorNear(s: Float, maxDistMeters: Float = 90f): Triple<Float, Float, Float>? {
+        var bestDist = maxDistMeters
+        var bestS: Float? = null
+        for (i in gasStationDistances.indices) {
+            val gs = gasStationDistances[i]
+            val d = kotlin.math.abs(gs - s)
+            if (d <= bestDist) {
+                bestDist = d
+                bestS = gs
+            }
+        }
+        val stationS = bestS ?: return null
+        val sample = sampleAtDistance(stationS)
+        val lx = cos(sample.headingRad)
+        val lz = -sin(sample.headingRad)
+        // Station sits at lat=14.6m on side=+1 (+left); diesel pump island sits at local X=-1.8m -> net 12.8m left
+        val pumpX = sample.x + lx * 12.8f
+        val pumpZ = sample.z + lz * 12.8f
+        return Triple(pumpX, sample.y + 1.15f, pumpZ)
     }
 
     fun nextGasStationDistance(currentS: Float): Float {
@@ -316,6 +343,26 @@ class MexicoRoadWorld(
         val firstGrid = ((startS / step).toInt() * step).coerceAtLeast(step)
         val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
 
+        // Spawn official realistic gas stations at their exact anchor coordinates (1:1 with manual refueling pump!)
+        for (i in gasStationDistances.indices) {
+            val gs = gasStationDistances[i]
+            if (gs >= startS && gs < endS) {
+                val gsSample = sampleAtDistance(gs)
+                val glx = cos(gsSample.headingRad)
+                val glz = -sin(gsSample.headingRad)
+                props.add(
+                    SceneryProp(
+                        gsSample.x + glx * 14.6f,
+                        gsSample.y - 0.04f,
+                        gsSample.z + glz * 14.6f,
+                        gsSample.headingRad,
+                        1.0f,
+                        PropKind.GAS_STATION
+                    )
+                )
+            }
+        }
+
         var s = firstGrid
         while (s < endS && s < totalLength - 32f) {
             val sample = sampleAtDistance(s)
@@ -347,35 +394,35 @@ class MexicoRoadWorld(
             // Mexican Pueblo Zone (near start 220..520m and every 6.5 km!)
             val puebloMod = s % 6500f
             val inPueblo = (s in 200f..520f) || (puebloMod in 1200f..1520f)
+            val nearAnyGas = gasStationDistances.any { kotlin.math.abs(it - s) < 26f }
             if (inPueblo) {
                 val side = if (gridIdx % 2 == 0) 1f else -1f
-                if (gridIdx % 4 == 0) {
-                    // Roadside Gasolinera or Pueblo Church
-                    val kind = if ((gridIdx / 4) % 2 == 0) PropKind.GAS_STATION else PropKind.PUEBLO_CHURCH
-                    val lat = if (kind == PropKind.GAS_STATION) 18.5f else 28f
+                if (!nearAnyGas && gridIdx % 4 == 0 && (gridIdx / 4) % 2 != 0) {
                     props.add(
                         SceneryProp(
-                            sample.x + lx * lat * side,
+                            sample.x + lx * 28f * side,
                             sample.y - 0.1f,
-                            sample.z + lz * lat * side,
+                            sample.z + lz * 28f * side,
                             sample.headingRad + (if (side > 0) 0f else PI.toFloat()),
                             1.0f,
-                            kind
+                            PropKind.PUEBLO_CHURCH
                         )
                     )
                 }
-                // Low-poly Mexican colorful houses forming the pueblo
-                val houseLat = 17f + rng.nextFloat() * 16f
-                props.add(
-                    SceneryProp(
-                        sample.x + lx * houseLat * side,
-                        sample.y - 0.1f,
-                        sample.z + lz * houseLat * side,
-                        sample.headingRad + (if (side > 0) 1.57f else -1.57f),
-                        0.90f + rng.nextFloat() * 0.25f,
-                        PropKind.MEXICAN_HOUSE
+                // Keep houses out of the gas station pull-in forecourt!
+                if (!nearAnyGas) {
+                    val houseLat = 18f + rng.nextFloat() * 15f
+                    props.add(
+                        SceneryProp(
+                            sample.x + lx * houseLat * side,
+                            sample.y - 0.1f,
+                            sample.z + lz * houseLat * side,
+                            sample.headingRad + (if (side > 0) 1.57f else -1.57f),
+                            0.90f + rng.nextFloat() * 0.25f,
+                            PropKind.MEXICAN_HOUSE
+                        )
                     )
-                )
+                }
                 val houseLat2 = 19f + rng.nextFloat() * 18f
                 props.add(
                     SceneryProp(
@@ -387,7 +434,7 @@ class MexicoRoadWorld(
                         PropKind.MEXICAN_HOUSE
                     )
                 )
-            } else if (gridIdx % 7 == 0) {
+            } else if (gridIdx % 7 == 0 && !nearAnyGas) {
                 // Scattered rural ranchos & countryside houses
                 val side = if (rng.nextBoolean()) 1f else -1f
                 val lat = 22f + rng.nextFloat() * 24f

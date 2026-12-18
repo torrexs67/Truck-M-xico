@@ -105,7 +105,6 @@ fun BigRigsTopHud(
     onToggleIgnition: () -> Unit,
     onExitTruck: () -> Unit,
     onSleepInCab: () -> Unit,
-    onOpenWeatherPicker: () -> Unit,
     onToggleMusic: () -> Unit,
     onNextMusic: () -> Unit,
     onRefuelAndRepair: () -> Unit,
@@ -280,12 +279,12 @@ fun BigRigsTopHud(
                     ) {
                         Icon(
                             imageVector = Icons.Default.LocalGasStation,
-                            contentDescription = "Gasolinera: llenar diésel y reparar",
+                            contentDescription = "Estación de diésel: baja a cargar manguera",
                             tint = Color(0xFF002013),
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Diésel",
+                            text = "Estación",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -295,35 +294,28 @@ fun BigRigsTopHud(
                 }
             }
 
-            // 3. Top-Right: Camera / Weather / Pause + Corner Expand Button (Radio + Bajar + Motor + Dormir)
+            // 3. Top-Right: Camera / Pause + Corner Expand Button (Radio + Bajar + Motor + Dormir) — Weather is automatic
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = CabSlate.copy(alpha = 0.80f),
                 border = BorderStroke(1.dp, ChromeSilver.copy(alpha = 0.18f))
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Row {
-                        IconButton(onClick = onCycleCamera, modifier = Modifier.testTag("btn_cycle_camera")) {
-                            Icon(Icons.Default.Videocam, contentDescription = "Cámara: ${cameraMode.label}", tint = DieselAmber)
-                        }
-                        IconButton(onClick = onPause, modifier = Modifier.testTag("btn_pause_drive")) {
-                            Icon(Icons.Default.Pause, contentDescription = "Pausar", tint = ChromeSilver)
-                        }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCycleCamera, modifier = Modifier.testTag("btn_cycle_camera")) {
+                        Icon(Icons.Default.Videocam, contentDescription = "Cámara: ${cameraMode.label}", tint = DieselAmber)
                     }
-                    Row {
-                        IconButton(onClick = onOpenWeatherPicker, modifier = Modifier.testTag("btn_weather_menu")) {
-                            Icon(Icons.Default.Cloud, contentDescription = "Clima dinámico", tint = ChromeSilver)
-                        }
-                        IconButton(
-                            onClick = { cornerMenuExpanded = !cornerMenuExpanded },
-                            modifier = Modifier.testTag("btn_corner_cab_actions")
-                        ) {
-                            Icon(
-                                imageVector = if (cornerMenuExpanded) Icons.Default.Close else Icons.Default.MoreVert,
-                                contentDescription = "Radio, Motor y Bajar del Tráiler",
-                                tint = if (cornerMenuExpanded || !sim.engineRunning || musicState.isPlaying) DieselAmber else SkyCyan
-                            )
-                        }
+                    IconButton(onClick = onPause, modifier = Modifier.testTag("btn_pause_drive")) {
+                        Icon(Icons.Default.Pause, contentDescription = "Pausar", tint = ChromeSilver)
+                    }
+                    IconButton(
+                        onClick = { cornerMenuExpanded = !cornerMenuExpanded },
+                        modifier = Modifier.testTag("btn_corner_cab_actions")
+                    ) {
+                        Icon(
+                            imageVector = if (cornerMenuExpanded) Icons.Default.Close else Icons.Default.MoreVert,
+                            contentDescription = "Radio, Motor y Bajar del Tráiler",
+                            tint = if (cornerMenuExpanded || !sim.engineRunning || musicState.isPlaying) DieselAmber else SkyCyan
+                        )
                     }
                 }
             }

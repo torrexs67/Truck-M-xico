@@ -12,8 +12,10 @@ import android.opengl.Matrix
 import com.example.data.AmericanTruckSpec
 import com.example.data.CameraMode
 import com.example.data.GraphicsSettings
+import com.example.data.HoodStyle
 import com.example.data.TrailerType
 import com.example.data.TruckPaintLivery
+import com.example.simulation.FuelHoseState
 import com.example.simulation.MexicoRoadWorld
 import com.example.simulation.MutableRoadSample
 import com.example.simulation.PropKind
@@ -156,11 +158,18 @@ class TruckGLRenderer(
     private lateinit var wiperMesh: MeshData
     private lateinit var brakeLightMesh: MeshData
     private lateinit var blinkerLightMesh: MeshData
+    private lateinit var fuelNozzleMesh: MeshData
     private var propMeshes: Map<PropKind, MeshData> = emptyMap()
     private var trafficMeshes: Map<TrafficVehicleType, List<MeshData>> = emptyMap()
     private var rainBuffer: FloatBuffer? = null
+    private var hoseBuffer: FloatBuffer? = null
     private var sunQuadBuf: FloatBuffer? = null
     private var shadowQuadBuf: FloatBuffer? = null
+    private val isEuroCoe: Boolean = truckSpec.hoodStyle == HoodStyle.EURO_COE_SCANYO ||
+        truckSpec.hoodStyle == HoodStyle.EURO_COE_FH16 ||
+        truckSpec.hoodStyle == HoodStyle.EURO_COE_ACTROS ||
+        truckSpec.hoodStyle == HoodStyle.EURO_COE_MANO ||
+        truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO
 
     private val projMatrix = FloatArray(16)
     private val mirrorProjMatrix = FloatArray(16)
@@ -255,6 +264,7 @@ class TruckGLRenderer(
         wiperMesh = LowPolyMeshBuilder.buildWiperMesh()
         brakeLightMesh = LowPolyMeshBuilder.buildLightQuadMesh(1.0f, 0.10f, 0.08f)
         blinkerLightMesh = LowPolyMeshBuilder.buildLightQuadMesh(1.0f, 0.65f, 0.05f)
+        fuelNozzleMesh = LowPolyMeshBuilder.buildFuelNozzleMesh()
         propMeshes = LowPolyMeshBuilder.buildPropMeshes()
 
         val palette = listOf(
@@ -309,6 +319,9 @@ class TruckGLRenderer(
 
         val rainMax = 160
         rainBuffer = ByteBuffer.allocateDirect(rainMax * 6 * 4)
+            .order(ByteOrder.nativeOrder())
+            .asFloatBuffer()
+        hoseBuffer = ByteBuffer.allocateDirect(17 * 3 * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
     }
@@ -610,11 +623,19 @@ class TruckGLRenderer(
             hitchBackX, hitchBackY, hitchBackZ,
             state.trailerHeadingRad,
             state.trailerPitchRad,
-            state.rollRad * 0.55f
+            state.trailerRollRad
         )
         drawMesh(trailerMesh)
         System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
         drawTrailerWheels(cabParentMatrix, state)
+
+        // Manual Diesel Refueling 3D Catenary Hose & Nozzle
+        if (state.walkPhase == WalkPhase.WALKING_INSPECT &&
+            state.fuelHoseState != FuelHoseState.HOLSTERED &&
+            state.hasPumpAnchor
+        ) {
+            drawFuelHoseAndNozzle(state)
+        }
 
         // 6. Dynamic Rain streaks
         if (rain > 0.08f) {
@@ -695,12 +716,12 @@ class TruckGLRenderer(
         val hitchBackX = state.worldX - sinH * 2.5f * cos(state.pitchRad)
         val hitchBackY = state.worldY + 2.5f * sin(state.pitchRad)
         val hitchBackZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
-        setModelTransform(modelMatrix, hitchBackX, hitchBackY, hitchBackZ, state.trailerHeadingRad, state.trailerPitchRad, state.rollRad * 0.55f)
+        setModelTransform(modelMatrix, hitchBackX, hitchBackY, hitchBackZ, state.trailerHeadingRad, state.trailerPitchRad, state.trailerRollRad)
         drawMesh(trailerMesh)
         System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
         drawTrailerWheels(cabParentMatrix, state)
 
-        // Draw nearby AI vehicles with true velocity heading & slope-aligned pitch
+        // Draw nearby AI vehicles with true velocity heading, suspension pitch & cornering roll
         val traffic = roadWorld.traffic
         for (i in traffic.indices) {
             val car = traffic[i]
@@ -711,7 +732,7 @@ class TruckGLRenderer(
                 val cx = carSampleScratch.x + rx * car.laneOffset
                 val cz = carSampleScratch.z + rz * car.laneOffset
                 val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
-                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, -carSampleScratch.slopeRad)
+                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, car.pitchRad, car.rollRad)
                 drawMesh(mesh)
             }
         }
@@ -1023,7 +1044,7 @@ class TruckGLRenderer(
                 val cx = carSampleScratch.x + rx * car.laneOffset
                 val cz = carSampleScratch.z + rz * car.laneOffset
                 val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
-                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, -carSampleScratch.slopeRad)
+                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, car.pitchRad, car.rollRad)
                 drawMesh(mesh)
 
                 if (car.isBraking || ((car.blinkerLeft || car.blinkerRight) && state.blinkerLit)) {
@@ -1400,9 +1421,10 @@ class TruckGLRenderer(
         val spinDeg = Math.toDegrees(state.wheelRotationRad.toDouble()).toFloat()
         val steerDeg = -state.steeringAngleNorm * 29.8f
 
-        // Steerable front axle
+        // Steerable front axle (aligned under European cabover vs American long-nose fenders)
+        val frontZ = if (isEuroCoe) 1.55f else 2.25f
         for (side in floatArrayOf(-1.10f, 1.10f)) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, 2.25f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, frontZ)
             Matrix.rotateM(childMatrixScratch, 0, steerDeg, 0f, 1f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
@@ -1524,6 +1546,77 @@ class TruckGLRenderer(
         GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, buf)
         GLES20.glDrawArrays(GLES20.GL_LINES, 0, count * 2)
         GLES20.glDisableVertexAttribArray(aLinePosHandle)
+    }
+
+    private fun drawFuelHoseAndNozzle(state: TruckSimulationState) {
+        val hBuf = hoseBuffer ?: return
+        val sx = state.pumpAnchorX
+        val sy = state.pumpAnchorY
+        val sz = state.pumpAnchorZ
+
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        val ex: Float
+        val ey: Float
+        val ez: Float
+        val nozzleYaw: Float
+        val nozzlePitch: Float
+
+        if (state.fuelHoseState == FuelHoseState.REFUELING) {
+            val tankSide = if (state.walkerOffsetLeft >= 0f) 1.24f else -1.24f
+            ex = state.worldX + cosH * tankSide + sinH * 0.08f
+            ey = state.worldY + 0.86f
+            ez = state.worldZ - sinH * tankSide + cosH * 0.08f
+            nozzleYaw = state.truckHeadingRad + (if (tankSide > 0f) -PI.toFloat() * 0.5f else PI.toFloat() * 0.5f)
+            nozzlePitch = -0.35f
+        } else {
+            val lookYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
+            val lookX = sin(lookYaw)
+            val lookZ = cos(lookYaw)
+            val rightX = -cos(lookYaw)
+            val rightZ = sin(lookYaw)
+            ex = camEyeX + lookX * 0.58f + rightX * 0.24f
+            ey = camEyeY - 0.30f
+            ez = camEyeZ + lookZ * 0.58f + rightZ * 0.24f
+            nozzleYaw = lookYaw
+            nozzlePitch = 0.20f
+        }
+
+        // Draw 3D nozzle mesh in world lit shader
+        setModelTransform(modelMatrix, ex, ey, ez, nozzleYaw, nozzlePitch, 0f)
+        drawMesh(fuelNozzleMesh)
+
+        // Draw 16-segment sagging rubber catenary hose
+        val segs = 16
+        val dist = kotlin.math.sqrt((ex - sx) * (ex - sx) + (ez - sz) * (ez - sz))
+        val sag = (0.35f + dist * 0.14f).coerceAtMost(1.85f)
+        val groundFloor = state.worldY + 0.06f
+        hBuf.clear()
+        for (i in 0..segs) {
+            val t = i.toFloat() / segs.toFloat()
+            val px = sx + (ex - sx) * t
+            val pz = sz + (ez - sz) * t
+            val arc = 4f * t * (1f - t)
+            val py = (sy + (ey - sy) * t - arc * sag).coerceAtLeast(groundFloor)
+            hBuf.put(px); hBuf.put(py); hBuf.put(pz)
+        }
+        hBuf.position(0)
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisableVertexAttribArray(aNormalHandle)
+        GLES20.glDisableVertexAttribArray(aColorHandle)
+        GLES20.glUseProgram(lineProgram)
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+        GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, mvpMatrix, 0)
+        GLES20.glUniform4f(uLineColorHandle, 0.09f, 0.10f, 0.12f, 1.0f)
+        GLES20.glLineWidth(8f)
+        GLES20.glEnableVertexAttribArray(aLinePosHandle)
+        GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, hBuf)
+        GLES20.glDrawArrays(GLES20.GL_LINE_STRIP, 0, segs + 1)
+        GLES20.glLineWidth(1f)
+        GLES20.glDisableVertexAttribArray(aLinePosHandle)
+        GLES20.glUseProgram(program)
     }
 
     private fun updateSkyAtmosphere(tod: Float, rain: Float) {

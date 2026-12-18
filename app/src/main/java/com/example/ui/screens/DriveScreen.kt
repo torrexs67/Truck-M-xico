@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -92,6 +93,7 @@ import com.example.data.WeatherMode
 import com.example.renderer.TruckGLRenderer
 import com.example.renderer.TruckGLViewport
 import com.example.simulation.BlinkerState
+import com.example.simulation.FuelHoseState
 import com.example.simulation.MexicoRoadWorld
 import com.example.simulation.MutableRoadSample
 import com.example.simulation.SleepPhase
@@ -152,8 +154,11 @@ fun DriveScreen(
     onInspectService: () -> Unit,
     onJumpInspectZone: (Float, Float, Float, String) -> Unit,
     onSleepInCab: () -> Unit,
-    onRefuelDiesel: () -> Unit,
     onRepairTruck: () -> Unit,
+    onGrabFuelHose: () -> Unit,
+    onHangFuelHose: () -> Unit,
+    onRefuelHoldChanged: (Boolean) -> Unit,
+    onJumpToFuelPump: () -> Unit,
     onResetCabView: () -> Unit,
     onSteerChanged: (Float) -> Unit,
     onThrottleChanged: (Float) -> Unit,
@@ -169,7 +174,6 @@ fun DriveScreen(
     onShiftUp: () -> Unit,
     onSetReverse: () -> Unit,
     onSetNeutral: () -> Unit,
-    onSelectWeather: (WeatherMode) -> Unit,
     onUpdateControls: (ControlSettings) -> Unit,
     onUpdateGraphics: (GraphicsSettings) -> Unit,
     onToggleMusic: () -> Unit,
@@ -178,7 +182,6 @@ fun DriveScreen(
     onOpenQuickSettings: () -> Unit,
     onExitToMenu: () -> Unit
 ) {
-    var showWeatherDialog by remember { mutableStateOf(false) }
     var showFullMap by remember { mutableStateOf(false) }
     var isEditingControls by remember { mutableStateOf(false) }
     var selectedEditTarget by remember { mutableStateOf(EditableHudTarget.STEERING) }
@@ -285,12 +288,12 @@ fun DriveScreen(
                 onToggleIgnition = onToggleIgnition,
                 onExitTruck = onExitTruck,
                 onSleepInCab = onSleepInCab,
-                onOpenWeatherPicker = { showWeatherDialog = true },
                 onToggleMusic = onToggleMusic,
                 onNextMusic = onNextMusic,
                 onRefuelAndRepair = {
-                    onRefuelDiesel()
+                    // Repair quick service; diesel refueling is manual (exit cab -> grab pump hose -> fill tank)
                     onRepairTruck()
+                    onExitTruck()
                 },
                 onPause = { onPauseChanged(true) },
                 modifier = Modifier
@@ -406,6 +409,10 @@ fun DriveScreen(
                 onWalkMoveChanged = onWalkMoveChanged,
                 onInspectService = onInspectService,
                 onJumpInspectZone = onJumpInspectZone,
+                onJumpToFuelPump = onJumpToFuelPump,
+                onGrabFuelHose = onGrabFuelHose,
+                onHangFuelHose = onHangFuelHose,
+                onRefuelHoldChanged = onRefuelHoldChanged,
                 onEnterTruck = onEnterTruck,
                 onToggleIgnition = onToggleIgnition,
                 modifier = Modifier
@@ -691,43 +698,6 @@ fun DriveScreen(
         }
     }
 
-    if (showWeatherDialog) {
-        AlertDialog(
-            onDismissRequest = { showWeatherDialog = false },
-            containerColor = CabSlate,
-            title = { Text("Clima Dinámico", color = ChromeSilver) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    WeatherMode.entries.forEach { w ->
-                        val active = sim.weatherMode == w
-                        Surface(
-                            onClick = {
-                                onSelectWeather(w)
-                                showWeatherDialog = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (active) DieselAmber.copy(alpha = 0.22f) else CabPanel,
-                            border = BorderStroke(1.dp, if (active) DieselAmber else ChromeSilver.copy(alpha = 0.14f)),
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.padding(horizontal = 14.dp)) {
-                                Text(w.label, color = if (active) DieselAmber else ChromeSilver)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showWeatherDialog = false }) {
-                    Text("Cerrar", color = DieselAmber)
-                }
-            }
-        )
-    }
-
     if (isPaused) {
         AlertDialog(
             onDismissRequest = { onPauseChanged(false) },
@@ -947,6 +917,10 @@ private fun WalkAroundInspectionOverlay(
     onWalkMoveChanged: (Float, Float) -> Unit,
     onInspectService: () -> Unit,
     onJumpInspectZone: (Float, Float, Float, String) -> Unit,
+    onJumpToFuelPump: () -> Unit,
+    onGrabFuelHose: () -> Unit,
+    onHangFuelHose: () -> Unit,
+    onRefuelHoldChanged: (Boolean) -> Unit,
     onEnterTruck: () -> Unit,
     onToggleIgnition: () -> Unit,
     modifier: Modifier = Modifier
@@ -1010,12 +984,104 @@ private fun WalkAroundInspectionOverlay(
             }
         }
 
-        // Right: Inspection quick zones + Service + Climb Back In
+        // Right: Contextual Manual Refueling Hose controls + Inspection quick zones + Service + Climb Back In
         Column(
             horizontalAlignment = Alignment.End,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            // Contextual Manual Diesel Pump & Nozzle actions
+            if (sim.nearFuelPump && sim.fuelHoseState == FuelHoseState.HOLSTERED) {
+                Surface(
+                    onClick = onGrabFuelHose,
+                    shape = RoundedCornerShape(12.dp),
+                    color = HighwayGreen.copy(alpha = 0.92f),
+                    border = BorderStroke(1.4.dp, Color(0xFFB7FFD6)),
+                    modifier = Modifier.height(48.dp).testTag("btn_grab_hose")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.Default.LocalGasStation, contentDescription = "Agarrar manguera", tint = Color(0xFF002013), modifier = Modifier.size(18.dp))
+                        Text("Agarrar manguera", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = Color(0xFF002013))
+                    }
+                }
+            } else if (sim.fuelHoseState != FuelHoseState.HOLSTERED) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onHangFuelHose,
+                        shape = RoundedCornerShape(12.dp),
+                        color = CabSlate.copy(alpha = 0.90f),
+                        border = BorderStroke(1.2.dp, AirAlertRed.copy(alpha = 0.85f)),
+                        modifier = Modifier.height(48.dp).testTag("btn_hang_hose")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text("Colgar manguera", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = AirAlertRed)
+                        }
+                    }
+                    if (sim.nearFuelTank) {
+                        var fillPressed by remember { mutableStateOf(false) }
+                        val fuelPctInt = sim.fuelPercent.roundToInt()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (fillPressed || sim.fuelHoseState == FuelHoseState.REFUELING) HighwayGreen else DieselAmber.copy(alpha = 0.92f),
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("btn_hold_refuel")
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        fillPressed = true
+                                        onRefuelHoldChanged(true)
+                                        do {
+                                            val ev = awaitPointerEvent()
+                                        } while (ev.changes.any { it.pressed })
+                                        fillPressed = false
+                                        onRefuelHoldChanged(false)
+                                    }
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Default.LocalGasStation, contentDescription = "Mantener para llenar diésel", tint = Color(0xFF1A1000), modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = if (sim.refuelCostMxn > 0) "Llenar $fuelPctInt% • \$${sim.refuelCostMxn}" else "Llenar diésel ($fuelPctInt%)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1A1000)
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            color = CabSlate.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.65f)),
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                Text("Lleva al Tanque", style = MaterialTheme.typography.labelSmall, color = DieselAmber)
+                            }
+                        }
+                    }
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (sim.nearGasStation) {
+                    InspectChip("Bomba") { onJumpToFuelPump() }
+                    InspectChip("Tanque") {
+                        onJumpInspectZone(2.15f, -0.35f, -88f, "Tanque de diésel • Mantén 'Llenar diésel'")
+                    }
+                }
                 InspectChip("Motor") {
                     onJumpInspectZone(2.3f, 2.7f, 128f, "Inspección de motor y radiador")
                 }

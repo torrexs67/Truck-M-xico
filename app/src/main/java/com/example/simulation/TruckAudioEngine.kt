@@ -72,6 +72,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var footstepTimer = 0f
     @Volatile private var rainDropTimer = 0f
     @Volatile private var rainDropFreq = 1200f
+    @Volatile private var refuelFlowActive = false
 
     fun start() {
         if (running) return
@@ -193,6 +194,10 @@ class TruckAudioEngine : TruckAudioCallbacks {
         footstepTimer = 0.09f
     }
 
+    override fun onRefuelFlow(active: Boolean) {
+        refuelFlowActive = active
+    }
+
     private fun runSynthLoop() {
         val minBufBytes = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -254,6 +259,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
         var thunderTimer = 0f
         var rainDropPhase = 0f
         var rainDropCooldown = 0.08f
+        var refuelPhase = 0f
 
         var lp1 = 0f
         var lp2 = 0f
@@ -535,6 +541,14 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     val t = 0.35f - refuelChimeTimer
                     val freq = if (t < 0.17f) 660f else 880f
                     fxSample += sin(t * freq * 2f * PI.toFloat()) * 0.14f * (refuelChimeTimer / 0.35f)
+                }
+
+                // Continuous diesel fuel hose pouring/glugging sound while manually holding nozzle trigger
+                if (refuelFlowActive) {
+                    refuelPhase += dt * 19f
+                    if (refuelPhase > 6.283185f) refuelPhase -= 6.283185f
+                    val glug = 0.62f + 0.38f * sin(refuelPhase)
+                    fxSample += (noiseLp * 0.28f + rumbleLp * 0.22f) * glug
                 }
 
                 // Turn signal tic-tac
