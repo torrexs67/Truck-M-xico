@@ -75,6 +75,9 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var rainDropFreq = 1200f
     @Volatile private var refuelFlowActive = false
     @Volatile private var cargoActionTimer = 0f
+    @Volatile private var roadBumpTimer = 0f
+    @Volatile private var roadBumpStrength = 0f
+    @Volatile private var policeSirenActive = false
     @Volatile private var soundProfile = EngineSoundProfile(
         baseFreqMult = 0.92f,
         subWeight = 0.72f,
@@ -219,6 +222,15 @@ class TruckAudioEngine : TruckAudioCallbacks {
         cargoActionTimer = 0.55f
     }
 
+    override fun onRoadBump(intensity: Float) {
+        roadBumpStrength = intensity.coerceIn(0.2f, 1.0f)
+        roadBumpTimer = 0.22f
+    }
+
+    override fun onPoliceSiren(active: Boolean) {
+        policeSirenActive = active
+    }
+
     private fun runSynthLoop() {
         val minBufBytes = AudioTrack.getMinBufferSize(
             sampleRate,
@@ -281,6 +293,8 @@ class TruckAudioEngine : TruckAudioCallbacks {
         var rainDropPhase = 0f
         var rainDropCooldown = 0.08f
         var refuelPhase = 0f
+        var sirenPhase = 0f
+        var sirenOsc = 0f
 
         var lp1 = 0f
         var lp2 = 0f
@@ -393,7 +407,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
 
                     val engGain = ((rpm - 120f) / 540f).coerceIn(0f, 1f)
                     // Strong, warm, deep diesel engine body front-and-center
-                    dieselSample = (lp2 * 0.78f + exhRes * 0.42f) * (0.48f + throttle * 0.50f) * engGain
+                    dieselSample = (lp2 * 0.84f + exhRes * 0.46f) * (0.48f + throttle * 0.52f) * engGain
 
                     // Deep staccato Jake Brake compression-release bark
                     if (jake) {
@@ -480,10 +494,30 @@ class TruckAudioEngine : TruckAudioCallbacks {
                 if (hissTimer > 0f) {
                     hissTimer -= dt
                     val p = (hissTimer / 0.42f).coerceIn(0f, 1f)
-                    val initialPop = if (p > 0.84f) rumbleLp * 1.65f * ((p - 0.84f) / 0.16f) else 0f
-                    val shapedAir = highPassNoise * 0.52f + noiseLp * 0.48f
-                    val valveSweep = sin((1f - p) * 110f) * 0.07f * p
-                    fxSample += (initialPop + shapedAir * (p * p * 0.68f + p * 0.32f) + valveSweep) * hissStrength * 0.66f
+                    val initialPop = if (p > 0.84f) rumbleLp * 1.75f * ((p - 0.84f) / 0.16f) else 0f
+                    val shapedAir = highPassNoise * 0.58f + noiseLp * 0.42f
+                    val valveSweep = sin((1f - p) * 118f) * 0.08f * p
+                    fxSample += (initialPop + shapedAir * (p * p * 0.66f + p * 0.34f) + valveSweep) * hissStrength * 0.72f
+                }
+
+                // Suspension pothole / rough-road bump thud
+                if (roadBumpTimer > 0f) {
+                    roadBumpTimer -= dt
+                    val env = (roadBumpTimer / 0.22f).coerceIn(0f, 1f)
+                    val t = 0.22f - roadBumpTimer
+                    val suspThump = sin(t * 78f + (1f - env) * 6f) * 0.62f * env * env
+                    val crunch = rumbleLp * 1.15f * env
+                    fxSample += (suspThump + crunch) * roadBumpStrength * 0.75f
+                }
+
+                // Subtle alternating federal police patrol siren when near checkpoint / stopped
+                if (policeSirenActive) {
+                    sirenPhase = (sirenPhase + dt) % 1.10f
+                    val sirenFreq = if (sirenPhase < 0.55f) 680f else 920f
+                    sirenOsc += sirenFreq * dt
+                    if (sirenOsc >= 1f) sirenOsc -= 1f
+                    val wave = sin(sirenOsc * 2f * PI.toFloat()) * 0.78f + (sirenOsc * 2f - 1f) * 0.18f
+                    fxSample += wave * 0.085f
                 }
 
                 // Maxis parking knob mechanical pop + air lock burst

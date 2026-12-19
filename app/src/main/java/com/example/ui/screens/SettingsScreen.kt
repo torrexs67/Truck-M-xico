@@ -266,6 +266,48 @@ fun SettingsScreen(
                             colors = SliderDefaults.colors(thumbColor = DieselAmber, activeTrackColor = DieselAmber)
                         )
 
+                        Text(
+                            text = "Retorno del Volante: ${(controls.steeringReturnSpeed * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ChromeSilver
+                        )
+                        Slider(
+                            value = controls.steeringReturnSpeed,
+                            onValueChange = { onUpdateControls(controls.copy(steeringReturnSpeed = it)) },
+                            valueRange = 0.4f..2.2f,
+                            colors = SliderDefaults.colors(thumbColor = DieselAmber, activeTrackColor = DieselAmber)
+                        )
+
+                        Text(
+                            text = "Sensibilidad de Pedales: ${(controls.pedalSensitivity * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ChromeSilver
+                        )
+                        Slider(
+                            value = controls.pedalSensitivity,
+                            onValueChange = { onUpdateControls(controls.copy(pedalSensitivity = it)) },
+                            valueRange = 0.5f..1.8f,
+                            colors = SliderDefaults.colors(thumbColor = HighwayGreen, activeTrackColor = HighwayGreen)
+                        )
+
+                        Text(
+                            text = "Sensibilidad de Cámara: ${(controls.cameraLookSensitivity * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ChromeSilver
+                        )
+                        Slider(
+                            value = controls.cameraLookSensitivity,
+                            onValueChange = { onUpdateControls(controls.copy(cameraLookSensitivity = it)) },
+                            valueRange = 0.4f..2.2f,
+                            colors = SliderDefaults.colors(thumbColor = SkyCyan, activeTrackColor = SkyCyan)
+                        )
+
+                        SettingSwitchRow(
+                            title = "Humo de Escapes (blanco lento, negro acelerando)",
+                            checked = controls.exhaustSmokeEnabled,
+                            onCheckedChange = { onUpdateControls(controls.copy(exhaustSmokeEnabled = it)) }
+                        )
+
                         Spacer(Modifier.height(4.dp))
                         Text("Tipo de Caja de Cambios", style = MaterialTheme.typography.titleMedium, color = ChromeSilver)
                         TransmissionMode.entries.forEach { tMode ->

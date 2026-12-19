@@ -74,8 +74,62 @@ enum class PropKind {
     CITY_STOREFRONT,
     STREET_LAMP,
     GAS_STATION,
-    COMPANY_WAREHOUSE
+    COMPANY_WAREHOUSE,
+    PATROL_CAR,
+    AMBULANCE,
+    TOW_TRUCK,
+    TRAFFIC_CONE,
+    WARNING_TRIANGLE,
+    ROAD_POTHOLE,
+    ROAD_SAND_SPILL,
+    ROAD_PATCH,
+    ROAD_OIL_STREAK
 }
+
+enum class RoadImperfectionKind {
+    POTHOLE,
+    SAND_SPILL,
+    ASPHALT_PATCH,
+    OIL_STREAK
+}
+
+data class RoadImperfection(
+    val s: Float,
+    val laneOffset: Float,
+    val kind: RoadImperfectionKind,
+    val radius: Float,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawRad: Float
+)
+
+data class AccidentScene(
+    val s: Float,
+    val sideLat: Float, // +right shoulder or -left shoulder
+    val hasPatrol: Boolean,
+    val hasAmbulance: Boolean,
+    val hasTowTruck: Boolean,
+    val crashedCarColorIdx: Int,
+    val severity: Int
+)
+
+data class PoliceCheckpoint(
+    val s: Float,
+    val speedLimitKmh: Int,
+    val sideLat: Float = 7.4f
+)
+
+data class RoadSignData(
+    val s: Float,
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawRad: Float,
+    val topText: String,
+    val bottomText: String,
+    val signType: Int // 0 = green highway dest, 1 = speed limit, 2 = warning/curve/accident, 3 = gas station blue
+)
 
 data class WaterBody(
     val x: Float,
@@ -118,7 +172,12 @@ data class TrafficVehicle(
     var gasStopStationS: Float = -1f,
     var gasStopTimer: Float = 0f,
     var gasStopCooldown: Float = 0f,
-    var gasLaneOffset: Float = 14.8f
+    var gasLaneOffset: Float = 14.8f,
+    var suspensionY: Float = 0f,
+    var suspensionVelY: Float = 0f,
+    var trailerYawOffsetRad: Float = 0f,
+    var trailerRollOffsetRad: Float = 0f,
+    var slowedByEmergency: Boolean = false
 )
 
 /**
@@ -279,6 +338,205 @@ class MexicoRoadWorld(
             (1..route.tollBoothCount).map { it * interval }
         }
     }
+
+    val roadImperfections: List<RoadImperfection> by lazy {
+        val list = ArrayList<RoadImperfection>()
+        val rng = Random(route.id.hashCode() xor 0x3A17B5)
+        var s = 180f
+        var idx = 0
+        while (s < totalLength - 180f) {
+            if (!isInsideGasStationPad(s, 14f) && !isInsideCompanyYardPad(s, 22f)) {
+                val lane = if (idx % 2 == 0) 2.2f + rng.nextFloat() * 2.4f else -(2.2f + rng.nextFloat() * 2.4f)
+                val roll = rng.nextFloat()
+                val kind = when {
+                    roll < 0.36f -> RoadImperfectionKind.POTHOLE
+                    roll < 0.62f -> RoadImperfectionKind.SAND_SPILL
+                    roll < 0.84f -> RoadImperfectionKind.ASPHALT_PATCH
+                    else -> RoadImperfectionKind.OIL_STREAK
+                }
+                val sample = sampleAtDistance(s)
+                val rx = -cos(sample.headingRad)
+                val rz = sin(sample.headingRad)
+                list.add(
+                    RoadImperfection(
+                        s = s,
+                        laneOffset = lane,
+                        kind = kind,
+                        radius = when (kind) {
+                            RoadImperfectionKind.POTHOLE -> 1.15f + rng.nextFloat() * 0.45f
+                            RoadImperfectionKind.SAND_SPILL -> 2.1f + rng.nextFloat() * 0.9f
+                            RoadImperfectionKind.ASPHALT_PATCH -> 1.9f + rng.nextFloat() * 0.8f
+                            RoadImperfectionKind.OIL_STREAK -> 1.6f + rng.nextFloat() * 0.6f
+                        },
+                        x = sample.x + rx * lane,
+                        y = sample.y + 0.035f,
+                        z = sample.z + rz * lane,
+                        yawRad = sample.headingRad + (rng.nextFloat() - 0.5f) * 0.4f
+                    )
+                )
+            }
+            s += 95f + rng.nextFloat() * 145f
+            idx++
+        }
+        list
+    }
+
+    val accidentScenes: List<AccidentScene> by lazy {
+        val list = ArrayList<AccidentScene>()
+        val rng = Random(route.id.hashCode() xor 0x6F0D1E)
+        var s = 680f.coerceAtMost(totalLength * 0.32f)
+        var idx = 0
+        while (s < totalLength - 520f) {
+            if (!isNearGasStation(s)) {
+                val side = if (idx % 2 == 0) 6.6f else -6.6f
+                list.add(
+                    AccidentScene(
+                        s = s,
+                        sideLat = side,
+                        hasPatrol = true,
+                        hasAmbulance = idx % 2 == 0,
+                        hasTowTruck = true,
+                        crashedCarColorIdx = idx % 5,
+                        severity = if (idx % 2 == 0) 2 else 1
+                    )
+                )
+            }
+            s += 2600f + rng.nextFloat() * 1800f
+            idx++
+        }
+        list
+    }
+
+    val policeCheckpoints: List<PoliceCheckpoint> by lazy {
+        val list = ArrayList<PoliceCheckpoint>()
+        var s = 340f.coerceAtMost(totalLength * 0.2f)
+        var idx = 0
+        while (s < totalLength - 380f) {
+            val tooCloseToAccident = accidentScenes.any { kotlin.math.abs(it.s - s) < 260f }
+            if (!tooCloseToAccident && !isNearGasStation(s)) {
+                list.add(
+                    PoliceCheckpoint(
+                        s = s,
+                        speedLimitKmh = if (idx % 2 == 0) 80 else 90,
+                        sideLat = if (idx % 3 == 0) -7.4f else 7.4f
+                    )
+                )
+            }
+            s += 1550f
+            idx++
+        }
+        list
+    }
+
+    val roadSigns: List<RoadSignData> by lazy {
+        val list = ArrayList<RoadSignData>()
+        val scaleKm = route.realWorldKm.coerceAtLeast(1).toFloat() / totalLength.coerceAtLeast(1f)
+        // Speed limit signs every ~650m
+        var s = 140f
+        var idx = 0
+        while (s < totalLength - 180f) {
+            val sample = sampleAtDistance(s)
+            val rx = -cos(sample.headingRad)
+            val rz = sin(sample.headingRad)
+            val remKm = ((totalLength - s) * scaleKm).toInt().coerceAtLeast(1)
+            val nextSettlement = settlementDistances.firstOrNull { it.first > s + 120f }
+            when {
+                idx % 4 == 0 && nextSettlement != null -> {
+                    val distKm = ((nextSettlement.first - s) * scaleKm).toInt().coerceAtLeast(1)
+                    list.add(
+                        RoadSignData(
+                            s = s,
+                            x = sample.x + rx * 9.8f,
+                            y = sample.y,
+                            z = sample.z + rz * 9.8f,
+                            yawRad = sample.headingRad,
+                            topText = nextSettlement.second.take(15).uppercase(),
+                            bottomText = "$distKm KM",
+                            signType = 0
+                        )
+                    )
+                }
+                idx % 4 == 1 -> {
+                    val speedLim = if (kotlin.math.abs(sample.aheadCurveStrength) > 0.0018f) "60" else "80"
+                    list.add(
+                        RoadSignData(
+                            s = s,
+                            x = sample.x + rx * 9.4f,
+                            y = sample.y,
+                            z = sample.z + rz * 9.4f,
+                            yawRad = sample.headingRad,
+                            topText = speedLim,
+                            bottomText = "KM/H",
+                            signType = 1
+                        )
+                    )
+                }
+                idx % 4 == 2 -> {
+                    list.add(
+                        RoadSignData(
+                            s = s,
+                            x = sample.x + rx * 9.8f,
+                            y = sample.y,
+                            z = sample.z + rz * 9.8f,
+                            yawRad = sample.headingRad,
+                            topText = route.destinationCity.take(15).uppercase(),
+                            bottomText = "$remKm KM",
+                            signType = 0
+                        )
+                    )
+                }
+                else -> {
+                    val isCurve = kotlin.math.abs(sample.aheadCurveStrength) > 0.0012f
+                    list.add(
+                        RoadSignData(
+                            s = s,
+                            x = sample.x + rx * 9.4f,
+                            y = sample.y,
+                            z = sample.z + rz * 9.4f,
+                            yawRad = sample.headingRad,
+                            topText = if (isCurve) "CURVA" else "BACHES",
+                            bottomText = if (isCurve) "PRECAUCION" else "MODERE VEL",
+                            signType = 2
+                        )
+                    )
+                }
+            }
+            s += 240f
+            idx++
+        }
+        // Gas station blue advance signs 180m before each real station
+        for (gs in gasStationDistances) {
+            val signS = (gs - 170f).coerceAtLeast(80f)
+            val sample = sampleAtDistance(signS)
+            val rx = -cos(sample.headingRad)
+            val rz = sin(sample.headingRad)
+            list.add(
+                RoadSignData(
+                    s = signS,
+                    x = sample.x + rx * 9.6f,
+                    y = sample.y,
+                    z = sample.z + rz * 9.6f,
+                    yawRad = sample.headingRad,
+                    topText = "DIESEL 24H",
+                    bottomText = "170 M",
+                    signType = 3
+                )
+            )
+        }
+        list.sortedBy { it.s }
+    }
+
+    fun imperfectionsInRange(startS: Float, endS: Float): List<RoadImperfection> =
+        roadImperfections.filter { it.s in startS..endS }
+
+    fun accidentsInRange(startS: Float, endS: Float): List<AccidentScene> =
+        accidentScenes.filter { it.s in startS..endS }
+
+    fun checkpointsInRange(startS: Float, endS: Float): List<PoliceCheckpoint> =
+        policeCheckpoints.filter { it.s in startS..endS }
+
+    fun roadSignsInRange(startS: Float, endS: Float): List<RoadSignData> =
+        roadSigns.filter { it.s in startS..endS }
 
     fun isNearGasStation(s: Float): Boolean {
         return gasStationAnchorNear(s, maxDistMeters = 95f) != null
@@ -746,35 +1004,44 @@ class MexicoRoadWorld(
                 }
             }
 
-            // Lush, varied roadside vegetation (multiple layers per side: bushes/agaves/grass near shoulder + trees deeper out!)
+            // Lush, varied roadside vegetation (3 rich layers per side: dense verge flora + mid canopy + deep forest horizon)
             for (side in listOf(-1f, 1f)) {
                 if (side < 0f && blockRight) continue
                 val inUrban = activeSettlement == com.example.data.SettlementType.CIUDAD
-                // Inner roadside verge layer (bushes, grass clumps, agaves, nopales)
-                val innerLat = if (inUrban) 11.8f + rng.nextFloat() * 2.5f else 11.4f + rng.nextFloat() * 6.5f
+                // Inner roadside verge layer (bushes, grass clumps, agaves, nopales) — 2 staggered clusters
+                val innerLat = if (inUrban) 11.8f + rng.nextFloat() * 2.5f else 11.0f + rng.nextFloat() * 5.8f
                 val ix = sample.x + lx * innerLat * side
                 val iz = sample.z + lz * innerLat * side
                 if (!isInsideWater(ix, iz)) {
                     val vKind = pickRoadsideFlora(route.biome, rng)
-                    props.add(SceneryProp(ix, sample.y - 0.08f, iz, rng.nextFloat() * 6.28f, 0.85f + rng.nextFloat() * 0.55f, vKind))
+                    props.add(SceneryProp(ix, sample.y - 0.08f, iz, rng.nextFloat() * 6.28f, 0.90f + rng.nextFloat() * 0.60f, vKind))
+                }
+                if (!inUrban) {
+                    val innerLat2 = 14.5f + rng.nextFloat() * 7.0f
+                    val ix2 = sample.x + lx * innerLat2 * side
+                    val iz2 = sample.z + lz * innerLat2 * side
+                    if (!isInsideWater(ix2, iz2)) {
+                        val vKind2 = pickRoadsideFlora(route.biome, rng)
+                        props.add(SceneryProp(ix2, sample.y - 0.08f, iz2, rng.nextFloat() * 6.28f, 0.85f + rng.nextFloat() * 0.55f, vKind2))
+                    }
                 }
                 // Mid-distance canopy tree / cactus layer
-                val treeLat = if (inUrban) 32f + rng.nextFloat() * 22f else 18f + rng.nextFloat() * 38f
+                val treeLat = if (inUrban) 32f + rng.nextFloat() * 22f else 17f + rng.nextFloat() * 34f
                 val tx = sample.x + lx * treeLat * side
                 val tz = sample.z + lz * treeLat * side
                 if (!isInsideWater(tx, tz)) {
                     val kind = pickPropForBiome(route.biome, rng)
-                    val scale = 0.90f + rng.nextFloat() * 0.72f
+                    val scale = 0.92f + rng.nextFloat() * 0.78f
                     props.add(SceneryProp(tx, sample.y - 0.1f, tz, rng.nextFloat() * 6.28f, scale, kind))
                 }
-                // Extra deep treeline for lush open-world horizon
-                if (!inUrban && gridIdx % 2 == 0) {
-                    val deepLat = 48f + rng.nextFloat() * 34f
+                // Extra dense deep treeline for lush open-world horizon
+                if (!inUrban) {
+                    val deepLat = 44f + rng.nextFloat() * 38f
                     val dx = sample.x + lx * deepLat * side
                     val dz = sample.z + lz * deepLat * side
                     if (!isInsideWater(dx, dz)) {
                         val kind = pickPropForBiome(route.biome, rng)
-                        props.add(SceneryProp(dx, sample.y - 0.18f, dz, rng.nextFloat() * 6.28f, 1.05f + rng.nextFloat() * 0.75f, kind))
+                        props.add(SceneryProp(dx, sample.y - 0.18f, dz, rng.nextFloat() * 6.28f, 1.05f + rng.nextFloat() * 0.85f, kind))
                     }
                 }
             }
@@ -928,9 +1195,15 @@ object MexicoRoadGenerator {
                 }
             }
 
-            val edgeFlatten = if (i < 4 || i > count - 4) 0.1f else 1f
+            // Smooth cubic edge flatten across first/last 14 nodes so factory yards and endpoints are dead-flat with zero slope steps
+            val edgeT = when {
+                i < 14 -> i / 14f
+                i > count - 14 -> (count - i) / 14f
+                else -> 1f
+            }
+            val edgeFlatten = edgeT * edgeT * (3f - 2f * edgeT)
             val effCurv = curv * edgeFlatten
-            val effSlope = slope * edgeFlatten
+            val effSlope = (slope * edgeFlatten).coerceIn(-0.062f, 0.062f)
 
             nodes.add(
                 RoadNode(
@@ -950,6 +1223,25 @@ object MexicoRoadGenerator {
             z += cos(midHeading) * coarseStep
             y += effSlope * coarseStep
             heading += effCurv * coarseStep
+        }
+
+        // Two-pass vertical smoothing over node heights & slopes to guarantee silky C2 hill transitions (no bumps/jumps!)
+        if (nodes.size > 6) {
+            val smoothedY = FloatArray(nodes.size) { nodes[it].y }
+            repeat(2) {
+                val src = smoothedY.copyOf()
+                for (i in 1 until nodes.size - 1) {
+                    smoothedY[i] = src[i - 1] * 0.25f + src[i] * 0.50f + src[i + 1] * 0.25f
+                }
+            }
+            for (i in nodes.indices) {
+                val prevY = if (i > 0) smoothedY[i - 1] else smoothedY[i]
+                val nextY = if (i < nodes.lastIndex) smoothedY[i + 1] else smoothedY[i]
+                val span = (if (i > 0 && i < nodes.lastIndex) 2f else 1f) * coarseStep
+                val dy = (nextY - prevY) / span
+                val n = nodes[i]
+                nodes[i] = n.copy(y = smoothedY[i], slopeRad = atan2(dy, 1f))
+            }
         }
 
         val traffic = ArrayList<TrafficVehicle>()

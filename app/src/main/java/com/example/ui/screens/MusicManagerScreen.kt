@@ -1,6 +1,8 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +31,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RepeatOne
@@ -62,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -102,6 +106,7 @@ fun MusicManagerScreen(
     onMusicVolumeChange: (Float) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var showGitHubDialog by remember { mutableStateOf(false) }
     var githubInput by remember(initialScanQuery) { mutableStateOf(initialScanQuery.ifBlank { "bitchord" }) }
     var searchQuery by remember { mutableStateOf("") }
@@ -242,6 +247,59 @@ fun MusicManagerScreen(
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
                             Icon(Icons.Default.DeleteSweep, contentDescription = "Limpiar lista", tint = AirAlertRed, modifier = Modifier.size(18.dp))
                         }
+                    }
+                }
+
+                // Quick button to launch any installed external music app without broad package permissions
+                Surface(
+                    onClick = {
+                        val launched = runCatching {
+                            val musicIntent = Intent.makeMainSelectorActivity(
+                                Intent.ACTION_MAIN,
+                                Intent.CATEGORY_APP_MUSIC
+                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            context.startActivity(musicIntent)
+                        }.isSuccess
+                        if (!launched) {
+                            val fallback = runCatching {
+                                val intent = Intent(Intent.ACTION_MAIN)
+                                    .addCategory(Intent.CATEGORY_APP_MUSIC)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(Intent.createChooser(intent, "Abrir app de música"))
+                            }.isSuccess
+                            if (!fallback) {
+                                Toast.makeText(context, "No se encontró una app de música instalada.", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    color = HighwayGreen.copy(alpha = 0.16f),
+                    border = BorderStroke(1.2.dp, HighwayGreen.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("btn_open_music_app")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            Icons.Default.OpenInNew,
+                            contentDescription = "Abrir app de música",
+                            tint = HighwayGreen,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "App de Música (abrir reproductor externo)",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = HighwayGreen,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
 

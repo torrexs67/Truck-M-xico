@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
                                     onToggleCabDomeLight = { vm.toggleCabDomeLight() },
                                     onCycleWipers = { vm.cycleWiperMode() },
                                     onPerformCargoAction = { vm.performCargoAction() },
+                                    onPayPoliceFine = { vm.payPoliceFineAndContinue() },
                                     onCycleJakeBrake = { vm.cycleJakeBrake() },
                                     onToggleParkingBrake = { vm.toggleParkingBrake() },
                                     onShiftDown = { vm.shiftDown() },

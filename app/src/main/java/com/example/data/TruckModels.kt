@@ -267,6 +267,10 @@ data class ControlSettings(
     val steeringMode: SteeringControlMode = SteeringControlMode.VIRTUAL_WHEEL,
     val pedalMode: PedalControlMode = PedalControlMode.SLIDING_PEDALS,
     val steeringSensitivity: Float = 1.0f,
+    val steeringReturnSpeed: Float = 1.0f,
+    val pedalSensitivity: Float = 1.0f,
+    val cameraLookSensitivity: Float = 1.0f,
+    val exhaustSmokeEnabled: Boolean = true,
     val transmissionMode: TransmissionMode = TransmissionMode.AUTOMATIC,
     val hudLayout: CustomHudLayout = CustomHudLayout()
 )

@@ -174,6 +174,7 @@ fun DriveScreen(
     onToggleCabDomeLight: () -> Unit,
     onCycleWipers: () -> Unit,
     onPerformCargoAction: () -> Unit,
+    onPayPoliceFine: () -> Unit = {},
     onCycleJakeBrake: () -> Unit,
     onToggleParkingBrake: () -> Unit,
     onShiftDown: () -> Unit,
@@ -776,6 +777,28 @@ fun DriveScreen(
             }
         }
 
+        // Federal police checkpoint proximity alert pill
+        if (sim.policeNearby && !sim.policeStopActive && !isSleeping && !showFullMap) {
+            Surface(
+                color = CabSlate.copy(alpha = 0.90f),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.3.dp, AirAlertRed.copy(alpha = 0.85f)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .windowInsetsPadding(WindowInsets.statusBars)
+                    .padding(top = 114.dp)
+                    .testTag("police_checkpoint_badge")
+            ) {
+                Text(
+                    text = "RETÉN • Máx ${sim.policeSpeedLimitKmh} km/h",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AirAlertRed,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                )
+            }
+        }
+
         // Expandable Functional GPS Route Map Overlay
         if (showFullMap) {
             FullGpsMapOverlay(
@@ -998,6 +1021,65 @@ fun DriveScreen(
             }
         )
     }
+
+    if (sim.policeStopActive) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = CabSlate,
+            title = {
+                Text(
+                    text = "ALTO DE PATRULLA FEDERAL",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = AirAlertRed
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = sim.policeStopReason.ifBlank { "Detención preventiva en retén federal." },
+                        color = ChromeSilver,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = CabPanel,
+                        border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.6f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Multa federal:", color = SteelMuted, style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = "$${sim.policeFineMxn} MXN",
+                                color = DieselAmber,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = onPayPoliceFine,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = DieselAmber,
+                        contentColor = Color(0xFF1A1100)
+                    ),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("police_pay_button")
+                ) {
+                    Text("Pagar y Continuar", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -1044,34 +1126,10 @@ private fun WalkAroundInspectionOverlay(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom
     ) {
-        // Left: Walk D-Pad (Forward / Back / Left / Right)
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            WalkHoldButton(
-                icon = Icons.Default.KeyboardArrowUp,
-                label = "Avanzar",
-                onHoldChanged = { pressed -> onWalkMoveChanged(if (pressed) 1f else 0f, 0f) }
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                WalkHoldButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    label = "Izquierda",
-                    onHoldChanged = { pressed -> onWalkMoveChanged(0f, if (pressed) 1f else 0f) }
-                )
-                WalkHoldButton(
-                    icon = Icons.Default.KeyboardArrowDown,
-                    label = "Atrás",
-                    onHoldChanged = { pressed -> onWalkMoveChanged(if (pressed) -1f else 0f, 0f) }
-                )
-                WalkHoldButton(
-                    icon = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    label = "Derecha",
-                    onHoldChanged = { pressed -> onWalkMoveChanged(0f, if (pressed) -1f else 0f) }
-                )
-            }
-        }
+        // Left: 360-degree analog virtual joystick for smooth character movement
+        VirtualWalkJoystick(
+            onMoveChanged = onWalkMoveChanged
+        )
 
         // Right: Contextual Manual Refueling Hose controls + Inspection quick zones + Service + Climb Back In
         Column(
@@ -1250,33 +1308,106 @@ private fun InspectChip(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WalkHoldButton(
-    icon: ImageVector,
-    label: String,
-    onHoldChanged: (Boolean) -> Unit
+private fun VirtualWalkJoystick(
+    onMoveChanged: (Float, Float) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    var pressed by remember { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (pressed) SkyCyan.copy(alpha = 0.34f) else CabSlate.copy(alpha = 0.84f),
-        border = BorderStroke(1.3.dp, if (pressed) SkyCyan else ChromeSilver.copy(alpha = 0.28f)),
-        modifier = Modifier
-            .size(48.dp)
-            .pointerInput(label) {
+    val latestCallback by rememberUpdatedState(onMoveChanged)
+    var knobOffset by remember { mutableStateOf(Offset.Zero) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    val outerSize = 132.dp
+    val knobRadiusPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val maxTravelPx = with(LocalDensity.current) { 42.dp.toPx() }
+
+    Box(
+        modifier = modifier
+            .size(outerSize)
+            .testTag("walk_joystick")
+            .pointerInput(Unit) {
                 awaitEachGesture {
-                    awaitFirstDown(requireUnconsumed = false)
-                    pressed = true
-                    onHoldChanged(true)
-                    do {
-                        val ev = awaitPointerEvent()
-                    } while (ev.changes.any { it.pressed })
-                    pressed = false
-                    onHoldChanged(false)
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val center = Offset(size.width * 0.5f, size.height * 0.5f)
+
+                    fun updateKnob(pos: Offset) {
+                        val delta = pos - center
+                        val dist = hypot(delta.x, delta.y)
+                        val clamped = if (dist > maxTravelPx && dist > 0.001f) {
+                            Offset(delta.x / dist * maxTravelPx, delta.y / dist * maxTravelPx)
+                        } else {
+                            delta
+                        }
+                        knobOffset = clamped
+                        // Forward is -Y on screen, Left is -X on screen (walkStrafeLeftInput > 0 = left)
+                        val normFwd = (-clamped.y / maxTravelPx).coerceIn(-1f, 1f)
+                        val normLeft = (-clamped.x / maxTravelPx).coerceIn(-1f, 1f)
+                        val deadZone = 0.08f
+                        val outFwd = if (abs(normFwd) < deadZone) 0f else normFwd
+                        val outLeft = if (abs(normLeft) < deadZone) 0f else normLeft
+                        latestCallback(outFwd, outLeft)
+                    }
+
+                    isDragging = true
+                    updateKnob(down.position)
+                    down.consume()
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: event.changes.firstOrNull()
+                        if (change == null || !change.pressed) {
+                            break
+                        }
+                        updateKnob(change.position)
+                        change.consume()
+                    }
+                    isDragging = false
+                    knobOffset = Offset.Zero
+                    latestCallback(0f, 0f)
                 }
-            }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = if (pressed) SkyCyan else ChromeSilver)
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val c = Offset(size.width * 0.5f, size.height * 0.5f)
+            val baseR = size.minDimension * 0.46f
+
+            // Outer joystick base ring
+            drawCircle(
+                color = CabSlate.copy(alpha = 0.72f),
+                radius = baseR,
+                center = c
+            )
+            drawCircle(
+                color = if (isDragging) SkyCyan.copy(alpha = 0.90f) else ChromeSilver.copy(alpha = 0.35f),
+                radius = baseR,
+                center = c,
+                style = Stroke(width = if (isDragging) 3f else 2f)
+            )
+            // Subtle directional tick guides
+            val tick = 9f
+            drawLine(ChromeSilver.copy(alpha = 0.30f), Offset(c.x, c.y - baseR + 6f), Offset(c.x, c.y - baseR + 6f + tick), strokeWidth = 2f)
+            drawLine(ChromeSilver.copy(alpha = 0.30f), Offset(c.x, c.y + baseR - 6f - tick), Offset(c.x, c.y + baseR - 6f), strokeWidth = 2f)
+            drawLine(ChromeSilver.copy(alpha = 0.30f), Offset(c.x - baseR + 6f, c.y), Offset(c.x - baseR + 6f + tick, c.y), strokeWidth = 2f)
+            drawLine(ChromeSilver.copy(alpha = 0.30f), Offset(c.x + baseR - 6f - tick, c.y), Offset(c.x + baseR - 6f, c.y), strokeWidth = 2f)
+
+            // Thumbstick knob
+            val knobCenter = c + knobOffset
+            drawCircle(
+                color = Color.Black.copy(alpha = 0.35f),
+                radius = knobRadiusPx * 1.06f,
+                center = knobCenter + Offset(0f, 4f)
+            )
+            drawCircle(
+                color = if (isDragging) SkyCyan.copy(alpha = 0.88f) else DieselAmber.copy(alpha = 0.78f),
+                radius = knobRadiusPx,
+                center = knobCenter
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.65f),
+                radius = knobRadiusPx * 0.45f,
+                center = knobCenter - Offset(knobRadiusPx * 0.16f, knobRadiusPx * 0.16f),
+                style = Stroke(width = 2f)
+            )
         }
     }
 }

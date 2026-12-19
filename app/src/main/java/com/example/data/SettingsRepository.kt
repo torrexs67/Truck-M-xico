@@ -73,6 +73,10 @@ class SettingsRepository(context: Context) {
             pedalMode = runCatching { PedalControlMode.valueOf(pedalName ?: "") }
                 .getOrDefault(PedalControlMode.SLIDING_PEDALS),
             steeringSensitivity = prefs.getFloat("ctrl_sensitivity", 1.0f),
+            steeringReturnSpeed = prefs.getFloat("ctrl_steer_return", 1.0f),
+            pedalSensitivity = prefs.getFloat("ctrl_pedal_sens", 1.0f),
+            cameraLookSensitivity = prefs.getFloat("ctrl_cam_sens", 1.0f),
+            exhaustSmokeEnabled = prefs.getBoolean("ctrl_exhaust_smoke", true),
             transmissionMode = transMode,
             hudLayout = hudLayout
         )
@@ -83,6 +87,10 @@ class SettingsRepository(context: Context) {
             .putString("ctrl_steer", settings.steeringMode.name)
             .putString("ctrl_pedal", settings.pedalMode.name)
             .putFloat("ctrl_sensitivity", settings.steeringSensitivity)
+            .putFloat("ctrl_steer_return", settings.steeringReturnSpeed)
+            .putFloat("ctrl_pedal_sens", settings.pedalSensitivity)
+            .putFloat("ctrl_cam_sens", settings.cameraLookSensitivity)
+            .putBoolean("ctrl_exhaust_smoke", settings.exhaustSmokeEnabled)
             .putString("ctrl_trans_mode", settings.transmissionMode.name)
             .putFloat("hud_opacity", settings.hudLayout.opacity)
         saveElemLayout(ed, "hud_steer", settings.hudLayout.steering)

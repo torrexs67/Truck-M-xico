@@ -207,6 +207,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             onFpsMeasured = { fps -> _measuredFps.value = fps }
         ).apply {
             graphicsSettings = gfx
+            exhaustSmokeEnabled = _controlSettings.value.exhaustSmokeEnabled
             cameraMode = _cameraMode.value
             freeCamZoom = _freeCamZoom.value
             simState = engine.currentState()
@@ -255,6 +256,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
                 renderer.simState = nextState
                 renderer.graphicsSettings = gfx
+                renderer.exhaustSmokeEnabled = _controlSettings.value.exhaustSmokeEnabled
                 renderer.cameraMode = _cameraMode.value
                 renderer.cabLookYawDeg = cabLookYaw
                 renderer.cabLookPitchDeg = cabLookPitch
@@ -288,6 +290,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     nextState.cargoJobPhase != prevUi.cargoJobPhase ||
                     nextState.lowAirWarning != prevUi.lowAirWarning ||
                     nextState.springBrakeLocked != prevUi.springBrakeLocked ||
+                    nextState.policeNearby != prevUi.policeNearby ||
+                    nextState.policeStopActive != prevUi.policeStopActive ||
+                    nextState.policeFineMxn != prevUi.policeFineMxn ||
                     nextState.deliveryCompleted != prevUi.deliveryCompleted
 
                 if (discreteChanged || targetDelayMs > 20L || (uiTickCounter and 1) == 0) {
@@ -412,10 +417,23 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun adjustCabLook(deltaYaw: Float, deltaPitch: Float) {
-        cabLookYaw = (cabLookYaw + deltaYaw)
+        val sens = _controlSettings.value.cameraLookSensitivity.coerceIn(0.4f, 2.2f)
+        cabLookYaw = (cabLookYaw + deltaYaw * sens)
         if (cabLookYaw > 180f) cabLookYaw -= 360f
         if (cabLookYaw < -180f) cabLookYaw += 360f
-        cabLookPitch = (cabLookPitch + deltaPitch).coerceIn(-45f, 45f)
+        cabLookPitch = (cabLookPitch + deltaPitch * sens).coerceIn(-45f, 45f)
+    }
+
+    fun payPoliceFineAndContinue() {
+        val fine = physicsEngine?.payPoliceFineAndContinue(audioEngine) ?: return
+        if (fine > 0) {
+            val old = _careerStats.value
+            val updated = old.copy(balanceMxn = (old.balanceMxn - fine).coerceAtLeast(0))
+            _careerStats.value = updated
+            settingsRepo.saveCareerStats(updated)
+        }
+        physicsEngine?.let { _simState.value = it.currentState() }
+        saveActiveTripNow()
     }
 
     /** Pinch-out scaleFactor > 1 zooms IN (decreases camera distance multiplier). */
