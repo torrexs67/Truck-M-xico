@@ -30,7 +30,9 @@ data class EngineSoundProfile(
     val injWeight: Float,
     val jakeMul: Float,
     val turboMul: Float,
-    val isV8: Boolean = false
+    val isV8: Boolean = false,
+    val mufflerCutoff: Float = 1.0f,
+    val engineChar: Int = 0 // 0=Cummins ISX, 1=CAT C15, 2=Detroit DD15, 3=Volvo D13, 4=Scania V8, 5=MB OM471, 6=MAN D26, 7=Mack MP8
 )
 
 enum class HeadlightMode(val shortLabel: String, val label: String) {
@@ -52,6 +54,16 @@ enum class CargoJobPhase {
     IN_TRANSIT,
     READY_TO_UNLOAD,
     COMPLETED
+}
+
+enum class TrailerCouplingPhase {
+    DETACHED_AT_ORIGIN,
+    ALIGNED_FOR_COUPLING,
+    HOSES_CONNECTED_GEAR_DOWN,
+    COUPLED_IN_TRANSIT,
+    PARKED_IN_DROP_BAY,
+    GEAR_DOWN_NEEDS_UNCOUPLE,
+    DELIVERED
 }
 
 data class AmericanTruckSpec(
@@ -104,23 +116,41 @@ enum class TrailerType(
         cargoMassKg = 23500f,
         payoutMultiplier = 1.18f
     ),
+    FLATBED(
+        title = "Plataforma Seca",
+        cargoDescription = "Vigas de Acero y Bobinas",
+        cargoMassKg = 27500f,
+        payoutMultiplier = 1.32f
+    ),
+    FLATBED_MACHINERY(
+        title = "Plana Maquinaria",
+        cargoDescription = "Cargador y Retroexcavadora",
+        cargoMassKg = 31500f,
+        payoutMultiplier = 1.48f
+    ),
+    LOWBOY(
+        title = "Cama Baja Pesada",
+        cargoDescription = "Excavadora Industrial",
+        cargoMassKg = 34500f,
+        payoutMultiplier = 1.60f
+    ),
     TANKER(
         title = "Pipa Cisterna",
         cargoDescription = "Combustible Diésel",
         cargoMassKg = 26500f,
         payoutMultiplier = 1.28f
     ),
-    FLATBED(
-        title = "Plataforma Pesada",
-        cargoDescription = "Vigas de Acero y Bobinas",
-        cargoMassKg = 29500f,
-        payoutMultiplier = 1.40f
+    GRAIN_HOPPER(
+        title = "Tolva Granera",
+        cargoDescription = "Maíz y Sorgo del Bajío",
+        cargoMassKg = 29000f,
+        payoutMultiplier = 1.35f
     ),
-    LOWBOY(
-        title = "Cama Baja Maquinaria",
-        cargoDescription = "Excavadora Industrial",
-        cargoMassKg = 34500f,
-        payoutMultiplier = 1.60f
+    CAR_HAULER(
+        title = "Madrina Autos",
+        cargoDescription = "Camionetas y Sedanes Nuevos",
+        cargoMassKg = 22500f,
+        payoutMultiplier = 1.44f
     )
 }
 
@@ -158,6 +188,12 @@ data class RealGasStation(
     val kmFromStart: Float
 )
 
+data class RealTollBooth(
+    val name: String,
+    val kmFromStart: Float,
+    val feeMxn: Int = 245
+)
+
 data class MexicoRoute(
     val id: String,
     val highwayCode: String,
@@ -180,7 +216,8 @@ data class MexicoRoute(
     val originCompany: String = "Central de Carga",
     val destinationCompany: String = "Centro Logístico",
     val settlements: List<RouteSettlement> = emptyList(),
-    val realGasStations: List<RealGasStation> = emptyList()
+    val realGasStations: List<RealGasStation> = emptyList(),
+    val realTollBooths: List<RealTollBooth> = emptyList()
 )
 
 enum class WeatherMode(val label: String) {
@@ -311,13 +348,13 @@ object TruckCatalog {
             fuelCapacityLiters = 1100f,
             maxSpeedKmh = 132f,
             hoodStyle = HoodStyle.CLASSIC_SQUARE,
-            soundProfile = EngineSoundProfile(0.88f, 0.78f, 0.18f, 0.30f, 0.11f, 1.25f, 0.35f, false)
+            soundProfile = EngineSoundProfile(0.92f, 0.78f, 0.22f, 0.34f, 0.14f, 1.38f, 0.40f, false, 1.08f, 0) // Cummins ISX15 industrial bark
         ),
         AmericanTruckSpec(
             id = TruckModelId.PETERBILD_389,
             name = "Peterbild 389",
             nickname = "Rey de la Velocidad",
-            description = "Cofre extralargo de aluminio, faros clásicos en vainas cromadas y motor V8 modificado de máxima velocidad.",
+            description = "Cofre extralargo de aluminio, faros clásicos en vainas cromadas y motor CAT C15 / V8 de máxima velocidad.",
             horsePower = 685,
             torqueLbFt = 2220,
             gearCount = 18,
@@ -326,13 +363,13 @@ object TruckCatalog {
             fuelCapacityLiters = 1050f,
             maxSpeedKmh = 142f,
             hoodStyle = HoodStyle.LONG_NOSE_389,
-            soundProfile = EngineSoundProfile(0.82f, 0.85f, 0.22f, 0.38f, 0.09f, 1.38f, 0.42f, true)
+            soundProfile = EngineSoundProfile(0.84f, 0.88f, 0.24f, 0.40f, 0.10f, 1.44f, 0.48f, false, 0.96f, 1) // CAT C15 hollow deep growl
         ),
         AmericanTruckSpec(
             id = TruckModelId.FREIGHLINER_CASCADIA,
             name = "Freighliner Cascadia",
             nickname = "Sierra Eco-Aero",
-            description = "Cabina alta Condo con faldones aerodinámicos y escape oculto; gran rendimiento de diésel y manejo ligero.",
+            description = "Cabina alta Condo con faldones aerodinámicos y motor DD15; gran rendimiento de diésel y manejo ligero.",
             horsePower = 485,
             torqueLbFt = 1650,
             gearCount = 12,
@@ -341,7 +378,7 @@ object TruckCatalog {
             fuelCapacityLiters = 950f,
             maxSpeedKmh = 118f,
             hoodStyle = HoodStyle.AERO_SLOPED,
-            soundProfile = EngineSoundProfile(1.06f, 0.54f, 0.10f, 0.22f, 0.13f, 0.88f, 0.50f, false)
+            soundProfile = EngineSoundProfile(1.04f, 0.56f, 0.09f, 0.20f, 0.08f, 0.78f, 0.58f, false, 0.76f, 2) // Detroit DD15 smooth turbine hum
         ),
         AmericanTruckSpec(
             id = TruckModelId.INTERNACIONAL_LONESTAR,
@@ -356,13 +393,13 @@ object TruckCatalog {
             fuelCapacityLiters = 1020f,
             maxSpeedKmh = 126f,
             hoodStyle = HoodStyle.RETRO_LONESTAR,
-            soundProfile = EngineSoundProfile(0.95f, 0.70f, 0.16f, 0.30f, 0.10f, 1.10f, 0.40f, false)
+            soundProfile = EngineSoundProfile(0.94f, 0.72f, 0.18f, 0.30f, 0.12f, 1.18f, 0.44f, false, 1.00f, 0) // Cummins X15
         ),
         AmericanTruckSpec(
             id = TruckModelId.MACKO_ANTHEM,
             name = "Macko Anthem",
             nickname = "Bestia de Carga",
-            description = "Motor heavy-haul de torque brutal (730 HP) y defensa reforzada para subir la Sierra Madre con carga máxima.",
+            description = "Motor heavy-haul MP8 de torque brutal (730 HP) y defensa reforzada para subir la Sierra Madre con carga máxima.",
             horsePower = 730,
             torqueLbFt = 2500,
             gearCount = 16,
@@ -371,13 +408,13 @@ object TruckCatalog {
             fuelCapacityLiters = 1150f,
             maxSpeedKmh = 112f,
             hoodStyle = HoodStyle.CHISELED_MACKO,
-            soundProfile = EngineSoundProfile(0.78f, 0.90f, 0.20f, 0.34f, 0.12f, 1.42f, 0.32f, false)
+            soundProfile = EngineSoundProfile(0.80f, 0.90f, 0.21f, 0.35f, 0.13f, 1.40f, 0.36f, false, 0.92f, 7) // Mack MP8 deep lugger
         ),
         AmericanTruckSpec(
             id = TruckModelId.VOLVOX_VNL_860,
             name = "Volvox VNL 860",
             nickname = "Confort Transcontinental",
-            description = "Trompa inclinada ultra aerodinámica, cabina silenciosa y gran eficiencia en rutas largas del Bajío y norte.",
+            description = "Trompa inclinada ultra aerodinámica, cabina D13 silenciosa y gran eficiencia en rutas largas del Bajío y norte.",
             horsePower = 500,
             torqueLbFt = 1850,
             gearCount = 12,
@@ -386,7 +423,7 @@ object TruckCatalog {
             fuelCapacityLiters = 1135f,
             maxSpeedKmh = 124f,
             hoodStyle = HoodStyle.AERO_VOLVOX_US,
-            soundProfile = EngineSoundProfile(1.10f, 0.50f, 0.09f, 0.20f, 0.08f, 0.80f, 0.46f, false)
+            soundProfile = EngineSoundProfile(1.06f, 0.48f, 0.08f, 0.18f, 0.07f, 0.68f, 0.50f, false, 0.68f, 3) // Volvo D13 refined quiet
         ),
         AmericanTruckSpec(
             id = TruckModelId.WESTERNO_STAR_57X,
@@ -401,13 +438,13 @@ object TruckCatalog {
             fuelCapacityLiters = 1080f,
             maxSpeedKmh = 136f,
             hoodStyle = HoodStyle.MUSCLE_WESTERNO,
-            soundProfile = EngineSoundProfile(0.92f, 0.74f, 0.17f, 0.32f, 0.11f, 1.18f, 0.48f, false)
+            soundProfile = EngineSoundProfile(0.95f, 0.72f, 0.16f, 0.30f, 0.10f, 1.12f, 0.52f, false, 0.88f, 2) // Detroit DD15/DD16 tuned
         ),
         AmericanTruckSpec(
             id = TruckModelId.SCANYO_S770,
             name = "Scanyo S770 V8",
             nickname = "Rey Europeo V8",
-            description = "Cabina frontal europea (chato) con motor V8 de 770 HP, parrilla oscura escalonada y enorme visibilidad.",
+            description = "Cabina frontal europea (chato) con motor DC16 V8 de 770 HP, parrilla oscura escalonada y enorme visibilidad.",
             horsePower = 770,
             torqueLbFt = 2730,
             gearCount = 14,
@@ -417,7 +454,7 @@ object TruckCatalog {
             maxSpeedKmh = 138f,
             hoodStyle = HoodStyle.EURO_COE_SCANYO,
             origin = TruckOrigin.EUROPEAN,
-            soundProfile = EngineSoundProfile(0.84f, 0.88f, 0.24f, 0.42f, 0.09f, 1.32f, 0.55f, true)
+            soundProfile = EngineSoundProfile(0.98f, 0.90f, 0.25f, 0.44f, 0.10f, 1.36f, 0.56f, true, 1.14f, 4) // Scania DC16 V8 rumble
         ),
         AmericanTruckSpec(
             id = TruckModelId.VOLVOX_FH16,
@@ -433,13 +470,13 @@ object TruckCatalog {
             maxSpeedKmh = 134f,
             hoodStyle = HoodStyle.EURO_COE_FH16,
             origin = TruckOrigin.EUROPEAN,
-            soundProfile = EngineSoundProfile(1.02f, 0.68f, 0.13f, 0.25f, 0.10f, 1.05f, 0.58f, false)
+            soundProfile = EngineSoundProfile(1.00f, 0.66f, 0.11f, 0.22f, 0.08f, 0.90f, 0.56f, false, 0.78f, 3) // Volvo D16 smooth power
         ),
         AmericanTruckSpec(
             id = TruckModelId.MERCEDEZ_ACTROS,
             name = "Mercedez Actros L",
             nickname = "Elegancia Alemana",
-            description = "Cabina europea GigaSpace de líneas limpias, parrilla ancha con barra central cromada y frenado electrónico suave.",
+            description = "Cabina europea GigaSpace de líneas limpias, motor OM471 y frenado electrónico suave.",
             horsePower = 625,
             torqueLbFt = 2210,
             gearCount = 12,
@@ -449,7 +486,7 @@ object TruckCatalog {
             maxSpeedKmh = 128f,
             hoodStyle = HoodStyle.EURO_COE_ACTROS,
             origin = TruckOrigin.EUROPEAN,
-            soundProfile = EngineSoundProfile(1.14f, 0.56f, 0.11f, 0.24f, 0.09f, 0.85f, 0.52f, false)
+            soundProfile = EngineSoundProfile(1.08f, 0.54f, 0.09f, 0.21f, 0.08f, 0.74f, 0.54f, false, 0.72f, 5) // Mercedes OM471 Euro-refined
         ),
         AmericanTruckSpec(
             id = TruckModelId.MANO_TGX,
@@ -465,7 +502,7 @@ object TruckCatalog {
             maxSpeedKmh = 130f,
             hoodStyle = HoodStyle.EURO_COE_MANO,
             origin = TruckOrigin.EUROPEAN,
-            soundProfile = EngineSoundProfile(0.98f, 0.64f, 0.15f, 0.29f, 0.12f, 1.00f, 0.45f, false)
+            soundProfile = EngineSoundProfile(0.99f, 0.62f, 0.14f, 0.27f, 0.11f, 0.96f, 0.46f, false, 0.84f, 6) // MAN D26/D38 crisp inline-6
         ),
         AmericanTruckSpec(
             id = TruckModelId.DAFO_XG_PLUS,
@@ -481,7 +518,7 @@ object TruckCatalog {
             maxSpeedKmh = 126f,
             hoodStyle = HoodStyle.EURO_COE_DAFO,
             origin = TruckOrigin.EUROPEAN,
-            soundProfile = EngineSoundProfile(1.08f, 0.58f, 0.12f, 0.23f, 0.10f, 0.92f, 0.44f, false)
+            soundProfile = EngineSoundProfile(1.05f, 0.58f, 0.11f, 0.22f, 0.09f, 0.86f, 0.45f, false, 0.78f, 3) // PACCAR MX-13 quiet efficiency
         )
     )
 
@@ -571,11 +608,19 @@ object TruckCatalog {
                 RouteSettlement("San Luis Potosí", 425f, SettlementType.CIUDAD)
             ),
             realGasStations = listOf(
-                RealGasStation("Parador Tepotzotlán", 0.42f),
+                RealGasStation("Parador Tepotzotlán", 0.55f),
                 RealGasStation("Servicio Tepeji", 60f),
                 RealGasStation("Parador Palmillas", 148f),
                 RealGasStation("Estación Querétaro Norte", 216f),
                 RealGasStation("Parador Santa María", 370f)
+            ),
+            realTollBooths = listOf(
+                RealTollBooth("Caseta Tepotzotlán", 23f, 198),
+                RealTollBooth("Caseta Jorobas", 46f, 165),
+                RealTollBooth("Caseta Palmillas", 143f, 245),
+                RealTollBooth("Caseta Chichimequillas", 220f, 210),
+                RealTollBooth("Caseta San Luis de la Paz", 322f, 185),
+                RealTollBooth("Caseta Santa María", 380f, 215)
             )
         ),
         MexicoRoute(
@@ -596,7 +641,13 @@ object TruckCatalog {
             startMapX = 0.38f,
             startMapY = 0.43f,
             endMapX = 0.31f,
-            endMapY = 0.50f
+            endMapY = 0.50f,
+            realTollBooths = listOf(
+                RealTollBooth("Caseta Llano Grande", 62f, 210),
+                RealTollBooth("Caseta Coscomate", 118f, 340),
+                RealTollBooth("Caseta Mesillas", 185f, 265),
+                RealTollBooth("Caseta Mazatlán", 232f, 190)
+            )
         ),
         MexicoRoute(
             id = "mx_150d",
@@ -616,7 +667,14 @@ object TruckCatalog {
             startMapX = 0.61f,
             startMapY = 0.71f,
             endMapX = 0.70f,
-            endMapY = 0.70f
+            endMapY = 0.70f,
+            realTollBooths = listOf(
+                RealTollBooth("Caseta Amozoc", 18f, 145),
+                RealTollBooth("Caseta Esperanza", 95f, 235),
+                RealTollBooth("Caseta Fortín", 158f, 160),
+                RealTollBooth("Caseta Cuitláhuac", 205f, 195),
+                RealTollBooth("Caseta Paso del Toro", 268f, 150)
+            )
         ),
         MexicoRoute(
             id = "mx_15",
@@ -938,11 +996,16 @@ object TruckCatalog {
                 RouteSettlement("Querétaro", 112f, SettlementType.CIUDAD)
             ),
             realGasStations = listOf(
-                RealGasStation("Salida Salamanca Oriente", 0.42f),
+                RealGasStation("Salida Salamanca Oriente", 0.55f),
                 RealGasStation("Parador Cortazar", 27f),
                 RealGasStation("Servicio Libramiento Celaya", 43f),
                 RealGasStation("Estación Apaseo", 63f),
                 RealGasStation("Parador Querétaro Poniente", 104f)
+            ),
+            realTollBooths = listOf(
+                RealTollBooth("Caseta Salamanca", 12f, 195),
+                RealTollBooth("Caseta Celaya", 45f, 235),
+                RealTollBooth("Caseta Querétaro", 98f, 255)
             )
         ),
         MexicoRoute(

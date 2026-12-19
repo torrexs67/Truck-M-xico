@@ -120,6 +120,12 @@ data class PoliceCheckpoint(
     val sideLat: Float = 7.4f
 )
 
+data class TollPlaza(
+    val s: Float,
+    val name: String,
+    val feeMxn: Int = 245
+)
+
 data class RoadSignData(
     val s: Float,
     val x: Float,
@@ -258,18 +264,18 @@ class MexicoRoadWorld(
     }
 
     fun isInsideGasStationPad(s: Float, lat: Float): Boolean {
-        if (lat < 8.0f || lat > 46.0f) return false
+        if (lat < 8.0f || lat > 58.0f) return false
         for (i in gasStationDistances.indices) {
-            if (kotlin.math.abs(gasStationDistances[i] - s) <= 44f) return true
+            if (kotlin.math.abs(gasStationDistances[i] - s) <= 62f) return true
         }
         return false
     }
 
     fun isInsideCompanyYardPad(s: Float, lat: Float): Boolean {
-        if (lat < 8.0f || lat > 72.0f) return false
+        if (lat < 8.0f || lat > 92.0f) return false
         val originBayS = 28f
         val destBayS = (totalLength - 42f).coerceAtLeast(120f)
-        return kotlin.math.abs(s - originBayS) <= 52f || kotlin.math.abs(s - destBayS) <= 52f
+        return kotlin.math.abs(s - originBayS) <= 68f || kotlin.math.abs(s - destBayS) <= 68f
     }
 
     fun nearestGasStationName(s: Float): String? {
@@ -331,26 +337,48 @@ class MexicoRoadWorld(
         return false
     }
 
-    val tollBoothDistances: List<Float> by lazy {
-        if (route.tollBoothCount <= 0) emptyList()
-        else {
+    val tollPlazas: List<TollPlaza> by lazy {
+        if (route.realTollBooths.isNotEmpty()) {
+            val scale = totalLength / route.realWorldKm.coerceAtLeast(1).toFloat() / 1000f
+            route.realTollBooths.map { tb ->
+                TollPlaza(
+                    s = (tb.kmFromStart * 1000f * scale).coerceIn(480f, totalLength - 520f),
+                    name = tb.name,
+                    feeMxn = tb.feeMxn
+                )
+            }.sortedBy { it.s }
+        } else if (route.tollBoothCount <= 0) {
+            emptyList()
+        } else {
             val interval = totalLength / (route.tollBoothCount + 1)
-            (1..route.tollBoothCount).map { it * interval }
+            (1..route.tollBoothCount).map { idx ->
+                TollPlaza(
+                    s = (idx * interval).coerceIn(480f, totalLength - 520f),
+                    name = "Caseta ${route.highwayCode} #$idx",
+                    feeMxn = 195 + (idx % 3) * 35
+                )
+            }
         }
+    }
+
+    val tollBoothDistances: List<Float> by lazy {
+        tollPlazas.map { it.s }
     }
 
     val roadImperfections: List<RoadImperfection> by lazy {
         val list = ArrayList<RoadImperfection>()
         val rng = Random(route.id.hashCode() xor 0x3A17B5)
-        var s = 180f
+        var s = 680f
         var idx = 0
-        while (s < totalLength - 180f) {
-            if (!isInsideGasStationPad(s, 14f) && !isInsideCompanyYardPad(s, 22f)) {
+        while (s < totalLength - 380f) {
+            if (!isInsideGasStationPad(s, 14f) && !isInsideCompanyYardPad(s, 22f) &&
+                tollBoothDistances.none { kotlin.math.abs(it - s) < 120f }
+            ) {
                 val lane = if (idx % 2 == 0) 2.2f + rng.nextFloat() * 2.4f else -(2.2f + rng.nextFloat() * 2.4f)
                 val roll = rng.nextFloat()
                 val kind = when {
-                    roll < 0.36f -> RoadImperfectionKind.POTHOLE
-                    roll < 0.62f -> RoadImperfectionKind.SAND_SPILL
+                    roll < 0.24f -> RoadImperfectionKind.POTHOLE
+                    roll < 0.56f -> RoadImperfectionKind.SAND_SPILL
                     roll < 0.84f -> RoadImperfectionKind.ASPHALT_PATCH
                     else -> RoadImperfectionKind.OIL_STREAK
                 }
@@ -363,19 +391,20 @@ class MexicoRoadWorld(
                         laneOffset = lane,
                         kind = kind,
                         radius = when (kind) {
-                            RoadImperfectionKind.POTHOLE -> 1.15f + rng.nextFloat() * 0.45f
-                            RoadImperfectionKind.SAND_SPILL -> 2.1f + rng.nextFloat() * 0.9f
-                            RoadImperfectionKind.ASPHALT_PATCH -> 1.9f + rng.nextFloat() * 0.8f
-                            RoadImperfectionKind.OIL_STREAK -> 1.6f + rng.nextFloat() * 0.6f
+                            RoadImperfectionKind.POTHOLE -> 1.05f + rng.nextFloat() * 0.35f
+                            RoadImperfectionKind.SAND_SPILL -> 2.0f + rng.nextFloat() * 0.8f
+                            RoadImperfectionKind.ASPHALT_PATCH -> 1.8f + rng.nextFloat() * 0.7f
+                            RoadImperfectionKind.OIL_STREAK -> 1.5f + rng.nextFloat() * 0.5f
                         },
                         x = sample.x + rx * lane,
-                        y = sample.y + 0.035f,
+                        y = sample.y + 0.032f,
                         z = sample.z + rz * lane,
-                        yawRad = sample.headingRad + (rng.nextFloat() - 0.5f) * 0.4f
+                        yawRad = sample.headingRad + (rng.nextFloat() - 0.5f) * 0.35f
                     )
                 )
             }
-            s += 95f + rng.nextFloat() * 145f
+            // Much rarer, realistic Mexican highway spacing (every ~460m..920m)
+            s += 460f + rng.nextFloat() * 460f
             idx++
         }
         list
@@ -384,10 +413,10 @@ class MexicoRoadWorld(
     val accidentScenes: List<AccidentScene> by lazy {
         val list = ArrayList<AccidentScene>()
         val rng = Random(route.id.hashCode() xor 0x6F0D1E)
-        var s = 680f.coerceAtMost(totalLength * 0.32f)
+        var s = 2850f.coerceAtMost(totalLength * 0.48f)
         var idx = 0
-        while (s < totalLength - 520f) {
-            if (!isNearGasStation(s)) {
+        while (s < totalLength - 820f) {
+            if (!isNearGasStation(s) && tollBoothDistances.none { kotlin.math.abs(it - s) < 350f }) {
                 val side = if (idx % 2 == 0) 6.6f else -6.6f
                 list.add(
                     AccidentScene(
@@ -401,7 +430,8 @@ class MexicoRoadWorld(
                     )
                 )
             }
-            s += 2600f + rng.nextFloat() * 1800f
+            // Much rarer realistic highway accident occurrence (every ~7.8 - 13.5 km)
+            s += 7800f + rng.nextFloat() * 5700f
             idx++
         }
         list
@@ -409,11 +439,12 @@ class MexicoRoadWorld(
 
     val policeCheckpoints: List<PoliceCheckpoint> by lazy {
         val list = ArrayList<PoliceCheckpoint>()
-        var s = 340f.coerceAtMost(totalLength * 0.2f)
+        var s = 1480f.coerceAtMost(totalLength * 0.28f)
         var idx = 0
-        while (s < totalLength - 380f) {
-            val tooCloseToAccident = accidentScenes.any { kotlin.math.abs(it.s - s) < 260f }
-            if (!tooCloseToAccident && !isNearGasStation(s)) {
+        while (s < totalLength - 580f) {
+            val tooCloseToAccident = accidentScenes.any { kotlin.math.abs(it.s - s) < 420f }
+            val tooCloseToToll = tollBoothDistances.any { kotlin.math.abs(it - s) < 320f }
+            if (!tooCloseToAccident && !tooCloseToToll && !isNearGasStation(s)) {
                 list.add(
                     PoliceCheckpoint(
                         s = s,
@@ -422,7 +453,7 @@ class MexicoRoadWorld(
                     )
                 )
             }
-            s += 1550f
+            s += 4200f
             idx++
         }
         list
@@ -561,9 +592,9 @@ class MexicoRoadWorld(
         val sample = sampleAtDistance(stationS)
         val rx = -cos(sample.headingRad)
         val rz = sin(sample.headingRad)
-        // Station sits at lat=25.0m on +right side; heavy diesel pump island 2 sits at local X=-1.8m -> net 26.8m right
-        val pumpX = sample.x + rx * 26.8f
-        val pumpZ = sample.z + rz * 26.8f
+        // Station sits at lat=31.0m on +right side; heavy diesel pump island 2 sits at local X=-2.2m -> net 33.2m right
+        val pumpX = sample.x + rx * 33.2f
+        val pumpZ = sample.z + rz * 33.2f
         return Triple(pumpX, sample.y + 1.15f, pumpZ)
     }
 
@@ -734,17 +765,17 @@ class MexicoRoadWorld(
         val firstGrid = ((startS / step).toInt() * step).coerceAtLeast(step)
         val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
 
-        // 1:1 full-scale Mexican company freight hubs at origin (s=28m) and destination (s=total-42m), right side lat=40.0m
+        // Larger 1:1 full-scale Mexican company freight hubs at origin (s=28m) and destination (s=total-42m), right side lat=48.0m
         val originBayS = 28f
-        if (originBayS in (startS - 70f)..(endS + 70f)) {
+        if (originBayS in (startS - 90f)..(endS + 90f)) {
             val os = sampleAtDistance(originBayS)
             val orx = -cos(os.headingRad)
             val orz = sin(os.headingRad)
             props.add(
                 SceneryProp(
-                    os.x + orx * 40.0f,
+                    os.x + orx * 48.0f,
                     os.y - 0.04f,
-                    os.z + orz * 40.0f,
+                    os.z + orz * 48.0f,
                     os.headingRad,
                     1.0f,
                     PropKind.COMPANY_WAREHOUSE
@@ -752,15 +783,15 @@ class MexicoRoadWorld(
             )
         }
         val destBayS = (totalLength - 42f).coerceAtLeast(120f)
-        if (destBayS in (startS - 70f)..(endS + 70f)) {
+        if (destBayS in (startS - 90f)..(endS + 90f)) {
             val ds = sampleAtDistance(destBayS)
             val drx = -cos(ds.headingRad)
             val drz = sin(ds.headingRad)
             props.add(
                 SceneryProp(
-                    ds.x + drx * 40.0f,
+                    ds.x + drx * 48.0f,
                     ds.y - 0.04f,
-                    ds.z + drz * 40.0f,
+                    ds.z + drz * 48.0f,
                     ds.headingRad,
                     1.0f,
                     PropKind.COMPANY_WAREHOUSE
@@ -768,23 +799,31 @@ class MexicoRoadWorld(
             )
         }
 
-        // 1:1 Pull-through diesel truck-stop gas stations on RIGHT side (lat=25.0m) at real-world km positions
+        // Larger 1:1 Pull-through diesel truck-stop gas stations on RIGHT side (lat=31.0m) at real-world km positions
         for (i in gasStationDistances.indices) {
             val gs = gasStationDistances[i]
-            if (gs in (startS - 55f)..(endS + 55f)) {
+            if (gs in (startS - 78f)..(endS + 78f)) {
                 val gsSample = sampleAtDistance(gs)
                 val grx = -cos(gsSample.headingRad)
                 val grz = sin(gsSample.headingRad)
                 props.add(
                     SceneryProp(
-                        gsSample.x + grx * 25.0f,
+                        gsSample.x + grx * 31.0f,
                         gsSample.y - 0.04f,
-                        gsSample.z + grz * 25.0f,
+                        gsSample.z + grz * 31.0f,
                         gsSample.headingRad,
                         1.0f,
                         PropKind.GAS_STATION
                     )
                 )
+            }
+        }
+
+        // CAPUFE Toll Plazas at exact real-world km marks
+        for (tp in tollPlazas) {
+            if (tp.s in (startS - 35f)..(endS + 35f)) {
+                val ts = sampleAtDistance(tp.s)
+                props.add(SceneryProp(ts.x, ts.y, ts.z, ts.headingRad, 1.0f, PropKind.TOLL_BOOTH))
             }
         }
 
@@ -796,8 +835,7 @@ class MexicoRoadWorld(
             val lx = cos(sample.headingRad)
             val lz = -sin(sample.headingRad)
 
-            if (s > 500f && (s % tollInterval) < step) {
-                props.add(SceneryProp(sample.x, sample.y, sample.z, sample.headingRad, 1.0f, PropKind.TOLL_BOOTH))
+            if (tollBoothDistances.any { kotlin.math.abs(it - s) < 42f }) {
                 s += step
                 continue
             }
@@ -816,8 +854,8 @@ class MexicoRoadWorld(
                 )
             }
 
-            val nearAnyGasRight = gasStationDistances.any { kotlin.math.abs(it - s) < 52f }
-            val nearCompanyRight = kotlin.math.abs(s - originBayS) < 62f || kotlin.math.abs(s - destBayS) < 62f
+            val nearAnyGasRight = gasStationDistances.any { kotlin.math.abs(it - s) < 74f }
+            val nearCompanyRight = kotlin.math.abs(s - originBayS) < 82f || kotlin.math.abs(s - destBayS) < 82f
             val blockRight = nearAnyGasRight || nearCompanyRight
 
             // Check real-world settlement zone (Rancho / Pueblo / Ciudad)
@@ -1167,31 +1205,69 @@ object MexicoRoadGenerator {
         for (i in 0..count) {
             val s = i * coarseStep
             val km = s / 1000f
-            val (curv, slope) = when (route.biome) {
-                MexicoBiome.ALTIPLANO -> {
-                    val c = 0.0012f * sin(km * 0.45f) + 0.0008f * cos(km * 0.19f)
-                    val g = 0.038f * sin(km * 0.55f) + 0.014f * cos(km * 1.1f)
+            val (curv, slope) = when (route.id) {
+                "mx_40d" -> {
+                    // Espinazo del Diablo: dramatic winding canyon curves & sustained climbs/descents
+                    val c = 0.0042f * sin(km * 1.15f) + 0.0026f * cos(km * 0.58f) + 0.0012f * sin(km * 2.1f)
+                    val g = 0.068f * sin(km * 0.72f) - 0.028f * cos(km * 1.35f)
                     c to g
                 }
-                MexicoBiome.SIERRA_MADRE -> {
-                    val c = 0.0032f * sin(km * 0.95f) + 0.0020f * cos(km * 0.52f)
-                    val g = 0.075f * sin(km * 0.65f) - 0.025f * cos(km * 1.35f)
+                "mx_15d_gdl_tepic" -> {
+                    // Plan de Barrancas: deep sweeping ravine descents & climbs around canyon bends
+                    val c = 0.0038f * sin(km * 0.92f) + 0.0024f * cos(km * 0.44f)
+                    val g = -0.058f * sin(km * 0.48f) + 0.036f * cos(km * 0.98f)
                     c to g
                 }
-                MexicoBiome.SELVA_NIEBLA -> {
-                    val c = 0.0026f * sin(km * 0.80f) + 0.0016f * cos(km * 0.42f)
-                    val g = -0.055f * (0.5f + 0.5f * sin(km * 0.35f)) + 0.022f * cos(km * 0.9f)
+                "mx_150d" -> {
+                    // Cumbres de Maltrata: long continuous mountain switchback descent to Gulf coast
+                    val c = 0.0034f * sin(km * 0.88f) + 0.0022f * cos(km * 0.46f)
+                    val g = -0.052f * (0.45f + 0.55f * sin(km * 0.36f)) + 0.026f * cos(km * 0.95f)
                     c to g
                 }
-                MexicoBiome.DESIERTO_SONORA -> {
-                    val c = 0.0006f * sin(km * 0.25f)
-                    val g = 0.020f * sin(km * 0.35f)
+                "mx_110_salamanca", "mx_sal_110_piedad" -> {
+                    // Real Bajío Carr. 110: gentle river bends & rolling agricultural hills near Abasolo/Pénjamo
+                    val c = 0.0020f * sin(km * 0.62f) + 0.0011f * cos(km * 0.28f)
+                    val g = 0.032f * sin(km * 0.58f) + 0.015f * cos(km * 1.25f)
                     c to g
                 }
-                MexicoBiome.CANON_NORTE -> {
-                    val c = 0.0018f * sin(km * 0.60f) + 0.0010f * cos(km * 0.31f)
-                    val g = -0.032f * sin(km * 0.48f) + 0.018f * cos(km * 0.85f)
+                "mx_57d", "mx_qro_cdmx" -> {
+                    // Carr. 57D: long sweeping tollway arcs, Tepeji / Palmillas climbs
+                    val c = 0.0016f * sin(km * 0.42f) + 0.0010f * cos(km * 0.22f)
+                    val g = 0.042f * sin(km * 0.48f) + 0.018f * cos(km * 1.02f)
                     c to g
+                }
+                "mx_85d", "mx_slp_mty" -> {
+                    // Cañón de La Huasteca: canyon walls, sweeping curves & steady Northern Sierra grades
+                    val c = 0.0025f * sin(km * 0.68f) + 0.0014f * cos(km * 0.34f)
+                    val g = -0.038f * sin(km * 0.52f) + 0.024f * cos(km * 0.92f)
+                    c to g
+                }
+                else -> when (route.biome) {
+                    MexicoBiome.ALTIPLANO -> {
+                        val c = 0.0014f * sin(km * 0.48f) + 0.0009f * cos(km * 0.21f)
+                        val g = 0.038f * sin(km * 0.55f) + 0.014f * cos(km * 1.1f)
+                        c to g
+                    }
+                    MexicoBiome.SIERRA_MADRE -> {
+                        val c = 0.0036f * sin(km * 0.98f) + 0.0022f * cos(km * 0.52f)
+                        val g = 0.068f * sin(km * 0.65f) - 0.026f * cos(km * 1.35f)
+                        c to g
+                    }
+                    MexicoBiome.SELVA_NIEBLA -> {
+                        val c = 0.0028f * sin(km * 0.80f) + 0.0018f * cos(km * 0.42f)
+                        val g = -0.055f * (0.5f + 0.5f * sin(km * 0.35f)) + 0.022f * cos(km * 0.9f)
+                        c to g
+                    }
+                    MexicoBiome.DESIERTO_SONORA -> {
+                        val c = 0.0008f * sin(km * 0.26f)
+                        val g = 0.022f * sin(km * 0.38f)
+                        c to g
+                    }
+                    MexicoBiome.CANON_NORTE -> {
+                        val c = 0.0020f * sin(km * 0.62f) + 0.0012f * cos(km * 0.31f)
+                        val g = -0.034f * sin(km * 0.48f) + 0.018f * cos(km * 0.85f)
+                        c to g
+                    }
                 }
             }
 
@@ -1203,7 +1279,7 @@ object MexicoRoadGenerator {
             }
             val edgeFlatten = edgeT * edgeT * (3f - 2f * edgeT)
             val effCurv = curv * edgeFlatten
-            val effSlope = (slope * edgeFlatten).coerceIn(-0.062f, 0.062f)
+            val effSlope = (slope * edgeFlatten).coerceIn(-0.072f, 0.072f)
 
             nodes.add(
                 RoadNode(

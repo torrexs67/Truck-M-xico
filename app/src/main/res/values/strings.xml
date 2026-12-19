@@ -12,7 +12,7 @@
     <string name="title_settings">Opciones Gráficas y Táctiles</string>
     <string name="music_import_btn">Importar MP3 del Teléfono</string>
     <string name="music_empty_title">Tu estéreo de cabina está vacío</string>
-    <string name="music_empty_desc">Escanea tu carpeta local (BitChord o Música) o repositorios de BitChord en GitHub para reproducir directo sin descargar MP3.</string>
+    <string name="music_empty_desc">Agrega tus archivos MP3 guardados en el dispositivo para escucharlos dentro de la cabina.</string>
     <string name="air_warning_low">¡PRESIÓN DE AIRE BAJA!</string>
     <string name="air_warning_spring">FRENOS DE EMERGENCIA ACTIVADOS</string>
     <string name="pause_title">Simulación en Pausa</string>

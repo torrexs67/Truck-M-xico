@@ -83,7 +83,7 @@ class InteractiveTruckGLSurfaceView(
             }
             MotionEvent.ACTION_MOVE -> {
                 val idx = event.findPointerIndex(activePointerId)
-                if (idx >= 0 && event.pointerCount == 1) {
+                if (idx >= 0) {
                     val x = event.getX(idx)
                     val y = event.getY(idx)
                     val dx = x - lastX

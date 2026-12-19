@@ -88,6 +88,7 @@ import com.example.data.MusicPlayerState
 import com.example.data.PedalControlMode
 import com.example.data.ScreenOrientationMode
 import com.example.data.SteeringControlMode
+import com.example.data.TrailerCouplingPhase
 import com.example.data.TrailerType
 import com.example.data.TransmissionMode
 import com.example.data.WeatherMode
@@ -149,6 +150,7 @@ fun DriveScreen(
     onZoomDelta: (Float) -> Unit,
     onCycleCamera: () -> Unit,
     onToggleIgnition: () -> Unit,
+    onToggleHood: () -> Unit = {},
     onExitTruck: () -> Unit,
     onEnterTruck: () -> Unit,
     onWalkMoveChanged: (Float, Float) -> Unit,
@@ -174,6 +176,13 @@ fun DriveScreen(
     onToggleCabDomeLight: () -> Unit,
     onCycleWipers: () -> Unit,
     onPerformCargoAction: () -> Unit,
+    onToggleCruise: () -> Unit = {},
+    onAdjustCruiseSpeed: (Float) -> Unit = {},
+    onConnectHoses: () -> Unit = {},
+    onRaiseLandingGear: () -> Unit = {},
+    onLowerLandingGear: () -> Unit = {},
+    onDisconnectHoses: () -> Unit = {},
+    onJumpToFifthWheel: () -> Unit = {},
     onPayPoliceFine: () -> Unit = {},
     onCycleJakeBrake: () -> Unit,
     onToggleParkingBrake: () -> Unit,
@@ -422,6 +431,12 @@ fun DriveScreen(
                 onRefuelHoldChanged = onRefuelHoldChanged,
                 onEnterTruck = onEnterTruck,
                 onToggleIgnition = onToggleIgnition,
+                onToggleHood = onToggleHood,
+                onConnectHoses = onConnectHoses,
+                onRaiseLandingGear = onRaiseLandingGear,
+                onLowerLandingGear = onLowerLandingGear,
+                onDisconnectHoses = onDisconnectHoses,
+                onJumpToFifthWheel = onJumpToFifthWheel,
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
@@ -600,6 +615,68 @@ fun DriveScreen(
                                     }
                                 }
                             }
+                            if (abs(sim.speedKmh) < 10f || sim.hoodOpen) {
+                                Surface(
+                                    onClick = onToggleHood,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (sim.hoodOpen) DieselAmber.copy(alpha = 0.28f) else CabSlate.copy(alpha = 0.82f),
+                                    border = BorderStroke(1.dp, if (sim.hoodOpen) DieselAmber else ChromeSilver.copy(alpha = 0.35f)),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("btn_toggle_hood")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text(
+                                            text = if (sim.hoodOpen) "Cerrar Cofre" else "Abrir Cofre",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (sim.hoodOpen) DieselAmber else ChromeSilver
+                                        )
+                                    }
+                                }
+                            }
+                            if (sim.cruiseControlEnabled) {
+                                Surface(
+                                    onClick = { onAdjustCruiseSpeed(-5f) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = CabSlate.copy(alpha = 0.88f),
+                                    border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.65f)),
+                                    modifier = Modifier.height(48.dp).testTag("btn_cruise_minus")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text("-5", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = HighwayGreen)
+                                    }
+                                }
+                            }
+                            Surface(
+                                onClick = onToggleCruise,
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (sim.cruiseControlEnabled) HighwayGreen.copy(alpha = 0.28f) else CabSlate.copy(alpha = 0.82f),
+                                border = BorderStroke(1.2.dp, if (sim.cruiseControlEnabled) HighwayGreen else ChromeSilver.copy(alpha = 0.35f)),
+                                modifier = Modifier.height(48.dp).testTag("btn_cruise_toggle")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                    Text(
+                                        text = if (sim.cruiseControlEnabled) "CC ${sim.cruiseTargetSpeedKmh.roundToInt()}" else "CC",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (sim.cruiseControlEnabled) HighwayGreen else ChromeSilver
+                                    )
+                                }
+                            }
+                            if (sim.cruiseControlEnabled) {
+                                Surface(
+                                    onClick = { onAdjustCruiseSpeed(5f) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = CabSlate.copy(alpha = 0.88f),
+                                    border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.65f)),
+                                    modifier = Modifier.height(48.dp).testTag("btn_cruise_plus")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                                        Text("+5", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = HighwayGreen)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -702,100 +779,191 @@ fun DriveScreen(
             }
         }
 
-        // Compact Company Load / Unload bay guidance pill & action button
-        if (!isSleeping && !isEditingControls && !isWalkingMode && !showFullMap) {
-            when (sim.cargoJobPhase) {
-                CargoJobPhase.READY_TO_LOAD -> {
-                    Button(
-                        onClick = onPerformCargoAction,
-                        colors = ButtonDefaults.buttonColors(containerColor = HighwayGreen, contentColor = Color(0xFF002013)),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(top = 64.dp)
-                            .height(48.dp)
-                            .testTag("btn_cargo_load")
-                    ) {
-                        Text("Cargar en ${route.originCompany}", fontWeight = FontWeight.Bold)
-                    }
-                }
-                CargoJobPhase.READY_TO_UNLOAD -> {
-                    Button(
-                        onClick = onPerformCargoAction,
-                        colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(top = 64.dp)
-                            .height(48.dp)
-                            .testTag("btn_cargo_unload")
-                    ) {
-                        Text("Descargar en ${route.destinationCompany}", fontWeight = FontWeight.Bold)
-                    }
-                }
-                CargoJobPhase.TO_LOAD -> {
-                    Surface(
-                        color = CabSlate.copy(alpha = 0.88f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .padding(top = 64.dp)
-                    ) {
-                        Text(
-                            text = "Entra al patio de ${route.originCompany} (${sim.distanceToBayMeters.roundToInt()} m) para cargar",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = DieselAmber,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-                CargoJobPhase.IN_TRANSIT -> {
-                    if (sim.hasCompanyBay && sim.distanceToBayMeters < 220f) {
-                        Surface(
-                            color = CabSlate.copy(alpha = 0.88f),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.75f)),
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .windowInsetsPadding(WindowInsets.statusBars)
-                                .padding(top = 64.dp)
-                        ) {
-                            Text(
-                                text = "Detente en ${route.destinationCompany} (${sim.distanceToBayMeters.roundToInt()} m) para descargar",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = HighwayGreen,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-                }
-                CargoJobPhase.COMPLETED -> Unit
-            }
-        }
-
-        // Federal police checkpoint proximity alert pill
-        if (sim.policeNearby && !sim.policeStopActive && !isSleeping && !showFullMap) {
-            Surface(
-                color = CabSlate.copy(alpha = 0.90f),
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.3.dp, AirAlertRed.copy(alpha = 0.85f)),
+        // Unified Top Banner Stack (Cargo guidance, CAPUFE Toll Plaza, Checkpoints & Police Stop)
+        if (!isSleeping && !isEditingControls && !showFullMap) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.statusBars)
-                    .padding(top = 114.dp)
-                    .testTag("police_checkpoint_badge")
+                    .padding(top = 60.dp, start = 12.dp, end = 12.dp)
+                    .widthIn(max = 520.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = "RETÉN • Máx ${sim.policeSpeedLimitKmh} km/h",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = AirAlertRed,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+                if (sim.policeStopActive) {
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, AirAlertRed.copy(alpha = 0.90f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "ALTO DE PATRULLA FEDERAL",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AirAlertRed
+                                )
+                                Text(
+                                    text = "${sim.policeStopReason.ifBlank { "Detención en retén federal." }} • Multa: \$${sim.policeFineMxn} MXN",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ChromeSilver
+                                )
+                            }
+                            Button(
+                                onClick = onPayPoliceFine,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = DieselAmber,
+                                    contentColor = Color(0xFF1A1100)
+                                ),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("police_pay_button")
+                            ) {
+                                Text("Pagar y Continuar", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else if (sim.policeNearby) {
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.3.dp, AirAlertRed.copy(alpha = 0.85f)),
+                        modifier = Modifier.testTag("police_checkpoint_badge")
+                    ) {
+                        Text(
+                            text = "RETÉN FEDERAL • Máx ${sim.policeSpeedLimitKmh} km/h",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = AirAlertRed,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (sim.tollBannerTimer > 0f && sim.tollPlazaName.isNotBlank()) {
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.90f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, HighwayGreen.copy(alpha = 0.85f)),
+                        modifier = Modifier.testTag("toll_paid_banner")
+                    ) {
+                        Text(
+                            text = "CASETA ${sim.tollPlazaName} • Peaje pagado: \$${sim.tollFeeMxn} MXN",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = HighwayGreen,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                } else if (sim.tollNearby && sim.tollPlazaName.isNotBlank()) {
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, DieselAmber.copy(alpha = 0.80f)),
+                        modifier = Modifier.testTag("toll_nearby_banner")
+                    ) {
+                        Text(
+                            text = "PRÓXIMA CASETA: ${sim.tollPlazaName} • Cuota \$${sim.tollFeeMxn} MXN",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = DieselAmber,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (!isWalkingMode) {
+                    when (sim.trailerCouplingPhase) {
+                        TrailerCouplingPhase.DETACHED_AT_ORIGIN -> {
+                            Surface(
+                                color = CabSlate.copy(alpha = 0.90f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.2.dp, DieselAmber.copy(alpha = 0.85f))
+                            ) {
+                                Text(
+                                    text = "Reversa al remolque (${sim.tractorToKingpinMeters.roundToInt()} m • ${sim.alignHeadingDiffDeg.roundToInt()}°) para enganchar",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DieselAmber,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        TrailerCouplingPhase.ALIGNED_FOR_COUPLING -> {
+                            Button(
+                                onClick = onPerformCargoAction,
+                                colors = ButtonDefaults.buttonColors(containerColor = HighwayGreen, contentColor = Color(0xFF002013)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("btn_exit_to_couple")
+                            ) {
+                                Text("Bajar para enganchar mangueras", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN -> {
+                            Button(
+                                onClick = onPerformCargoAction,
+                                colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("btn_exit_to_raise_legs")
+                            ) {
+                                Text("Bajar para subir patas", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TrailerCouplingPhase.COUPLED_IN_TRANSIT -> {
+                            if (sim.hasCompanyBay && sim.trailerToBayMeters < 220f) {
+                                Surface(
+                                    color = CabSlate.copy(alpha = 0.90f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.2.dp, HighwayGreen.copy(alpha = 0.80f))
+                                ) {
+                                    Text(
+                                        text = "Estaciona el remolque en el andén (${sim.trailerToBayMeters.roundToInt()} m • ${sim.alignHeadingDiffDeg.roundToInt()}°)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = HighwayGreen,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+                        TrailerCouplingPhase.PARKED_IN_DROP_BAY -> {
+                            Button(
+                                onClick = onPerformCargoAction,
+                                colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("btn_exit_to_lower_legs")
+                            ) {
+                                Text("Bajar para bajar patas", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TrailerCouplingPhase.GEAR_DOWN_NEEDS_UNCOUPLE -> {
+                            Button(
+                                onClick = onPerformCargoAction,
+                                colors = ButtonDefaults.buttonColors(containerColor = AirAlertRed, contentColor = Color.White),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("btn_exit_to_uncouple")
+                            ) {
+                                Text("Bajar para desenganchar", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TrailerCouplingPhase.DELIVERED -> Unit
+                    }
+                }
             }
         }
 
@@ -1022,64 +1190,6 @@ fun DriveScreen(
         )
     }
 
-    if (sim.policeStopActive) {
-        AlertDialog(
-            onDismissRequest = {},
-            containerColor = CabSlate,
-            title = {
-                Text(
-                    text = "ALTO DE PATRULLA FEDERAL",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = AirAlertRed
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = sim.policeStopReason.ifBlank { "Detención preventiva en retén federal." },
-                        color = ChromeSilver,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = CabPanel,
-                        border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.6f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text("Multa federal:", color = SteelMuted, style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                text = "$${sim.policeFineMxn} MXN",
-                                color = DieselAmber,
-                                fontWeight = FontWeight.Bold,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = onPayPoliceFine,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DieselAmber,
-                        contentColor = Color(0xFF1A1100)
-                    ),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("police_pay_button")
-                ) {
-                    Text("Pagar y Continuar", fontWeight = FontWeight.Bold)
-                }
-            }
-        )
-    }
 }
 
 @Composable
@@ -1094,6 +1204,12 @@ private fun WalkAroundInspectionOverlay(
     onRefuelHoldChanged: (Boolean) -> Unit,
     onEnterTruck: () -> Unit,
     onToggleIgnition: () -> Unit,
+    onToggleHood: () -> Unit = {},
+    onConnectHoses: () -> Unit = {},
+    onRaiseLandingGear: () -> Unit = {},
+    onLowerLandingGear: () -> Unit = {},
+    onDisconnectHoses: () -> Unit = {},
+    onJumpToFifthWheel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     if (sim.walkPhase != WalkPhase.WALKING_INSPECT) {
@@ -1222,6 +1338,83 @@ private fun WalkAroundInspectionOverlay(
                 }
             }
 
+            // Contextual Manual Fifth-Wheel Coupling, Air Hoses & Landing Gear Crank Controls
+            when (sim.trailerCouplingPhase) {
+                TrailerCouplingPhase.ALIGNED_FOR_COUPLING -> {
+                    Surface(
+                        onClick = onConnectHoses,
+                        shape = RoundedCornerShape(12.dp),
+                        color = HighwayGreen.copy(alpha = 0.94f),
+                        border = BorderStroke(1.5.dp, Color(0xFFB7FFD6)),
+                        modifier = Modifier.height(48.dp).testTag("btn_couple_hoses")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Text(
+                                text = "Conectar mangueras y enganchar",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF002013)
+                            )
+                        }
+                    }
+                }
+                TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN -> {
+                    Surface(
+                        onClick = onRaiseLandingGear,
+                        shape = RoundedCornerShape(12.dp),
+                        color = DieselAmber.copy(alpha = 0.94f),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                        modifier = Modifier.height(48.dp).testTag("btn_raise_legs")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Text(
+                                text = "Subir patas del remolque",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1A1100)
+                            )
+                        }
+                    }
+                }
+                TrailerCouplingPhase.PARKED_IN_DROP_BAY -> {
+                    Surface(
+                        onClick = onLowerLandingGear,
+                        shape = RoundedCornerShape(12.dp),
+                        color = DieselAmber.copy(alpha = 0.94f),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                        modifier = Modifier.height(48.dp).testTag("btn_lower_legs")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Text(
+                                text = "Bajar patas del remolque",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF1A1100)
+                            )
+                        }
+                    }
+                }
+                TrailerCouplingPhase.GEAR_DOWN_NEEDS_UNCOUPLE -> {
+                    Surface(
+                        onClick = onDisconnectHoses,
+                        shape = RoundedCornerShape(12.dp),
+                        color = AirAlertRed.copy(alpha = 0.94f),
+                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                        modifier = Modifier.height(48.dp).testTag("btn_uncouple_hoses")
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Text(
+                                text = "Desconectar y desenganchar",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                else -> Unit
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (sim.nearGasStation) {
                     InspectChip("Bomba") { onJumpToFuelPump() }
@@ -1229,6 +1422,7 @@ private fun WalkAroundInspectionOverlay(
                         onJumpInspectZone(2.15f, -0.35f, -88f, "Tanque de diésel • Mantén 'Llenar diésel'")
                     }
                 }
+                InspectChip("Quinta Rueda") { onJumpToFifthWheel() }
                 InspectChip("Motor") {
                     onJumpInspectZone(2.3f, 2.7f, 128f, "Inspección de motor y radiador")
                 }
@@ -1252,6 +1446,22 @@ private fun WalkAroundInspectionOverlay(
                             text = if (sim.engineRunning) "Motor ON" else "Motor OFF",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (sim.engineRunning) HighwayGreen else AirAlertRed
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onToggleHood,
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (sim.hoodOpen) DieselAmber.copy(alpha = 0.28f) else CabSlate.copy(alpha = 0.88f),
+                    border = BorderStroke(1.2.dp, if (sim.hoodOpen) DieselAmber else SkyCyan.copy(alpha = 0.65f)),
+                    modifier = Modifier.height(48.dp).testTag("btn_toggle_hood_walk")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                        Text(
+                            text = if (sim.hoodOpen) "Cerrar Cofre" else "Abrir Cofre",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (sim.hoodOpen) DieselAmber else SkyCyan
                         )
                     }
                 }

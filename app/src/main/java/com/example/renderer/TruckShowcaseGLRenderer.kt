@@ -65,8 +65,13 @@ class TruckShowcaseGLRenderer(
 
     private var turntableMesh: MeshData? = null
     private var tractorMesh: MeshData? = null
+    private var cabInteriorMesh: MeshData? = null
+    private var steeringWheelMesh: MeshData? = null
+    private var gearShifterMesh: MeshData? = null
     private var trailerMesh: MeshData? = null
+    private var landingGearMesh: MeshData? = null
     private var cabDoorMesh: MeshData? = null
+    private var exteriorMirrorsMesh: MeshData? = null
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -167,17 +172,37 @@ class TruckShowcaseGLRenderer(
         turntableMesh?.let { drawMesh(it) }
 
         // Shift tractor + trailer forward +3.3m so the full 17m rig balances cleanly over the turntable center
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 0f, 0f, 3.3f)
         tractorMesh?.let { drawMesh(it) }
+        cabInteriorMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, 1.10f, 1.42f, 3.3f + 1.10f)
+        Matrix.translateM(modelMatrix, 0, 0.48f, 2.11f, 3.3f + 0.61f)
+        Matrix.rotateM(modelMatrix, 0, -24f, 1f, 0f, 0f)
+        steeringWheelMesh?.let { drawMesh(it) }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0.04f, 1.56f, 3.3f + 0.45f)
+        gearShifterMesh?.let { drawMesh(it) }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 1.12f, 1.42f, 3.3f + 1.08f)
         cabDoorMesh?.let { drawMesh(it) }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0f, 0f, 3.3f)
+        exteriorMirrorsMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 0f, 0f, 3.3f - 2.5f)
         trailerMesh?.let { drawMesh(it) }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0f, 0.44f, 3.3f - 2.5f)
+        landingGearMesh?.let { drawMesh(it) }
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
 
         GLES20.glDisableVertexAttribArray(aPosHandle)
         GLES20.glDisableVertexAttribArray(aNormalHandle)
@@ -188,15 +213,25 @@ class TruckShowcaseGLRenderer(
     private fun rebuildTruckMeshes() {
         needsRebuild = false
         tractorMesh?.let { deleteVbo(it) }
+        cabInteriorMesh?.let { deleteVbo(it) }
+        steeringWheelMesh?.let { deleteVbo(it) }
+        gearShifterMesh?.let { deleteVbo(it) }
         trailerMesh?.let { deleteVbo(it) }
+        landingGearMesh?.let { deleteVbo(it) }
         cabDoorMesh?.let { deleteVbo(it) }
+        exteriorMirrorsMesh?.let { deleteVbo(it) }
 
         val spec = pendingTruck
         val livery = pendingLivery
         val trailer = pendingTrailer
         tractorMesh = LowPolyMeshBuilder.buildAmericanTractor(spec, livery)
+        cabInteriorMesh = LowPolyMeshBuilder.buildCabInteriorAndSleeper(spec, livery, includeExteriorHood = false)
+        steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh()
+        gearShifterMesh = LowPolyMeshBuilder.buildGearShifterMesh()
         trailerMesh = LowPolyMeshBuilder.buildTrailer(trailer, livery)
+        landingGearMesh = LowPolyMeshBuilder.buildTrailerLandingGearMesh()
         cabDoorMesh = LowPolyMeshBuilder.buildCabDoorMesh(livery)
+        exteriorMirrorsMesh = LowPolyMeshBuilder.buildExteriorMirrorsMesh(spec)
     }
 
     private fun ensureVbo(mesh: MeshData) {

@@ -239,6 +239,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
                 val gfx = _graphicsSettings.value
                 engine.setRefuelingHeld(refuelHoldInput)
+                val physicsCallbacks = object : com.example.simulation.TruckAudioCallbacks by audioEngine {
+                    override fun onTollPaid(feeMxn: Int) {
+                        audioEngine.onTollPaid(feeMxn)
+                        if (feeMxn > 0) {
+                            val old = _careerStats.value
+                            val updated = old.copy(balanceMxn = (old.balanceMxn - feeMxn).coerceAtLeast(0))
+                            _careerStats.value = updated
+                            settingsRepo.saveCareerStats(updated)
+                        }
+                    }
+                }
                 val nextState = engine.step(
                     dtRaw = dt,
                     steerTargetNorm = steerTargetNorm,
@@ -251,7 +262,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     walkerCameraYawDeg = cabLookYaw,
                     controls = _controlSettings.value,
                     dynamicWeatherEnabled = true,
-                    callbacks = audioEngine
+                    callbacks = physicsCallbacks
                 )
 
                 renderer.simState = nextState
@@ -293,6 +304,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     nextState.policeNearby != prevUi.policeNearby ||
                     nextState.policeStopActive != prevUi.policeStopActive ||
                     nextState.policeFineMxn != prevUi.policeFineMxn ||
+                    nextState.hoodOpen != prevUi.hoodOpen ||
+                    nextState.tollNearby != prevUi.tollNearby ||
+                    nextState.tollPlazaName != prevUi.tollPlazaName ||
+                    nextState.tollFeeMxn != prevUi.tollFeeMxn ||
+                    (nextState.tollBannerTimer > 0f) != (prevUi.tollBannerTimer > 0f) ||
+                    nextState.trailerAttached != prevUi.trailerAttached ||
+                    nextState.trailerCouplingPhase != prevUi.trailerCouplingPhase ||
+                    nextState.hosesConnected != prevUi.hosesConnected ||
+                    nextState.nearCouplingZone != prevUi.nearCouplingZone ||
+                    nextState.cruiseControlEnabled != prevUi.cruiseControlEnabled ||
+                    nextState.cruiseTargetSpeedKmh != prevUi.cruiseTargetSpeedKmh ||
                     nextState.deliveryCompleted != prevUi.deliveryCompleted
 
                 if (discreteChanged || targetDelayMs > 20L || (uiTickCounter and 1) == 0) {
@@ -454,6 +476,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun cycleJakeBrake() = physicsEngine?.cycleJakeBrake()
     fun toggleParkingBrake() = physicsEngine?.toggleParkingBrake(audioEngine)
     fun toggleEngineIgnition() = physicsEngine?.toggleEngineIgnition(audioEngine)
+    fun toggleHood(): Boolean = physicsEngine?.toggleHood(audioEngine) ?: false
+    fun toggleCruiseControl(): Boolean = physicsEngine?.toggleCruiseControl() ?: false
+    fun adjustCruiseSpeed(deltaKmh: Float) { physicsEngine?.adjustCruiseSpeed(deltaKmh) }
+    fun connectHosesAndCouple(): Boolean = physicsEngine?.connectHosesAndCouple(audioEngine) ?: false
+    fun raiseLandingGear(): Boolean = physicsEngine?.raiseLandingGear(audioEngine) ?: false
+    fun lowerLandingGear(): Boolean = physicsEngine?.lowerLandingGear(audioEngine) ?: false
+    fun disconnectHosesAndUncouple(): Boolean = physicsEngine?.disconnectHosesAndUncouple(audioEngine) ?: false
+    fun jumpToFifthWheel() {
+        val ok = physicsEngine?.jumpToFifthWheel() ?: false
+        if (ok) {
+            cabLookYaw = -90f
+            cabLookPitch = -8f
+        }
+    }
     fun setBlinker(blinker: BlinkerState) = physicsEngine?.setBlinker(blinker)
     fun startSleepSequence(): Boolean = physicsEngine?.startSleepSequence() ?: false
 

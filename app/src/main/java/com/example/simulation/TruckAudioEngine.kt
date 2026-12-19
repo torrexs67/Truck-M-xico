@@ -78,15 +78,21 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var roadBumpTimer = 0f
     @Volatile private var roadBumpStrength = 0f
     @Volatile private var policeSirenActive = false
+    @Volatile private var hoodOpenNow = false
+    @Volatile private var tollBeepTimer = 0f
+    @Volatile private var hoodLatchTimer = 0f
+    @Volatile private var hoodOpening = true
     @Volatile private var soundProfile = EngineSoundProfile(
-        baseFreqMult = 0.92f,
+        baseFreqMult = 1.0f,
         subWeight = 0.72f,
-        gritWeight = 0.16f,
+        gritWeight = 0.18f,
         secondHarm = 0.30f,
-        injWeight = 0.11f,
+        injWeight = 0.12f,
         jakeMul = 1.1f,
-        turboMul = 0.38f,
-        isV8 = false
+        turboMul = 0.36f,
+        isV8 = false,
+        mufflerCutoff = 1.0f,
+        engineChar = 0
     )
 
     fun setEngineProfile(profile: EngineSoundProfile) {
@@ -133,6 +139,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
         rainIntensity = sim.rainIntensity
         fanActive = sim.engineRunning && sim.engineTempC > 94f
         compressorCharging = sim.engineRunning && sim.primaryAirPsi < 120f
+        hoodOpenNow = sim.hoodOpen
         engineVol = settings.engineVolume
         effectsVol = settings.effectsVolume
     }
@@ -229,6 +236,15 @@ class TruckAudioEngine : TruckAudioCallbacks {
 
     override fun onPoliceSiren(active: Boolean) {
         policeSirenActive = active
+    }
+
+    override fun onTollPaid(feeMxn: Int) {
+        tollBeepTimer = 0.28f
+    }
+
+    override fun onHoodToggle(opening: Boolean) {
+        hoodOpening = opening
+        hoodLatchTimer = 0.24f
     }
 
     private fun runSynthLoop() {
@@ -337,12 +353,13 @@ class TruckAudioEngine : TruckAudioCallbacks {
             val rain = rainIntensity
             val fanOn = fanActive
             val compOn = compressorCharging
-            val eVol = engineVol
+            val eVol = engineVol * (if (hoodOpenNow) 1.24f else 1.0f)
             val sVol = effectsVol
 
             val effRpm = rpm.coerceAtLeast(180f)
             val prof = soundProfile
             val cylFactor = if (prof.isV8) 4.0f else 3.0f
+            // Real diesel firing freq: Inline-6 @ 1400 RPM = 70 Hz; Scania V8 DC16 @ 1400 RPM = 93.3 Hz
             val fireFreq = (effRpm / 60f) * cylFactor * prof.baseFreqMult
             val subFreq = fireFreq * 0.5f
             val injFreq = fireFreq * (if (prof.isV8) 3.0f else 4.0f)
@@ -367,7 +384,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
                 var turboSample = 0f
 
                 if (crank) {
-                    // Realistic starter solenoid + rhythmic 6-cyl compression cranking
+                    // Realistic starter solenoid + rhythmic compression cranking
                     crankPhase += 4.2f * dt; if (crankPhase >= 1f) crankPhase -= 1f
                     enginePhase += 11.5f * dt; if (enginePhase >= 1f) enginePhase -= 1f
                     val compPulse = sin(crankPhase * 2f * PI.toFloat())
@@ -380,41 +397,65 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     injectorPhase += injFreq * dt; if (injectorPhase >= 1f) injectorPhase -= 1f
                     turboPhase += turboFreq * dt; if (turboPhase >= 1f) turboPhase -= 1f
 
-                    // Unique per-truck diesel combustion: inline-6 vs staggered V8 dual-bank rumble
-                    val v8Pulse = if (prof.isV8) {
-                        val bank2 = (enginePhase + 0.37f) % 1f
-                        (if (enginePhase < 0.24f) 1.0f else -0.42f) * 0.58f +
-                            (if (bank2 < 0.24f) 0.92f else -0.38f) * 0.42f
-                    } else {
-                        if (enginePhase < 0.28f) 1.0f else -0.45f
+                    // Distinct acoustic combustion signature per real diesel engine family:
+                    // 0=Cummins ISX15, 1=CAT C15, 2=Detroit DD15, 3=Volvo D13, 4=Scania V8, 5=MB OM471, 6=MAN D26, 7=Mack MP8
+                    val combPulse = when (prof.engineChar) {
+                        4 -> { // Scania DC16 V8: dual-bank offset staccato bubbling rumble
+                            val bank2 = (enginePhase + 0.37f) % 1f
+                            (if (enginePhase < 0.24f) 1.0f else -0.42f) * 0.58f +
+                                (if (bank2 < 0.24f) 0.96f else -0.38f) * 0.42f
+                        }
+                        1 -> { // CAT C15: hollow deep resonant growl
+                            (if (enginePhase < 0.34f) 1.08f else -0.52f) + sin(subPhase * 2f * PI.toFloat()) * 0.22f
+                        }
+                        2 -> { // Detroit DD15: smoother muffled turbine-like inline-6
+                            sin(enginePhase * 2f * PI.toFloat()) * 0.72f + (if (enginePhase < 0.28f) 0.34f else -0.18f)
+                        }
+                        3 -> { // Volvo D13: quiet CGI-block damped European hum
+                            sin(enginePhase * 2f * PI.toFloat()) * 0.68f + sin(subPhase * 2f * PI.toFloat()) * 0.25f
+                        }
+                        5 -> { // Mercedes OM471: refined smooth Euro inline-6 with tight exhaust
+                            sin(enginePhase * 2f * PI.toFloat()) * 0.64f + (if (enginePhase < 0.25f) 0.42f else -0.22f)
+                        }
+                        6 -> { // MAN D26: crisp punchy Euro inline-6
+                            (if (enginePhase < 0.26f) 0.92f else -0.38f) * 0.78f + sin(enginePhase * 4f * PI.toFloat()) * 0.16f
+                        }
+                        7 -> { // Mack MP8: heavy lugging American deep thump
+                            (if (enginePhase < 0.32f) 1.02f else -0.48f) + sin(subPhase * 2f * PI.toFloat()) * 0.18f
+                        }
+                        else -> { // Cummins ISX15 / X15: sharp industrial American bark
+                            if (enginePhase < 0.24f) 1.05f else -0.46f
+                        }
                     }
                     val exhaustSaw = enginePhase * 2f - 1f
                     val subHarmonic = sin(subPhase * 2f * PI.toFloat())
                     val secondHarm = sin(enginePhase * 4f * PI.toFloat()) * prof.secondHarm
-                    val injClatter = sin(injectorPhase * 2f * PI.toFloat()) * (prof.injWeight + throttle * 0.13f)
+                    val injBoost = if (hoodOpenNow) 1.65f else 1.0f
+                    val injClatter = sin(injectorPhase * 2f * PI.toFloat()) * (prof.injWeight + throttle * 0.13f) * injBoost
                     val exhaustGrit = noiseLp * (prof.gritWeight + throttle * 0.18f)
 
-                    val rawDiesel = v8Pulse * 0.42f +
-                        exhaustSaw * 0.28f +
+                    val rawDiesel = combPulse * 0.44f +
+                        exhaustSaw * 0.26f +
                         subHarmonic * prof.subWeight +
                         secondHarm +
                         injClatter +
                         exhaustGrit
-                    val cutoff = (0.044f + throttle * 0.115f + (rpm / 2200f) * 0.068f).coerceIn(0.032f, 0.25f)
+                    val baseCut = (0.044f + throttle * 0.115f + (rpm / 2200f) * 0.068f) * prof.mufflerCutoff * (if (hoodOpenNow) 1.32f else 1.0f)
+                    val cutoff = baseCut.coerceIn(0.030f, 0.32f)
                     lp1 += (rawDiesel - lp1) * cutoff
                     lp2 += (lp1 - lp2) * (cutoff * 1.25f)
-                    exhRes += ((lp1 - lp2) - exhRes) * (if (prof.isV8) 0.075f else 0.095f)
+                    exhRes += ((lp1 - lp2) - exhRes) * (if (prof.isV8) 0.072f else if (prof.engineChar == 1) 0.065f else 0.095f)
 
                     val engGain = ((rpm - 120f) / 540f).coerceIn(0f, 1f)
-                    // Strong, warm, deep diesel engine body front-and-center
-                    dieselSample = (lp2 * 0.84f + exhRes * 0.46f) * (0.48f + throttle * 0.52f) * engGain
+                    dieselSample = (lp2 * 0.84f + exhRes * 0.48f) * (0.48f + throttle * 0.52f) * engGain
 
-                    // Deep staccato Jake Brake compression-release bark
+                    // Deep staccato Jake Brake / VEB compression-release bark tailored per engine
                     if (jake) {
                         jakeModPhase += (fireFreq * 0.50f) * dt
                         if (jakeModPhase >= 1f) jakeModPhase -= 1f
-                        val env = if (jakeModPhase < 0.30f) 1.95f else 0.15f
-                        val bark = sin(subPhase * 2f * PI.toFloat()) * 0.48f + exhaustSaw * 0.36f + noiseLp * 0.20f
+                        val duty = if (prof.engineChar == 3 || prof.engineChar == 5) 0.42f else 0.28f
+                        val env = if (jakeModPhase < duty) 1.95f else 0.15f
+                        val bark = sin(subPhase * 2f * PI.toFloat()) * 0.48f + exhaustSaw * 0.36f + noiseLp * 0.22f
                         dieselSample = (dieselSample * env * 0.68f) + bark * env * 0.46f * prof.jakeMul
                     }
 
@@ -621,6 +662,29 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     val t = 0.35f - refuelChimeTimer
                     val freq = if (t < 0.17f) 660f else 880f
                     fxSample += sin(t * freq * 2f * PI.toFloat()) * 0.14f * (refuelChimeTimer / 0.35f)
+                }
+
+                // Electronic IAVE / CAPUFE toll booth confirmation beep
+                if (tollBeepTimer > 0f) {
+                    tollBeepTimer -= dt
+                    val t = 0.28f - tollBeepTimer
+                    val freq = if (t < 0.11f) 1180f else 1560f
+                    fxSample += sin(t * freq * 2f * PI.toFloat()) * 0.16f * (tollBeepTimer / 0.28f)
+                }
+
+                // Heavy fiberglass hood latch pop / drop clunk
+                if (hoodLatchTimer > 0f) {
+                    hoodLatchTimer -= dt
+                    val env = (hoodLatchTimer / 0.24f).coerceIn(0f, 1f)
+                    val t = 0.24f - hoodLatchTimer
+                    if (hoodOpening) {
+                        val pop = if (t < 0.05f) highPassNoise * 0.55f else 0f
+                        val spring = sin(t * 165f) * 0.22f * env
+                        fxSample += pop + spring + rumbleLp * 0.45f * env
+                    } else {
+                        val slam = sin(t * 92f) * 0.58f * env * env
+                        fxSample += (slam + rumbleLp * 1.6f * env) * 0.85f
+                    }
                 }
 
                 // Continuous diesel fuel hose pouring/glugging sound while manually holding nozzle trigger
