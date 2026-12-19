@@ -22,6 +22,38 @@ enum class TruckModelId {
     DAFO_XG_PLUS
 }
 
+data class EngineSoundProfile(
+    val baseFreqMult: Float,
+    val subWeight: Float,
+    val gritWeight: Float,
+    val secondHarm: Float,
+    val injWeight: Float,
+    val jakeMul: Float,
+    val turboMul: Float,
+    val isV8: Boolean = false
+)
+
+enum class HeadlightMode(val shortLabel: String, val label: String) {
+    OFF("OFF", "Apagadas"),
+    MARKERS("CUAR", "Cuartos"),
+    LOW("BAJA", "Bajas"),
+    HIGH("ALTA", "Altas")
+}
+
+enum class WiperMode(val shortLabel: String, val speedMult: Float) {
+    OFF("OFF", 0f),
+    LOW("LENT", 2.2f),
+    HIGH("RÁP", 4.6f)
+}
+
+enum class CargoJobPhase {
+    TO_LOAD,
+    READY_TO_LOAD,
+    IN_TRANSIT,
+    READY_TO_UNLOAD,
+    COMPLETED
+}
+
 data class AmericanTruckSpec(
     val id: TruckModelId,
     val name: String,
@@ -35,7 +67,8 @@ data class AmericanTruckSpec(
     val fuelCapacityLiters: Float,
     val maxSpeedKmh: Float,
     val hoodStyle: HoodStyle,
-    val origin: TruckOrigin = TruckOrigin.AMERICAN
+    val origin: TruckOrigin = TruckOrigin.AMERICAN,
+    val soundProfile: EngineSoundProfile = EngineSoundProfile(1.0f, 0.62f, 0.14f, 0.28f, 0.10f, 1.0f, 0.55f, false)
 )
 
 enum class HoodStyle {
@@ -126,7 +159,9 @@ data class MexicoRoute(
     val startMapX: Float,
     val startMapY: Float,
     val endMapX: Float,
-    val endMapY: Float
+    val endMapY: Float,
+    val originCompany: String = "Central de Carga",
+    val destinationCompany: String = "Centro Logístico"
 )
 
 enum class WeatherMode(val label: String) {
@@ -252,7 +287,8 @@ object TruckCatalog {
             chassisMassKg = 9200f,
             fuelCapacityLiters = 1100f,
             maxSpeedKmh = 132f,
-            hoodStyle = HoodStyle.CLASSIC_SQUARE
+            hoodStyle = HoodStyle.CLASSIC_SQUARE,
+            soundProfile = EngineSoundProfile(0.88f, 0.78f, 0.18f, 0.30f, 0.11f, 1.25f, 0.35f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.PETERBILD_389,
@@ -266,7 +302,8 @@ object TruckCatalog {
             chassisMassKg = 8950f,
             fuelCapacityLiters = 1050f,
             maxSpeedKmh = 142f,
-            hoodStyle = HoodStyle.LONG_NOSE_389
+            hoodStyle = HoodStyle.LONG_NOSE_389,
+            soundProfile = EngineSoundProfile(0.82f, 0.85f, 0.22f, 0.38f, 0.09f, 1.38f, 0.42f, true)
         ),
         AmericanTruckSpec(
             id = TruckModelId.FREIGHLINER_CASCADIA,
@@ -280,7 +317,8 @@ object TruckCatalog {
             chassisMassKg = 8200f,
             fuelCapacityLiters = 950f,
             maxSpeedKmh = 118f,
-            hoodStyle = HoodStyle.AERO_SLOPED
+            hoodStyle = HoodStyle.AERO_SLOPED,
+            soundProfile = EngineSoundProfile(1.06f, 0.54f, 0.10f, 0.22f, 0.13f, 0.88f, 0.50f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.INTERNACIONAL_LONESTAR,
@@ -294,7 +332,8 @@ object TruckCatalog {
             chassisMassKg = 8850f,
             fuelCapacityLiters = 1020f,
             maxSpeedKmh = 126f,
-            hoodStyle = HoodStyle.RETRO_LONESTAR
+            hoodStyle = HoodStyle.RETRO_LONESTAR,
+            soundProfile = EngineSoundProfile(0.95f, 0.70f, 0.16f, 0.30f, 0.10f, 1.10f, 0.40f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.MACKO_ANTHEM,
@@ -308,7 +347,8 @@ object TruckCatalog {
             chassisMassKg = 9450f,
             fuelCapacityLiters = 1150f,
             maxSpeedKmh = 112f,
-            hoodStyle = HoodStyle.CHISELED_MACKO
+            hoodStyle = HoodStyle.CHISELED_MACKO,
+            soundProfile = EngineSoundProfile(0.78f, 0.90f, 0.20f, 0.34f, 0.12f, 1.42f, 0.32f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.VOLVOX_VNL_860,
@@ -322,7 +362,8 @@ object TruckCatalog {
             chassisMassKg = 8450f,
             fuelCapacityLiters = 1135f,
             maxSpeedKmh = 124f,
-            hoodStyle = HoodStyle.AERO_VOLVOX_US
+            hoodStyle = HoodStyle.AERO_VOLVOX_US,
+            soundProfile = EngineSoundProfile(1.10f, 0.50f, 0.09f, 0.20f, 0.08f, 0.80f, 0.46f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.WESTERNO_STAR_57X,
@@ -336,7 +377,8 @@ object TruckCatalog {
             chassisMassKg = 8900f,
             fuelCapacityLiters = 1080f,
             maxSpeedKmh = 136f,
-            hoodStyle = HoodStyle.MUSCLE_WESTERNO
+            hoodStyle = HoodStyle.MUSCLE_WESTERNO,
+            soundProfile = EngineSoundProfile(0.92f, 0.74f, 0.17f, 0.32f, 0.11f, 1.18f, 0.48f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.SCANYO_S770,
@@ -351,7 +393,8 @@ object TruckCatalog {
             fuelCapacityLiters = 1200f,
             maxSpeedKmh = 138f,
             hoodStyle = HoodStyle.EURO_COE_SCANYO,
-            origin = TruckOrigin.EUROPEAN
+            origin = TruckOrigin.EUROPEAN,
+            soundProfile = EngineSoundProfile(0.84f, 0.88f, 0.24f, 0.42f, 0.09f, 1.32f, 0.55f, true)
         ),
         AmericanTruckSpec(
             id = TruckModelId.VOLVOX_FH16,
@@ -366,7 +409,8 @@ object TruckCatalog {
             fuelCapacityLiters = 1180f,
             maxSpeedKmh = 134f,
             hoodStyle = HoodStyle.EURO_COE_FH16,
-            origin = TruckOrigin.EUROPEAN
+            origin = TruckOrigin.EUROPEAN,
+            soundProfile = EngineSoundProfile(1.02f, 0.68f, 0.13f, 0.25f, 0.10f, 1.05f, 0.58f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.MERCEDEZ_ACTROS,
@@ -381,7 +425,8 @@ object TruckCatalog {
             fuelCapacityLiters = 1100f,
             maxSpeedKmh = 128f,
             hoodStyle = HoodStyle.EURO_COE_ACTROS,
-            origin = TruckOrigin.EUROPEAN
+            origin = TruckOrigin.EUROPEAN,
+            soundProfile = EngineSoundProfile(1.14f, 0.56f, 0.11f, 0.24f, 0.09f, 0.85f, 0.52f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.MANO_TGX,
@@ -396,7 +441,8 @@ object TruckCatalog {
             fuelCapacityLiters = 1060f,
             maxSpeedKmh = 130f,
             hoodStyle = HoodStyle.EURO_COE_MANO,
-            origin = TruckOrigin.EUROPEAN
+            origin = TruckOrigin.EUROPEAN,
+            soundProfile = EngineSoundProfile(0.98f, 0.64f, 0.15f, 0.29f, 0.12f, 1.00f, 0.45f, false)
         ),
         AmericanTruckSpec(
             id = TruckModelId.DAFO_XG_PLUS,
@@ -411,7 +457,8 @@ object TruckCatalog {
             fuelCapacityLiters = 1160f,
             maxSpeedKmh = 126f,
             hoodStyle = HoodStyle.EURO_COE_DAFO,
-            origin = TruckOrigin.EUROPEAN
+            origin = TruckOrigin.EUROPEAN,
+            soundProfile = EngineSoundProfile(1.08f, 0.58f, 0.12f, 0.23f, 0.10f, 0.92f, 0.44f, false)
         )
     )
 
@@ -665,9 +712,219 @@ object TruckCatalog {
             startMapX = 0.37f,
             startMapY = 0.62f,
             endMapX = 0.32f,
-            endMapY = 0.56f
+            endMapY = 0.56f,
+            originCompany = "CEDIS Zapopan",
+            destinationCompany = "Terminal Nayarit"
+        ),
+        // Outgoing hub routes from SALAMANCA (default player home base!)
+        MexicoRoute(
+            id = "mx_sal_110_piedad",
+            highwayCode = "CARR. 110",
+            originCity = "Salamanca",
+            destinationCity = "La Piedad",
+            routeTitle = "Salamanca → La Piedad por la 110",
+            description = "Sal desde la terminal industrial de Salamanca rumbo a Abasolo y La Piedad por la carretera federal 110.",
+            realWorldKm = 92,
+            simulatedLengthMeters = 92_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Fácil",
+            maxGradePercent = 4,
+            tollBoothCount = 2,
+            basePayoutMxn = 25200,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.48f,
+            startMapY = 0.61f,
+            endMapX = 0.43f,
+            endMapY = 0.65f,
+            originCompany = "Refinería El Bajío",
+            destinationCompany = "Agroindustrial La Piedad"
+        ),
+        MexicoRoute(
+            id = "mx_sal_irapuato",
+            highwayCode = "CARR. 45",
+            originCity = "Salamanca",
+            destinationCity = "Irapuato",
+            routeTitle = "Enlace Industrial Salamanca–Irapuato",
+            description = "Ruta corta de carga industrial y alimentos entre la planta de Salamanca y el CEDIS de Irapuato.",
+            realWorldKm = 28,
+            simulatedLengthMeters = 28_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Rápida",
+            maxGradePercent = 3,
+            tollBoothCount = 1,
+            basePayoutMxn = 14200,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.48f,
+            startMapY = 0.61f,
+            endMapX = 0.46f,
+            endMapY = 0.61f,
+            originCompany = "Refinería El Bajío",
+            destinationCompany = "CEDIS Irapuato"
+        ),
+        MexicoRoute(
+            id = "mx_sal_leon",
+            highwayCode = "CARR. 45D",
+            originCity = "Salamanca",
+            destinationCity = "León",
+            routeTitle = "Autopista del Bajío a León",
+            description = "Carga directa por Irapuato y Silao hasta el Parque Industrial de León.",
+            realWorldKm = 98,
+            simulatedLengthMeters = 98_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Media",
+            maxGradePercent = 5,
+            tollBoothCount = 2,
+            basePayoutMxn = 28900,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.48f,
+            startMapY = 0.61f,
+            endMapX = 0.43f,
+            endMapY = 0.57f,
+            originCompany = "Logística Salamanca",
+            destinationCompany = "Parque Industrial León"
+        ),
+        MexicoRoute(
+            id = "mx_sal_qro",
+            highwayCode = "CARR. 45D",
+            originCity = "Salamanca",
+            destinationCity = "Querétaro",
+            routeTitle = "Corredor Automotriz a Querétaro",
+            description = "Autopista pesada pasando por Celaya hacia la planta logística de Querétaro.",
+            realWorldKm = 112,
+            simulatedLengthMeters = 112_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Media",
+            maxGradePercent = 6,
+            tollBoothCount = 3,
+            basePayoutMxn = 31500,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.48f,
+            startMapY = 0.61f,
+            endMapX = 0.53f,
+            endMapY = 0.63f,
+            originCompany = "Armadora El Bajío",
+            destinationCompany = "Planta Querétaro Norte"
+        ),
+        MexicoRoute(
+            id = "mx_qro_cdmx",
+            highwayCode = "CARR. 57D",
+            originCity = "Querétaro",
+            destinationCity = "CDMX",
+            routeTitle = "Bajada a la Ciudad de México",
+            description = "Autopista 57D cruzando San Juan del Río y caseta Tepotzotlán rumbo a Vallejo.",
+            realWorldKm = 210,
+            simulatedLengthMeters = 210_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Media",
+            maxGradePercent = 6,
+            tollBoothCount = 4,
+            basePayoutMxn = 39800,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.53f,
+            startMapY = 0.63f,
+            endMapX = 0.55f,
+            endMapY = 0.68f,
+            originCompany = "Planta Querétaro Norte",
+            destinationCompany = "CEDIS Vallejo CDMX"
+        ),
+        MexicoRoute(
+            id = "mx_leon_gdl",
+            highwayCode = "CARR. 45D / 80D",
+            originCity = "León",
+            destinationCity = "Guadalajara",
+            routeTitle = "León → Guadalajara Altos",
+            description = "Autopista de cuota por Lagos de Moreno y Zapotlanejo hacia la zona industrial tapatía.",
+            realWorldKm = 218,
+            simulatedLengthMeters = 218_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Media",
+            maxGradePercent = 6,
+            tollBoothCount = 4,
+            basePayoutMxn = 41500,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.43f,
+            startMapY = 0.57f,
+            endMapX = 0.37f,
+            endMapY = 0.62f,
+            originCompany = "Parque Industrial León",
+            destinationCompany = "CEDIS Zapopan"
+        ),
+        MexicoRoute(
+            id = "mx_piedad_gdl",
+            highwayCode = "CARR. 110 / 90",
+            originCity = "La Piedad",
+            destinationCity = "Guadalajara",
+            routeTitle = "La Piedad → Guadalajara",
+            description = "Ruta comercial entre Michoacán y Jalisco pasando por La Barca y Ocotlán.",
+            realWorldKm = 168,
+            simulatedLengthMeters = 168_000f,
+            biome = MexicoBiome.ALTIPLANO,
+            difficultyLabel = "Media",
+            maxGradePercent = 5,
+            tollBoothCount = 2,
+            basePayoutMxn = 33400,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.43f,
+            startMapY = 0.65f,
+            endMapX = 0.37f,
+            endMapY = 0.62f,
+            originCompany = "Agroindustrial La Piedad",
+            destinationCompany = "CEDIS Zapopan"
+        ),
+        MexicoRoute(
+            id = "mx_cdmx_puebla",
+            highwayCode = "CARR. 150D",
+            originCity = "CDMX",
+            destinationCity = "Puebla",
+            routeTitle = "Cruce Río Frío a Puebla",
+            description = "Subida empinada de montaña por Río Frío con bajada a la zona automotriz de Puebla.",
+            realWorldKm = 132,
+            simulatedLengthMeters = 132_000f,
+            biome = MexicoBiome.SIERRA_MADRE,
+            difficultyLabel = "Media",
+            maxGradePercent = 8,
+            tollBoothCount = 2,
+            basePayoutMxn = 29600,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.55f,
+            startMapY = 0.68f,
+            endMapX = 0.61f,
+            endMapY = 0.71f,
+            originCompany = "CEDIS Vallejo CDMX",
+            destinationCompany = "Armadora Puebla"
+        ),
+        MexicoRoute(
+            id = "mx_slp_mty",
+            highwayCode = "CARR. 57",
+            originCity = "San Luis Potosí",
+            destinationCity = "Monterrey",
+            routeTitle = "SLP → Monterrey por Saltillo",
+            description = "Largo corredor industrial del norte hacia la zona acerera de Monterrey.",
+            realWorldKm = 520,
+            simulatedLengthMeters = 520_000f,
+            biome = MexicoBiome.CANON_NORTE,
+            difficultyLabel = "Difícil",
+            maxGradePercent = 7,
+            tollBoothCount = 5,
+            basePayoutMxn = 64800,
+            defaultWeather = WeatherMode.AUTO_DYNAMIC,
+            startMapX = 0.49f,
+            startMapY = 0.52f,
+            endMapX = 0.52f,
+            endMapY = 0.36f,
+            originCompany = "Parque Industrial SLP",
+            destinationCompany = "Acerera del Norte"
         )
     )
+
+    val availableCities: List<String> by lazy {
+        routes.map { it.originCity }.distinct().sorted()
+    }
+
+    fun routesFromCity(city: String): List<MexicoRoute> {
+        val exact = routes.filter { it.originCity.equals(city, ignoreCase = true) }
+        return if (exact.isNotEmpty()) exact else routes
+    }
 
     fun truckById(id: TruckModelId): AmericanTruckSpec =
         trucks.firstOrNull { it.id == id } ?: trucks.first()

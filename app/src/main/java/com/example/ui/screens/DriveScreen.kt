@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.CameraMode
+import com.example.data.CargoJobPhase
 import com.example.data.ControlElementLayout
 import com.example.data.ControlSettings
 import com.example.data.CustomHudLayout
@@ -166,8 +167,13 @@ fun DriveScreen(
     onClutchChanged: (Float) -> Unit,
     onHornChanged: (Boolean) -> Unit,
     onToggleBlinker: (BlinkerState) -> Unit,
-    onToggleHeadlights: () -> Unit,
-    onToggleWipers: () -> Unit,
+    onToggleHazards: () -> Unit,
+    onCycleHeadlights: () -> Unit,
+    onToggleFogLights: () -> Unit,
+    onToggleBeaconLights: () -> Unit,
+    onToggleCabDomeLight: () -> Unit,
+    onCycleWipers: () -> Unit,
+    onPerformCargoAction: () -> Unit,
     onCycleJakeBrake: () -> Unit,
     onToggleParkingBrake: () -> Unit,
     onShiftDown: () -> Unit,
@@ -469,8 +475,12 @@ fun DriveScreen(
                                 sim = sim,
                                 onToggleLeftBlinker = { onToggleBlinker(BlinkerState.LEFT) },
                                 onToggleRightBlinker = { onToggleBlinker(BlinkerState.RIGHT) },
-                                onToggleHeadlights = onToggleHeadlights,
-                                onToggleWipers = onToggleWipers,
+                                onToggleHazards = onToggleHazards,
+                                onCycleHeadlights = onCycleHeadlights,
+                                onToggleFogLights = onToggleFogLights,
+                                onToggleBeaconLights = onToggleBeaconLights,
+                                onToggleCabDomeLight = onToggleCabDomeLight,
+                                onCycleWipers = onCycleWipers,
                                 onCycleJakeBrake = onCycleJakeBrake,
                                 compactLandscape = true
                             )
@@ -496,8 +506,12 @@ fun DriveScreen(
                                 sim = sim,
                                 onToggleLeftBlinker = { onToggleBlinker(BlinkerState.LEFT) },
                                 onToggleRightBlinker = { onToggleBlinker(BlinkerState.RIGHT) },
-                                onToggleHeadlights = onToggleHeadlights,
-                                onToggleWipers = onToggleWipers,
+                                onToggleHazards = onToggleHazards,
+                                onCycleHeadlights = onCycleHeadlights,
+                                onToggleFogLights = onToggleFogLights,
+                                onToggleBeaconLights = onToggleBeaconLights,
+                                onToggleCabDomeLight = onToggleCabDomeLight,
+                                onCycleWipers = onCycleWipers,
                                 onCycleJakeBrake = onCycleJakeBrake,
                                 compactLandscape = false
                             )
@@ -684,6 +698,81 @@ fun DriveScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Compact Company Load / Unload bay guidance pill & action button
+        if (!isSleeping && !isEditingControls && !isWalkingMode && !showFullMap) {
+            when (sim.cargoJobPhase) {
+                CargoJobPhase.READY_TO_LOAD -> {
+                    Button(
+                        onClick = onPerformCargoAction,
+                        colors = ButtonDefaults.buttonColors(containerColor = HighwayGreen, contentColor = Color(0xFF002013)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 64.dp)
+                            .height(48.dp)
+                            .testTag("btn_cargo_load")
+                    ) {
+                        Text("Cargar en ${route.originCompany}", fontWeight = FontWeight.Bold)
+                    }
+                }
+                CargoJobPhase.READY_TO_UNLOAD -> {
+                    Button(
+                        onClick = onPerformCargoAction,
+                        colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 64.dp)
+                            .height(48.dp)
+                            .testTag("btn_cargo_unload")
+                    ) {
+                        Text("Descargar en ${route.destinationCompany}", fontWeight = FontWeight.Bold)
+                    }
+                }
+                CargoJobPhase.TO_LOAD -> {
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.88f),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.7f)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .padding(top = 64.dp)
+                    ) {
+                        Text(
+                            text = "Entra al patio de ${route.originCompany} (${sim.distanceToBayMeters.roundToInt()} m) para cargar",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = DieselAmber,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                CargoJobPhase.IN_TRANSIT -> {
+                    if (sim.hasCompanyBay && sim.distanceToBayMeters < 220f) {
+                        Surface(
+                            color = CabSlate.copy(alpha = 0.88f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, HighwayGreen.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .padding(top = 64.dp)
+                        ) {
+                            Text(
+                                text = "Detente en ${route.destinationCompany} (${sim.distanceToBayMeters.roundToInt()} m) para descargar",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = HighwayGreen,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                CargoJobPhase.COMPLETED -> Unit
             }
         }
 
@@ -889,7 +978,7 @@ fun DriveScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Has llegado a ${route.destinationCity} completando los ${route.realWorldKm} km de la ${route.highwayCode}.",
+                        text = "Descarga completada en ${route.destinationCompany} (${route.destinationCity}), completando los ${route.realWorldKm} km de la ${route.highwayCode}. Tu nueva base es ${route.destinationCity}.",
                         color = ChromeSilver
                     )
                     Text(
@@ -1245,7 +1334,7 @@ private fun WindshieldRainOverlay(
 
                 val intensity = latestIntensity.coerceIn(0f, 1f)
                 val speedFactor = (0.16f + latestSpeed / 72f).coerceIn(0.16f, 2.0f)
-                val wOn = latestWipersOn || intensity > 0.35f
+                val wOn = latestWipersOn
                 val wiperRad = Math.toRadians((latestWiper * 42f).toDouble()).toFloat()
                 // Exact normalized blade axis matching 3D wiper sweep (upward blade tilts screen-right for +wiperAngleNorm)
                 val bladeDirX = sin(wiperRad)

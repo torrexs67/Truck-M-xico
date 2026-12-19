@@ -65,8 +65,18 @@ enum class PropKind {
     MEXICAN_HOUSE,
     RANCH_BARN,
     PUEBLO_CHURCH,
-    GAS_STATION
+    GAS_STATION,
+    COMPANY_WAREHOUSE
 }
+
+data class WaterBody(
+    val x: Float,
+    val y: Float,
+    val z: Float,
+    val yawRad: Float,
+    val width: Float,
+    val length: Float
+)
 
 enum class TrafficVehicleType {
     SEDAN,
@@ -137,6 +147,51 @@ class MexicoRoadWorld(
                 s += 6500f
             }
         }
+    }
+
+    val waterBodies: List<WaterBody> by lazy {
+        buildList {
+            // Scenic river/lagoon stretches visible early and along valleys/bridges
+            val firstS = 410f.coerceAtMost(totalLength * 0.45f)
+            var s = firstS
+            var idx = 0
+            while (s < totalLength - 260f) {
+                val sample = sampleAtDistance(s)
+                val side = if (idx % 2 == 0) -1f else 1f
+                val lx = cos(sample.headingRad)
+                val lz = -sin(sample.headingRad)
+                add(
+                    WaterBody(
+                        x = sample.x + lx * (56f * side),
+                        y = sample.y - 1.55f,
+                        z = sample.z + lz * (56f * side),
+                        yawRad = sample.headingRad,
+                        width = if (idx % 3 == 0) 64f else 48f,
+                        length = if (idx % 3 == 0) 240f else 190f
+                    )
+                )
+                s += 2600f
+                idx++
+            }
+        }
+    }
+
+    private fun isInsideWater(wx: Float, wz: Float): Boolean {
+        for (i in waterBodies.indices) {
+            val w = waterBodies[i]
+            val dx = wx - w.x
+            val dz = wz - w.z
+            if (dx * dx + dz * dz < (w.length * 0.56f) * (w.length * 0.56f)) {
+                val cosY = cos(-w.yawRad)
+                val sinY = sin(-w.yawRad)
+                val localX = dx * cosY - dz * sinY
+                val localZ = dx * sinY + dz * cosY
+                if (kotlin.math.abs(localX) < w.width * 0.56f && kotlin.math.abs(localZ) < w.length * 0.54f) {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     val tollBoothDistances: List<Float> by lazy {
@@ -343,6 +398,40 @@ class MexicoRoadWorld(
         val firstGrid = ((startS / step).toInt() * step).coerceAtLeast(step)
         val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
 
+        // Spawn real-world-style Mexican company warehouses at origin (s=28m) and destination (s=total-42m)
+        val originBayS = 28f
+        if (originBayS in (startS - 45f)..(endS + 45f)) {
+            val os = sampleAtDistance(originBayS)
+            val orx = -cos(os.headingRad)
+            val orz = sin(os.headingRad)
+            props.add(
+                SceneryProp(
+                    os.x + orx * 19.5f,
+                    os.y - 0.04f,
+                    os.z + orz * 19.5f,
+                    os.headingRad,
+                    1.0f,
+                    PropKind.COMPANY_WAREHOUSE
+                )
+            )
+        }
+        val destBayS = (totalLength - 42f).coerceAtLeast(120f)
+        if (destBayS in (startS - 45f)..(endS + 45f)) {
+            val ds = sampleAtDistance(destBayS)
+            val drx = -cos(ds.headingRad)
+            val drz = sin(ds.headingRad)
+            props.add(
+                SceneryProp(
+                    ds.x + drx * 19.5f,
+                    ds.y - 0.04f,
+                    ds.z + drz * 19.5f,
+                    ds.headingRad,
+                    1.0f,
+                    PropKind.COMPANY_WAREHOUSE
+                )
+            )
+        }
+
         // Spawn official realistic gas stations at their exact anchor coordinates (1:1 with manual refueling pump!)
         for (i in gasStationDistances.indices) {
             val gs = gasStationDistances[i]
@@ -451,11 +540,14 @@ class MexicoRoadWorld(
                 )
             }
 
-            // Roadside cacti, trees, desert boulders
+            // Roadside cacti, trees, desert boulders (keep clear of company yards & water!)
+            val nearCompany = kotlin.math.abs(s - originBayS) < 42f || kotlin.math.abs(s - destBayS) < 42f
             for (side in listOf(-1f, 1f)) {
+                if (nearCompany && side < 0f) continue
                 val lat = if (inPueblo) 36f + rng.nextFloat() * 24f else 13f + rng.nextFloat() * 38f
                 val px = sample.x + lx * lat * side
                 val pz = sample.z + lz * lat * side
+                if (isInsideWater(px, pz)) continue
                 val kind = pickPropForBiome(route.biome, rng)
                 val scale = 0.85f + rng.nextFloat() * 0.68f
                 props.add(SceneryProp(px, sample.y - 0.1f, pz, rng.nextFloat() * 6.28f, scale, kind))
@@ -467,16 +559,18 @@ class MexicoRoadWorld(
                 val lat = 84f + rng.nextFloat() * 90f
                 val mx = sample.x + lx * lat * side
                 val mz = sample.z + lz * lat * side
-                props.add(
-                    SceneryProp(
-                        mx,
-                        sample.y - 3.5f,
-                        mz,
-                        rng.nextFloat() * 6.28f,
-                        1.0f + rng.nextFloat() * 1.4f,
-                        PropKind.MOUNTAIN_PEAK
+                if (!isInsideWater(mx, mz)) {
+                    props.add(
+                        SceneryProp(
+                            mx,
+                            sample.y - 3.5f,
+                            mz,
+                            rng.nextFloat() * 6.28f,
+                            1.0f + rng.nextFloat() * 1.4f,
+                            PropKind.MOUNTAIN_PEAK
+                        )
                     )
-                )
+                }
             }
 
             s += step

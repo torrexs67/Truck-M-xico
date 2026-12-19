@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -63,13 +64,16 @@ import com.example.ui.theme.SteelMuted
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MexicoMapScreen(
+    currentCity: String,
     selectedRouteId: String,
     savedTrip: SavedTripProgress? = null,
+    onRelocateCity: (String) -> Unit,
     onSelectRoute: (String) -> Unit,
     onStartRoute: (MexicoRoute) -> Unit,
     onBack: () -> Unit
 ) {
-    val routes = TruckCatalog.routes
+    val routes = TruckCatalog.routesFromCity(currentCity)
+    val cities = TruckCatalog.availableCities
 
     Scaffold(
         containerColor = AsphaltDark,
@@ -109,6 +113,62 @@ fun MexicoMapScreen(
                         savedTrip = savedTrip,
                         onSelectRoute = onSelectRoute
                     )
+                }
+
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = DieselAmber.copy(alpha = 0.20f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, DieselAmber)
+                            ) {
+                                Text(
+                                    text = "Ubicación: $currentCity",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = DieselAmber,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                            Text(
+                                text = "${routes.size} rutas saliendo",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SkyCyan
+                            )
+                        }
+
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(cities, key = { it }) { city ->
+                                val active = city.equals(currentCity, ignoreCase = true)
+                                Surface(
+                                    onClick = { onRelocateCity(city) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (active) HighwayGreen.copy(alpha = 0.24f) else CabSlate,
+                                    border = BorderStroke(1.dp, if (active) HighwayGreen else ChromeSilver.copy(alpha = 0.18f)),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("hub_city_${city.lowercase().replace(" ", "_")}")
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.padding(horizontal = 12.dp)
+                                    ) {
+                                        Text(
+                                            text = city,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                            color = if (active) HighwayGreen else ChromeSilver
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 items(routes, key = { it.id }) { route ->
@@ -159,9 +219,14 @@ fun MexicoMapScreen(
                                 color = ChromeSilver
                             )
                             Text(
-                                text = "${route.routeTitle} • ${route.biome.label}",
+                                text = "${route.originCompany} → ${route.destinationCompany}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = SkyCyan
+                            )
+                            Text(
+                                text = "${route.routeTitle} • ${route.biome.label}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SteelMuted
                             )
                             Text(
                                 text = route.description,

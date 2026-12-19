@@ -137,10 +137,17 @@ class SettingsRepository(context: Context) {
     }
 
     fun loadSelectedRouteId(): String =
-        prefs.getString("sel_route", "mx_57d") ?: "mx_57d"
+        prefs.getString("sel_route", "mx_sal_110_piedad") ?: "mx_sal_110_piedad"
 
     fun saveSelectedRouteId(id: String) {
         prefs.edit().putString("sel_route", id).apply()
+    }
+
+    fun loadCurrentCity(): String =
+        prefs.getString("career_current_city", "Salamanca") ?: "Salamanca"
+
+    fun saveCurrentCity(city: String) {
+        prefs.edit().putString("career_current_city", city).apply()
     }
 
     fun loadCareerStats(): CareerStats = CareerStats(

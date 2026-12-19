@@ -49,6 +49,7 @@ class MainActivity : ComponentActivity() {
                 val liveryId by vm.selectedLiveryId.collectAsStateWithLifecycle()
                 val trailer by vm.selectedTrailer.collectAsStateWithLifecycle()
                 val routeId by vm.selectedRouteId.collectAsStateWithLifecycle()
+                val currentCity by vm.currentCity.collectAsStateWithLifecycle()
                 val career by vm.careerStats.collectAsStateWithLifecycle()
                 val musicState by vm.musicState.collectAsStateWithLifecycle()
                 val sim by vm.simState.collectAsStateWithLifecycle()
@@ -117,8 +118,10 @@ class MainActivity : ComponentActivity() {
                             }
                             AppScreen.MEXICO_MAP -> {
                                 MexicoMapScreen(
+                                    currentCity = currentCity,
                                     selectedRouteId = routeId,
                                     savedTrip = savedTrip,
+                                    onRelocateCity = { vm.relocateCity(it) },
                                     onSelectRoute = { vm.selectRoute(it) },
                                     onStartRoute = { vm.startRouteDrive(routeOverride = it, resumeSaved = savedTrip?.routeId == it.id) },
                                     onBack = { vm.navigateTo(AppScreen.MAIN_MENU) }
@@ -210,8 +213,13 @@ class MainActivity : ComponentActivity() {
                                     onClutchChanged = { vm.clutchInput = it },
                                     onHornChanged = { vm.hornInput = it },
                                     onToggleBlinker = { vm.setBlinker(it) },
-                                    onToggleHeadlights = { vm.toggleHeadlights() },
-                                    onToggleWipers = { vm.toggleWipers() },
+                                    onToggleHazards = { vm.toggleHazards() },
+                                    onCycleHeadlights = { vm.cycleHeadlightMode() },
+                                    onToggleFogLights = { vm.toggleFogLights() },
+                                    onToggleBeaconLights = { vm.toggleBeaconLights() },
+                                    onToggleCabDomeLight = { vm.toggleCabDomeLight() },
+                                    onCycleWipers = { vm.cycleWiperMode() },
+                                    onPerformCargoAction = { vm.performCargoAction() },
                                     onCycleJakeBrake = { vm.cycleJakeBrake() },
                                     onToggleParkingBrake = { vm.toggleParkingBrake() },
                                     onShiftDown = { vm.shiftDown() },

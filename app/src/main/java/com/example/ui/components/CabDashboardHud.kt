@@ -839,50 +839,90 @@ fun BigRigsLeftCabSwitches(
     sim: TruckSimulationState,
     onToggleLeftBlinker: () -> Unit,
     onToggleRightBlinker: () -> Unit,
-    onToggleHeadlights: () -> Unit,
-    onToggleWipers: () -> Unit,
+    onToggleHazards: () -> Unit,
+    onCycleHeadlights: () -> Unit,
+    onToggleFogLights: () -> Unit,
+    onToggleBeaconLights: () -> Unit,
+    onToggleCabDomeLight: () -> Unit,
+    onCycleWipers: () -> Unit,
     onCycleJakeBrake: () -> Unit,
     compactLandscape: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val lightLabel = sim.headlightMode.shortLabel
+    val wiperLabel = sim.wiperMode.shortLabel
+    val isHazards = sim.blinkerState == BlinkerState.HAZARDS
+    val leftActive = (sim.blinkerState == BlinkerState.LEFT || isHazards) && sim.blinkerLit
+    val rightActive = (sim.blinkerState == BlinkerState.RIGHT || isHazards) && sim.blinkerLit
+
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
         horizontalAlignment = Alignment.Start
     ) {
         if (compactLandscape) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 BigRigsSwitchButton(
                     label = "◄",
-                    active = (sim.blinkerState == BlinkerState.LEFT || sim.blinkerState == BlinkerState.HAZARDS) && sim.blinkerLit,
+                    active = leftActive,
                     activeColor = HighwayGreen,
                     testTag = "btn_blinker_left",
                     onClick = onToggleLeftBlinker
                 )
                 BigRigsSwitchButton(
+                    label = "⚠",
+                    active = isHazards && sim.blinkerLit,
+                    activeColor = AirAlertRed,
+                    testTag = "btn_hazards",
+                    onClick = onToggleHazards
+                )
+                BigRigsSwitchButton(
                     label = "►",
-                    active = (sim.blinkerState == BlinkerState.RIGHT || sim.blinkerState == BlinkerState.HAZARDS) && sim.blinkerLit,
+                    active = rightActive,
                     activeColor = HighwayGreen,
                     testTag = "btn_blinker_right",
                     onClick = onToggleRightBlinker
                 )
                 BigRigsSwitchButton(
-                    label = "LUZ",
+                    label = "LUZ $lightLabel",
                     icon = Icons.Default.Highlight,
-                    active = sim.headlightsOn,
-                    activeColor = DieselAmber,
+                    active = sim.headlightMode != com.example.data.HeadlightMode.OFF,
+                    activeColor = if (sim.headlightMode == com.example.data.HeadlightMode.HIGH) SkyCyan else DieselAmber,
                     testTag = "btn_headlights",
-                    onClick = onToggleHeadlights
+                    onClick = onCycleHeadlights
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 BigRigsSwitchButton(
-                    label = "LIMP",
+                    label = "NIEBLA",
+                    active = sim.fogLightsOn,
+                    activeColor = DieselAmber,
+                    testTag = "btn_fog_lights",
+                    onClick = onToggleFogLights
+                )
+                BigRigsSwitchButton(
+                    label = "TORRETA",
+                    active = sim.beaconLightsOn,
+                    activeColor = DieselAmber,
+                    testTag = "btn_beacon_lights",
+                    onClick = onToggleBeaconLights
+                )
+                BigRigsSwitchButton(
+                    label = "INT.",
+                    active = sim.cabDomeLightOn,
+                    activeColor = Color(0xFFFFD180),
+                    testTag = "btn_cab_dome",
+                    onClick = onToggleCabDomeLight
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                BigRigsSwitchButton(
+                    label = "LIMP $wiperLabel",
                     icon = Icons.Default.WaterDrop,
-                    active = sim.wipersOn || sim.rainIntensity > 0.35f,
+                    active = sim.wipersOn,
                     activeColor = SkyCyan,
                     testTag = "btn_wipers",
-                    onClick = onToggleWipers
+                    onClick = onCycleWipers
                 )
                 BigRigsSwitchButton(
                     label = if (sim.jakeBrakeStage == 0) "F.MOTOR" else "F.M ${sim.jakeBrakeStage}",
@@ -893,38 +933,68 @@ fun BigRigsLeftCabSwitches(
                 )
             }
         } else {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 BigRigsSwitchButton(
                     label = "◄",
-                    active = (sim.blinkerState == BlinkerState.LEFT || sim.blinkerState == BlinkerState.HAZARDS) && sim.blinkerLit,
+                    active = leftActive,
                     activeColor = HighwayGreen,
                     testTag = "btn_blinker_left",
                     onClick = onToggleLeftBlinker
                 )
                 BigRigsSwitchButton(
+                    label = "⚠",
+                    active = isHazards && sim.blinkerLit,
+                    activeColor = AirAlertRed,
+                    testTag = "btn_hazards",
+                    onClick = onToggleHazards
+                )
+                BigRigsSwitchButton(
                     label = "►",
-                    active = (sim.blinkerState == BlinkerState.RIGHT || sim.blinkerState == BlinkerState.HAZARDS) && sim.blinkerLit,
+                    active = rightActive,
                     activeColor = HighwayGreen,
                     testTag = "btn_blinker_right",
                     onClick = onToggleRightBlinker
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 BigRigsSwitchButton(
-                    label = "LUZ",
+                    label = "LUZ $lightLabel",
                     icon = Icons.Default.Highlight,
-                    active = sim.headlightsOn,
-                    activeColor = DieselAmber,
+                    active = sim.headlightMode != com.example.data.HeadlightMode.OFF,
+                    activeColor = if (sim.headlightMode == com.example.data.HeadlightMode.HIGH) SkyCyan else DieselAmber,
                     testTag = "btn_headlights",
-                    onClick = onToggleHeadlights
+                    onClick = onCycleHeadlights
                 )
                 BigRigsSwitchButton(
-                    label = "LIMP",
+                    label = "LIMP $wiperLabel",
                     icon = Icons.Default.WaterDrop,
-                    active = sim.wipersOn || sim.rainIntensity > 0.35f,
+                    active = sim.wipersOn,
                     activeColor = SkyCyan,
                     testTag = "btn_wipers",
-                    onClick = onToggleWipers
+                    onClick = onCycleWipers
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                BigRigsSwitchButton(
+                    label = "NIEBLA",
+                    active = sim.fogLightsOn,
+                    activeColor = DieselAmber,
+                    testTag = "btn_fog_lights",
+                    onClick = onToggleFogLights
+                )
+                BigRigsSwitchButton(
+                    label = "TORRETA",
+                    active = sim.beaconLightsOn,
+                    activeColor = DieselAmber,
+                    testTag = "btn_beacon_lights",
+                    onClick = onToggleBeaconLights
+                )
+                BigRigsSwitchButton(
+                    label = "INT.",
+                    active = sim.cabDomeLightOn,
+                    activeColor = Color(0xFFFFD180),
+                    testTag = "btn_cab_dome",
+                    onClick = onToggleCabDomeLight
                 )
             }
             BigRigsSwitchButton(

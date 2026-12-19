@@ -72,6 +72,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedRouteId = MutableStateFlow(settingsRepo.loadSelectedRouteId())
     val selectedRouteId: StateFlow<String> = _selectedRouteId.asStateFlow()
 
+    private val _currentCity = MutableStateFlow(settingsRepo.loadCurrentCity())
+    val currentCity: StateFlow<String> = _currentCity.asStateFlow()
+
     private val _careerStats = MutableStateFlow(settingsRepo.loadCareerStats())
     val careerStats: StateFlow<CareerStats> = _careerStats.asStateFlow()
 
@@ -213,6 +216,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _simState.value = engine.currentState()
         _currentScreen.value = AppScreen.DRIVING
 
+        audioEngine.setEngineProfile(truck.soundProfile)
         audioEngine.start()
         startPhysicsLoop(engine, renderer)
     }
@@ -265,7 +269,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     nextState.engineCranking != prevUi.engineCranking ||
                     nextState.parkingBrakeEngaged != prevUi.parkingBrakeEngaged ||
                     nextState.headlightsOn != prevUi.headlightsOn ||
+                    nextState.headlightMode != prevUi.headlightMode ||
+                    nextState.fogLightsOn != prevUi.fogLightsOn ||
+                    nextState.beaconLightsOn != prevUi.beaconLightsOn ||
+                    nextState.cabDomeLightOn != prevUi.cabDomeLightOn ||
                     nextState.wipersOn != prevUi.wipersOn ||
+                    nextState.wiperMode != prevUi.wiperMode ||
                     nextState.jakeBrakeStage != prevUi.jakeBrakeStage ||
                     nextState.blinkerState != prevUi.blinkerState ||
                     nextState.blinkerLit != prevUi.blinkerLit ||
@@ -276,6 +285,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     nextState.nearFuelPump != prevUi.nearFuelPump ||
                     nextState.nearFuelTank != prevUi.nearFuelTank ||
                     nextState.refuelCostMxn != prevUi.refuelCostMxn ||
+                    nextState.cargoJobPhase != prevUi.cargoJobPhase ||
                     nextState.lowAirWarning != prevUi.lowAirWarning ||
                     nextState.springBrakeLocked != prevUi.springBrakeLocked ||
                     nextState.deliveryCompleted != prevUi.deliveryCompleted
@@ -308,6 +318,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         )
         _careerStats.value = updated
         settingsRepo.saveCareerStats(updated)
+
+        val newCity = route.destinationCity
+        _currentCity.value = newCity
+        settingsRepo.saveCurrentCity(newCity)
+        val nextRoute = TruckCatalog.routesFromCity(newCity).firstOrNull()
+        if (nextRoute != null) {
+            _selectedRouteId.value = nextRoute.id
+            settingsRepo.saveSelectedRouteId(nextRoute.id)
+        }
     }
 
     fun saveActiveTripNow() {
@@ -405,8 +424,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _freeCamZoom.value = updated
     }
 
-    fun toggleHeadlights() = physicsEngine?.toggleHeadlights()
-    fun toggleWipers() = physicsEngine?.toggleWipers()
+    fun toggleHeadlights() = physicsEngine?.cycleHeadlightMode()
+    fun cycleHeadlightMode() = physicsEngine?.cycleHeadlightMode()
+    fun toggleFogLights() = physicsEngine?.toggleFogLights()
+    fun toggleBeaconLights() = physicsEngine?.toggleBeaconLights()
+    fun toggleCabDomeLight() = physicsEngine?.toggleCabDomeLight()
+    fun toggleWipers() = physicsEngine?.cycleWiperMode()
+    fun cycleWiperMode() = physicsEngine?.cycleWiperMode()
+    fun toggleHazards() = physicsEngine?.toggleHazards()
+    fun performCargoAction(): Boolean = physicsEngine?.performCargoAction(audioEngine) ?: false
     fun cycleJakeBrake() = physicsEngine?.cycleJakeBrake()
     fun toggleParkingBrake() = physicsEngine?.toggleParkingBrake(audioEngine)
     fun toggleEngineIgnition() = physicsEngine?.toggleEngineIgnition(audioEngine)
@@ -500,6 +526,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun selectRoute(routeId: String) {
         _selectedRouteId.value = routeId
         settingsRepo.saveSelectedRouteId(routeId)
+    }
+
+    fun relocateCity(city: String) {
+        _currentCity.value = city
+        settingsRepo.saveCurrentCity(city)
+        val firstFromCity = TruckCatalog.routesFromCity(city).firstOrNull()
+        if (firstFromCity != null) {
+            _selectedRouteId.value = firstFromCity.id
+            settingsRepo.saveSelectedRouteId(firstFromCity.id)
+        }
     }
 
     fun applyGraphicsPreset(quality: GraphicsQuality) {

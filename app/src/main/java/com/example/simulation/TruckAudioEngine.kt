@@ -5,6 +5,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import android.os.Build
 import com.example.data.AudioSettings
+import com.example.data.EngineSoundProfile
 import kotlin.math.PI
 import kotlin.math.sin
 import kotlin.random.Random
@@ -73,6 +74,21 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var rainDropTimer = 0f
     @Volatile private var rainDropFreq = 1200f
     @Volatile private var refuelFlowActive = false
+    @Volatile private var cargoActionTimer = 0f
+    @Volatile private var soundProfile = EngineSoundProfile(
+        baseFreqMult = 0.92f,
+        subWeight = 0.72f,
+        gritWeight = 0.16f,
+        secondHarm = 0.30f,
+        injWeight = 0.11f,
+        jakeMul = 1.1f,
+        turboMul = 0.38f,
+        isV8 = false
+    )
+
+    fun setEngineProfile(profile: EngineSoundProfile) {
+        soundProfile = profile
+    }
 
     fun start() {
         if (running) return
@@ -134,7 +150,8 @@ class TruckAudioEngine : TruckAudioCallbacks {
     }
 
     override fun onGearShift() {
-        shiftClunkTimer = 0.12f
+        // Silenced per user request: only natural RPM drop/rise and gentle turbo breath.
+        shiftClunkTimer = 0f
     }
 
     override fun onGearGrind() {
@@ -196,6 +213,10 @@ class TruckAudioEngine : TruckAudioCallbacks {
 
     override fun onRefuelFlow(active: Boolean) {
         refuelFlowActive = active
+    }
+
+    override fun onCargoAction() {
+        cargoActionTimer = 0.55f
     }
 
     private fun runSynthLoop() {
@@ -306,10 +327,12 @@ class TruckAudioEngine : TruckAudioCallbacks {
             val sVol = effectsVol
 
             val effRpm = rpm.coerceAtLeast(180f)
-            val fireFreq = (effRpm / 60f) * 3.0f // 4-stroke inline-6 firing frequency
+            val prof = soundProfile
+            val cylFactor = if (prof.isV8) 4.0f else 3.0f
+            val fireFreq = (effRpm / 60f) * cylFactor * prof.baseFreqMult
             val subFreq = fireFreq * 0.5f
-            val injFreq = fireFreq * 4.0f
-            val turboFreq = 720f + turbo * 26f // Warm, subtle spool — no harsh high-pitched whine!
+            val injFreq = fireFreq * (if (prof.isV8) 3.0f else 4.0f)
+            val turboFreq = 640f + turbo * 19f // Soft, deep, subtle turbo air breath
 
             if (rain > 0.6f) {
                 thunderCooldown -= bufferSamples * dt
@@ -343,23 +366,34 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     injectorPhase += injFreq * dt; if (injectorPhase >= 1f) injectorPhase -= 1f
                     turboPhase += turboFreq * dt; if (turboPhase >= 1f) turboPhase -= 1f
 
-                    // Rich 6-cylinder diesel combustion: asymmetric piston pulse + deep muffler sub + injector clatter + exhaust grit
-                    val firingPulse = if (enginePhase < 0.28f) 1.0f else -0.45f
+                    // Unique per-truck diesel combustion: inline-6 vs staggered V8 dual-bank rumble
+                    val v8Pulse = if (prof.isV8) {
+                        val bank2 = (enginePhase + 0.37f) % 1f
+                        (if (enginePhase < 0.24f) 1.0f else -0.42f) * 0.58f +
+                            (if (bank2 < 0.24f) 0.92f else -0.38f) * 0.42f
+                    } else {
+                        if (enginePhase < 0.28f) 1.0f else -0.45f
+                    }
                     val exhaustSaw = enginePhase * 2f - 1f
                     val subHarmonic = sin(subPhase * 2f * PI.toFloat())
-                    val secondHarm = sin(enginePhase * 4f * PI.toFloat()) * 0.28f
-                    val injClatter = sin(injectorPhase * 2f * PI.toFloat()) * (0.11f + throttle * 0.15f)
-                    val exhaustGrit = noiseLp * (0.10f + throttle * 0.18f)
+                    val secondHarm = sin(enginePhase * 4f * PI.toFloat()) * prof.secondHarm
+                    val injClatter = sin(injectorPhase * 2f * PI.toFloat()) * (prof.injWeight + throttle * 0.13f)
+                    val exhaustGrit = noiseLp * (prof.gritWeight + throttle * 0.18f)
 
-                    val rawDiesel = firingPulse * 0.36f + exhaustSaw * 0.28f + subHarmonic * 0.58f + secondHarm + injClatter + exhaustGrit
-                    val cutoff = (0.042f + throttle * 0.105f + (rpm / 2200f) * 0.065f).coerceIn(0.032f, 0.24f)
+                    val rawDiesel = v8Pulse * 0.42f +
+                        exhaustSaw * 0.28f +
+                        subHarmonic * prof.subWeight +
+                        secondHarm +
+                        injClatter +
+                        exhaustGrit
+                    val cutoff = (0.044f + throttle * 0.115f + (rpm / 2200f) * 0.068f).coerceIn(0.032f, 0.25f)
                     lp1 += (rawDiesel - lp1) * cutoff
                     lp2 += (lp1 - lp2) * (cutoff * 1.25f)
-                    // Exhaust stack low-mid body resonance (~95 Hz feel)
-                    exhRes += ((lp1 - lp2) - exhRes) * 0.09f
+                    exhRes += ((lp1 - lp2) - exhRes) * (if (prof.isV8) 0.075f else 0.095f)
 
-                    val engGain = ((rpm - 120f) / 560f).coerceIn(0f, 1f)
-                    dieselSample = (lp2 * 0.62f + exhRes * 0.36f) * (0.44f + throttle * 0.44f) * engGain
+                    val engGain = ((rpm - 120f) / 540f).coerceIn(0f, 1f)
+                    // Strong, warm, deep diesel engine body front-and-center
+                    dieselSample = (lp2 * 0.78f + exhRes * 0.42f) * (0.48f + throttle * 0.50f) * engGain
 
                     // Deep staccato Jake Brake compression-release bark
                     if (jake) {
@@ -367,28 +401,29 @@ class TruckAudioEngine : TruckAudioCallbacks {
                         if (jakeModPhase >= 1f) jakeModPhase -= 1f
                         val env = if (jakeModPhase < 0.30f) 1.95f else 0.15f
                         val bark = sin(subPhase * 2f * PI.toFloat()) * 0.48f + exhaustSaw * 0.36f + noiseLp * 0.20f
-                        dieselSample = (dieselSample * env * 0.68f) + bark * env * 0.46f
+                        dieselSample = (dieselSample * env * 0.68f) + bark * env * 0.46f * prof.jakeMul
                     }
 
                     // Air compressor subtle rhythmic chug + radiator clutch fan
                     if (compOn) {
                         compPhase += ((effRpm / 60f) * 1.1f) * dt
                         if (compPhase >= 1f) compPhase -= 1f
-                        val compPulse = if (compPhase < 0.22f) 0.06f else 0f
+                        val compPulse = if (compPhase < 0.22f) 0.055f else 0f
                         dieselSample += rumbleLp * compPulse
                     }
                     if (fanOn) {
-                        dieselSample += noiseLp * 0.11f * (0.5f + 0.5f * (rpm / 2000f))
+                        dieselSample += noiseLp * 0.095f * (0.5f + 0.5f * (rpm / 2000f))
                     }
 
-                    // Subtle muffled turbo air spool + gentle flutter (80% quieter so no piercing whistle)
-                    val spoolAir = (noiseLp * 0.55f + sin(turboPhase * 2f * PI.toFloat()) * 0.25f)
-                    turboSample = spoolAir * ((turbo - 6.0f) / 26f).coerceIn(0f, 1f) * 0.016f
+                    // Very subtle warm turbo air breath (no piercing whistle!)
+                    val spoolAir = noiseLp * 0.72f + sin(turboPhase * 2f * PI.toFloat()) * 0.18f
+                    turboSample = spoolAir * ((turbo - 8.0f) / 26f).coerceIn(0f, 1f) * 0.007f * prof.turboMul
                     if (blowOffTimer > 0f) {
                         blowOffTimer -= dt
                         val env = (blowOffTimer / 0.40f).coerceIn(0f, 1f)
-                        val flutter = 0.45f + 0.55f * sin(blowOffTimer * 44f)
-                        turboSample += (noiseLp * 0.6f + sin(turboPhase * 1.15f * PI.toFloat()) * 0.22f) * env * flutter * blowOffStrength * 0.032f
+                        val flutter = 0.50f + 0.50f * sin(blowOffTimer * 36f)
+                        turboSample += (noiseLp * 0.78f + sin(turboPhase * 1.1f * PI.toFloat()) * 0.14f) *
+                            env * flutter * blowOffStrength * 0.011f * prof.turboMul
                     }
                 }
 
@@ -465,12 +500,23 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += (highPassNoise * 0.68f + noiseLp * 0.44f + rumbleLp * 0.40f) * env * env * 0.62f
                 }
 
-                // Eaton Fuller air splitter gear clunk + subtle air pop
+                // Gear shift sound removed intentionally — only smooth RPM & engine transition
                 if (shiftClunkTimer > 0f) {
-                    shiftClunkTimer -= dt
-                    val env = (shiftClunkTimer / 0.12f).coerceIn(0f, 1f)
-                    val gateThud = sin((0.12f - shiftClunkTimer) * 210f) * 0.25f
-                    fxSample += (rumbleLp * 0.95f + gateThud + highPassNoise * 0.30f) * env * 0.64f
+                    shiftClunkTimer = 0f
+                }
+
+                // Loading/unloading dock hydraulic release + confirmation chime
+                if (cargoActionTimer > 0f) {
+                    cargoActionTimer -= dt
+                    val t = 0.55f - cargoActionTimer
+                    val env = (cargoActionTimer / 0.55f).coerceIn(0f, 1f)
+                    val airHiss = if (t < 0.25f) (noiseLp * 0.35f + rumbleLp * 0.25f) * (1f - t / 0.25f) else 0f
+                    val chimeFreq = when {
+                        t < 0.18f -> 523.25f
+                        t < 0.34f -> 659.25f
+                        else -> 783.99f
+                    }
+                    fxSample += airHiss + sin(t * chimeFreq * 2f * PI.toFloat()) * 0.11f * env
                 }
 
                 // Metallic gear grind
