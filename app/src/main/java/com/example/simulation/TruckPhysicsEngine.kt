@@ -210,11 +210,11 @@ class TruckPhysicsEngine(
             roadSlopeRad = startSample.slopeRad,
             cargoJobPhase = CargoJobPhase.READY_TO_LOAD,
             hasCompanyBay = true,
-            companyBayX = baySample.x + brx * 11.2f,
+            companyBayX = baySample.x + brx * 21.5f,
             companyBayY = baySample.y + 0.06f,
-            companyBayZ = baySample.z + brz * 11.2f,
+            companyBayZ = baySample.z + brz * 21.5f,
             companyBayHeadingRad = baySample.headingRad,
-            distanceToBayMeters = 14f
+            distanceToBayMeters = 20f
         )
     }
 
@@ -227,7 +227,9 @@ class TruckPhysicsEngine(
         val rz = sin(sample.headingRad)
         val worldX = sample.x + rx * clampedLat
         val worldZ = sample.z + rz * clampedLat
-        val offRoadBlend = ((abs(clampedLat) - 9.5f) / 14f).coerceIn(0f, 1f)
+        val onPadRestore = roadWorld.isInsideGasStationPad(sample.s, clampedLat) ||
+            roadWorld.isInsideCompanyYardPad(sample.s, clampedLat)
+        val offRoadBlend = if (onPadRestore) 0f else ((abs(clampedLat) - 9.5f) / 14f).coerceIn(0f, 1f)
         val groundY = sample.y - offRoadBlend * 1.45f + 0.04f
         state = state.copy(
             distanceMeters = sample.s,
@@ -747,7 +749,9 @@ class TruckPhysicsEngine(
         val effectiveSlope = nearSample.slopeRad * headingAlign
         val gravityForce = -totalMassKg * 9.81f * sin(effectiveSlope)
 
-        val offRoad = abs(currentLat) > 7.6f
+        val curOnPad = roadWorld.isInsideGasStationPad(nearSample.s, currentLat) ||
+            roadWorld.isInsideCompanyYardPad(nearSample.s, currentLat)
+        val offRoad = !curOnPad && abs(currentLat) > 7.6f
         val rollCoeff = if (offRoad) 0.032f else 0.0075f
         val rollingResist = totalMassKg * 9.81f * rollCoeff * (if (speedMs >= 0f) 1f else -1f)
         val aeroDrag = 0.5f * 1.225f * 6.8f * 0.65f * speedMs * absSpeed
@@ -799,7 +803,9 @@ class TruckPhysicsEngine(
             nextZ = updatedSample.z + rz * clampedLat
         }
 
-        val offRoadBlend = ((abs(clampedLat) - 9.5f) / 14f).coerceIn(0f, 1f)
+        val onPad = roadWorld.isInsideGasStationPad(updatedSample.s, clampedLat) ||
+            roadWorld.isInsideCompanyYardPad(updatedSample.s, clampedLat)
+        val offRoadBlend = if (onPad) 0f else ((abs(clampedLat) - 9.5f) / 14f).coerceIn(0f, 1f)
         val groundY = updatedSample.y - offRoadBlend * 1.45f + 0.04f
 
         val trailerWheelbase = 11.5f
@@ -814,7 +820,9 @@ class TruckPhysicsEngine(
         val rearTandemX = hitchX - sin(trailerHeading) * 9.7f
         val rearTandemZ = hitchZ - cos(trailerHeading) * 9.7f
         val (rearSample, rearLat) = roadWorld.findNearestOnSpline(rearTandemX, rearTandemZ)
-        val rearOffBlend = ((abs(rearLat) - 9.5f) / 14f).coerceIn(0f, 1f)
+        val rearOnPad = roadWorld.isInsideGasStationPad(rearSample.s, rearLat) ||
+            roadWorld.isInsideCompanyYardPad(rearSample.s, rearLat)
+        val rearOffBlend = if (rearOnPad) 0f else ((abs(rearLat) - 9.5f) / 14f).coerceIn(0f, 1f)
         val rearGroundY = rearSample.y - rearOffBlend * 1.45f + 0.04f
 
         // 6. ADVANCED TRAFFIC AI (ZERO SIDEWAYS SKATING: velocity-coupled steering + exact heading!)
@@ -924,120 +932,211 @@ class TruckPhysicsEngine(
             car.blinkerRight = false
 
             if (!car.isOncoming) {
-                var minGap = 999f
-                var aheadSpeed = targetSpeed
+                car.gasStopCooldown = (car.gasStopCooldown - dt).coerceAtLeast(0f)
 
-                val playerRearS = updatedSample.s - 13.5f
-                val playerGap = playerRearS - (car.s + vehicleCollisionLength(car.type) * 0.5f)
-                if (playerGap in -2f..68f && abs(clampedLat - car.laneOffset) < 2.95f) {
-                    minGap = max(0f, playerGap)
-                    aheadSpeed = max(0f, nextSpeedMs)
-                }
-
-                for (j in traffic.indices) {
-                    if (i == j) continue
-                    val other = traffic[j]
-                    val gap = (other.s - car.s) - (vehicleCollisionLength(other.type) + vehicleCollisionLength(car.type)) * 0.5f
-                    if (gap in -1f..64f && abs(other.laneOffset - car.laneOffset) < 2.45f) {
-                        if (gap < minGap) {
-                            minGap = max(0f, gap)
-                            aheadSpeed = max(0f, other.speedMs)
+                // Gas station pull-in / fueling / merge-out AI state machine
+                if (car.gasStopState == 0 && car.gasStopCooldown <= 0f && car.overtakeTimer <= 0f) {
+                    val stations = roadWorld.gasStationDistances
+                    for (k in stations.indices) {
+                        val stS = stations[k]
+                        val distAhead = stS - car.s
+                        if (distAhead in 65f..170f) {
+                            if (((i * 13 + (stS.toInt() / 100)) % 3) == 0) {
+                                car.gasStopState = 1
+                                car.gasStopStationS = stS
+                                car.gasLaneOffset = when (car.type) {
+                                    TrafficVehicleType.SEDAN, TrafficVehicleType.PICKUP -> 14.8f
+                                    else -> if (i % 2 == 0) 22.6f else 31.0f
+                                }
+                            } else {
+                                car.gasStopCooldown = 28f
+                            }
+                            break
                         }
                     }
                 }
 
-                if (playerGap in 2f..28f && abs(clampedLat - car.laneOffset) < 2.8f &&
-                    car.speedMs - nextSpeedMs > 4.2f && car.honkCooldown <= 0f
-                ) {
-                    car.honkCooldown = 4.2f
-                    val distToPlayer = abs(car.s - updatedSample.s)
-                    if (distToPlayer < 110f) {
-                        callbacks?.onAiHorn(car.type, distToPlayer)
-                    }
-                }
-
-                if (car.overtakeTimer > 0f) {
-                    // Check full player rig (front tractor AND rear trailer tail!) before passing or merging
-                    var dangerOncoming = abs(clampedLat - (-2.6f)) < 2.9f &&
-                        updatedSample.s > car.s - 16f && playerRearS < car.s + 48f
-                    if (!dangerOncoming) {
-                        for (j in traffic.indices) {
-                            val o = traffic[j]
-                            if (o.isOncoming && !o.hasCrashed && o.s > car.s - 12f && o.s < car.s + 145f) {
-                                dangerOncoming = true
-                                break
+                if (car.gasStopState != 0) {
+                    val distToPump = car.gasStopStationS - car.s
+                    val playerRearS = updatedSample.s - 13.5f
+                    when (car.gasStopState) {
+                        1 -> {
+                            // Entering 1:1 gas station apron and braking gently toward pump lane
+                            car.blinkerRight = true
+                            car.targetLaneOffset = car.gasLaneOffset
+                            val stopApproach = (distToPump / 24f).coerceIn(0f, 1f)
+                            targetSpeed = min(targetSpeed * 0.55f, 12.5f * stopApproach)
+                            if (distToPump < 28f) car.isBraking = true
+                            if (abs(distToPump) < 4.5f && abs(car.speedMs) < 1.2f) {
+                                car.gasStopState = 2
+                                car.gasStopTimer = 4.5f + (i % 4) * 1.2f
+                                car.speedMs = 0f
+                            } else if (distToPump < -22f) {
+                                // Overshot station, merge back cleanly
+                                car.gasStopState = 3
+                            }
+                        }
+                        2 -> {
+                            // Stopped fueling at the pump
+                            car.gasStopTimer -= dt
+                            targetSpeed = 0f
+                            car.speedMs = 0f
+                            car.isBraking = true
+                            car.blinkerRight = false
+                            car.blinkerLeft = false
+                            car.targetLaneOffset = car.gasLaneOffset
+                            if (car.gasStopTimer <= 0f) {
+                                car.gasStopState = 3
+                            }
+                        }
+                        3 -> {
+                            // Signal left, verify highway right lane is clear before merging out
+                            car.blinkerLeft = true
+                            var laneClear = !(abs(clampedLat - 3.4f) < 3.1f &&
+                                car.s in (playerRearS - 26f)..(updatedSample.s + 26f))
+                            if (laneClear) {
+                                for (j in traffic.indices) {
+                                    if (i == j) continue
+                                    val o = traffic[j]
+                                    if (abs(o.laneOffset - 3.4f) < 2.6f && abs(o.s - car.s) < 26f) {
+                                        laneClear = false
+                                        break
+                                    }
+                                }
+                            }
+                            if (laneClear) {
+                                car.targetLaneOffset = 3.4f
+                                targetSpeed = max(targetSpeed * 0.72f, 8.5f)
+                                if (abs(car.laneOffset - 3.4f) < 0.45f) {
+                                    car.gasStopState = 0
+                                    car.gasStopStationS = -1f
+                                    car.gasStopCooldown = 55f
+                                }
+                            } else {
+                                car.targetLaneOffset = car.gasLaneOffset
+                                targetSpeed = 0f
+                                car.isBraking = true
                             }
                         }
                     }
-                    if (dangerOncoming) {
-                        car.overtakeTimer = 0f
-                        car.targetLaneOffset = 3.4f
-                        car.blinkerRight = true
-                        car.isBraking = true
-                        targetSpeed = aheadSpeed * 0.78f
-                    } else {
-                        car.overtakeTimer -= dt
-                        car.targetLaneOffset = -2.55f
-                        car.blinkerLeft = true
-                        targetSpeed *= 1.16f
-                    }
                 } else {
-                    car.targetLaneOffset = 3.4f
-                }
+                    var minGap = 999f
+                    var aheadSpeed = targetSpeed
 
-                if (minGap < 48f && targetSpeed > aheadSpeed + 1.8f) {
-                    val playerBlockingPass = abs(clampedLat - (-2.55f)) < 3.0f &&
-                        car.s in (playerRearS - 20f)..(updatedSample.s + 22f)
-                    var oncomingThreat = false
-                    var sameDirPassBusy = false
+                    val playerRearS = updatedSample.s - 13.5f
+                    val playerGap = playerRearS - (car.s + vehicleCollisionLength(car.type) * 0.5f)
+                    if (playerGap in -2f..76f && abs(clampedLat - car.laneOffset) < 2.95f) {
+                        minGap = max(0f, playerGap)
+                        aheadSpeed = max(0f, nextSpeedMs)
+                    }
+
                     for (j in traffic.indices) {
                         if (i == j) continue
                         val other = traffic[j]
-                        if (other.isOncoming && !other.hasCrashed && other.s > car.s - 16f && other.s < car.s + 185f) {
-                            oncomingThreat = true
-                        }
-                        if (abs(other.laneOffset - (-2.55f)) < 2.45f && abs(other.s - car.s) < 32f) {
-                            sameDirPassBusy = true
-                        }
-                        if (oncomingThreat && sameDirPassBusy) break
-                    }
-                    if (!oncomingThreat && !playerBlockingPass && !sameDirPassBusy &&
-                        car.type != TrafficVehicleType.TRAILER_TRUCK && car.overtakeTimer <= 0f
-                    ) {
-                        car.overtakeTimer = 5.4f
-                        car.targetLaneOffset = -2.55f
-                        car.blinkerLeft = true
-                    } else {
-                        val safeStopGap = 11f + max(0f, car.speedMs) * 0.78f
-                        if (minGap < 6f) {
-                            // Full stop behind stopped truck/car — never creep into bumper!
-                            targetSpeed = min(aheadSpeed, 0f)
-                            car.isBraking = true
-                        } else if (minGap < safeStopGap) {
-                            val blend = ((minGap - 6f) / (safeStopGap - 6f).coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            targetSpeed = min(targetSpeed, aheadSpeed * blend)
-                            car.isBraking = true
-                        }
-                    }
-                } else if (abs(car.laneOffset - 3.4f) > 0.4f && car.overtakeTimer <= 0f) {
-                    // Ensure complete clearance past the player's 13.5m trailer before merging back right!
-                    var rightLaneBusy = abs(clampedLat - 3.4f) < 2.95f &&
-                        car.s in (playerRearS - 18f)..(updatedSample.s + 22f)
-                    if (!rightLaneBusy) {
-                        for (j in traffic.indices) {
-                            if (i == j) continue
-                            val o = traffic[j]
-                            if (abs(o.laneOffset - 3.4f) < 2.4f && abs(o.s - car.s) < 26f) {
-                                rightLaneBusy = true
-                                break
+                        if (other.gasStopState == 2) continue
+                        val gap = (other.s - car.s) - (vehicleCollisionLength(other.type) + vehicleCollisionLength(car.type)) * 0.5f
+                        if (gap in -1f..72f && abs(other.laneOffset - car.laneOffset) < 2.45f) {
+                            if (gap < minGap) {
+                                minGap = max(0f, gap)
+                                aheadSpeed = max(0f, other.speedMs)
                             }
                         }
                     }
-                    if (!rightLaneBusy) {
-                        car.targetLaneOffset = 3.4f
-                        car.blinkerRight = true
+
+                    if (playerGap in 2f..28f && abs(clampedLat - car.laneOffset) < 2.8f &&
+                        car.speedMs - nextSpeedMs > 4.2f && car.honkCooldown <= 0f
+                    ) {
+                        car.honkCooldown = 4.2f
+                        val distToPlayer = abs(car.s - updatedSample.s)
+                        if (distToPlayer < 110f) {
+                            callbacks?.onAiHorn(car.type, distToPlayer)
+                        }
+                    }
+
+                    if (car.overtakeTimer > 0f) {
+                        // Check full player rig (front tractor AND rear trailer tail!) before passing or merging
+                        var dangerOncoming = abs(clampedLat - (-2.6f)) < 2.9f &&
+                            updatedSample.s > car.s - 16f && playerRearS < car.s + 54f
+                        if (!dangerOncoming) {
+                            for (j in traffic.indices) {
+                                val o = traffic[j]
+                                if (o.isOncoming && !o.hasCrashed && o.s > car.s - 14f && o.s < car.s + 165f) {
+                                    dangerOncoming = true
+                                    break
+                                }
+                            }
+                        }
+                        if (dangerOncoming) {
+                            car.overtakeTimer = 0f
+                            car.targetLaneOffset = 3.4f
+                            car.blinkerRight = true
+                            car.isBraking = true
+                            targetSpeed = aheadSpeed * 0.78f
+                        } else {
+                            car.overtakeTimer -= dt
+                            car.targetLaneOffset = -2.55f
+                            car.blinkerLeft = true
+                            targetSpeed *= 1.15f
+                        }
                     } else {
-                        car.overtakeTimer = 0.85f
+                        car.targetLaneOffset = 3.4f
+                    }
+
+                    if (minGap < 56f && targetSpeed > aheadSpeed + 1.5f) {
+                        val playerBlockingPass = abs(clampedLat - (-2.55f)) < 3.0f &&
+                            car.s in (playerRearS - 24f)..(updatedSample.s + 24f)
+                        var oncomingThreat = false
+                        var sameDirPassBusy = false
+                        for (j in traffic.indices) {
+                            if (i == j) continue
+                            val other = traffic[j]
+                            if (other.isOncoming && !other.hasCrashed && other.s > car.s - 16f && other.s < car.s + 210f) {
+                                oncomingThreat = true
+                            }
+                            if (abs(other.laneOffset - (-2.55f)) < 2.45f && abs(other.s - car.s) < 36f) {
+                                sameDirPassBusy = true
+                            }
+                            if (oncomingThreat && sameDirPassBusy) break
+                        }
+                        if (!oncomingThreat && !playerBlockingPass && !sameDirPassBusy &&
+                            car.type != TrafficVehicleType.TRAILER_TRUCK && car.overtakeTimer <= 0f
+                        ) {
+                            car.overtakeTimer = 5.6f
+                            car.targetLaneOffset = -2.55f
+                            car.blinkerLeft = true
+                        } else {
+                            // Smoother IDM-inspired car-following spacing
+                            val safeStopGap = 12f + max(0f, car.speedMs) * 1.15f
+                            if (minGap < 6.5f) {
+                                targetSpeed = min(aheadSpeed, 0f)
+                                car.isBraking = true
+                            } else if (minGap < safeStopGap) {
+                                val rawRatio = ((minGap - 6.5f) / (safeStopGap - 6.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                val blend = rawRatio * rawRatio * (3f - 2f * rawRatio)
+                                targetSpeed = min(targetSpeed, aheadSpeed * blend + targetSpeed * (1f - blend) * 0.15f)
+                                if (minGap < safeStopGap * 0.72f) car.isBraking = true
+                            }
+                        }
+                    } else if (abs(car.laneOffset - 3.4f) > 0.4f && car.overtakeTimer <= 0f) {
+                        // Ensure complete clearance past the player's 13.5m trailer before merging back right!
+                        var rightLaneBusy = abs(clampedLat - 3.4f) < 2.95f &&
+                            car.s in (playerRearS - 24f)..(updatedSample.s + 24f)
+                        if (!rightLaneBusy) {
+                            for (j in traffic.indices) {
+                                if (i == j) continue
+                                val o = traffic[j]
+                                if (abs(o.laneOffset - 3.4f) < 2.4f && abs(o.s - car.s) < 28f) {
+                                    rightLaneBusy = true
+                                    break
+                                }
+                            }
+                        }
+                        if (!rightLaneBusy) {
+                            car.targetLaneOffset = 3.4f
+                            car.blinkerRight = true
+                        } else {
+                            car.overtakeTimer = 0.85f
+                        }
                     }
                 }
             } else {
@@ -1086,7 +1185,7 @@ class TruckPhysicsEngine(
             car.speedMs = moveToward(car.speedMs, targetSpeed, accelRate * dt)
 
             // Speed-coupled lateral steering: cars NEVER slide sideways faster than steering geometry allows!
-            val maxLatRate = min(2.4f, abs(car.speedMs) * 0.28f)
+            val maxLatRate = min(2.6f, abs(car.speedMs) * 0.34f)
             car.laneOffset = moveToward(car.laneOffset, car.targetLaneOffset, maxLatRate * dt)
             car.s += car.speedMs * dt
 
@@ -1095,11 +1194,17 @@ class TruckPhysicsEngine(
                 car.laneOffset = if (car.isOncoming) -3.4f else 3.4f
                 car.targetLaneOffset = car.laneOffset
                 car.overtakeTimer = 0f
+                car.gasStopState = 0
+                car.gasStopStationS = -1f
+                car.gasStopTimer = 0f
             } else if (car.s < updatedSample.s - 360f) {
                 car.s = updatedSample.s + 500f
                 car.laneOffset = if (car.isOncoming) -3.4f else 3.4f
                 car.targetLaneOffset = car.laneOffset
                 car.overtakeTimer = 0f
+                car.gasStopState = 0
+                car.gasStopStationS = -1f
+                car.gasStopTimer = 0f
             }
             car.s = car.s.coerceIn(20f, roadWorld.totalLength - 20f)
 
@@ -1113,12 +1218,12 @@ class TruckPhysicsEngine(
                 car.headingRad = lerpAngle(car.headingRad, normalizeAngle(neutralYaw), min(1f, dt * 5f))
             }
 
-            // Realistic traffic suspension dynamics: dive on braking, squat on accel, lean on curves/lane changes
+            // Ultra-subtle traffic suspension dynamics
             val carAccel = (car.speedMs - prevCarSpeed) / dt
             val carSlopePitch = if (car.isOncoming) carSampleScratch.slopeRad else -carSampleScratch.slopeRad
-            val targetCarPitch = carSlopePitch - (carAccel * 0.0085f).coerceIn(-0.045f, 0.045f)
-            val latForce = (carSampleScratch.curvature * car.speedMs * car.speedMs * 0.065f) + (latVel * car.speedMs * 0.0032f)
-            val targetCarRoll = latForce.coerceIn(-0.075f, 0.075f)
+            val targetCarPitch = carSlopePitch - (carAccel * 0.0022f).coerceIn(-0.012f, 0.012f)
+            val latForce = (carSampleScratch.curvature * car.speedMs * car.speedMs * 0.012f) + (latVel * car.speedMs * 0.0008f)
+            val targetCarRoll = latForce.coerceIn(-0.012f, 0.012f)
             car.pitchRad += (targetCarPitch - car.pitchRad) * min(1f, dt * 8f)
             car.rollRad += (targetCarRoll - car.rollRad) * min(1f, dt * 6.5f)
             car.wheelSpinRad += (car.speedMs / 0.40f) * dt
@@ -1161,7 +1266,8 @@ class TruckPhysicsEngine(
                 val carShare = playerMass / (playerMass + carMass)
                 val playerShare = carMass / (playerMass + carMass)
                 car.s = (car.s + pushS * carShare).coerceIn(20f, roadWorld.totalLength - 20f)
-                car.laneOffset = (car.laneOffset + pushLat * carShare).coerceIn(-9.5f, 9.5f)
+                val maxCarLat = if (car.gasStopState != 0 || roadWorld.isInsideGasStationPad(car.s, car.laneOffset)) 36f else 9.5f
+                car.laneOffset = (car.laneOffset + pushLat * carShare).coerceIn(-9.5f, maxCarLat)
                 nextX -= pushX * playerShare * 0.65f
                 nextZ -= pushZ * playerShare * 0.65f
 
@@ -1196,18 +1302,18 @@ class TruckPhysicsEngine(
         roadWorld.sampleInto((updatedSample.s + 2.6f).coerceAtMost(roadWorld.totalLength - 0.1f), frontAxleScratch)
         roadWorld.sampleInto((updatedSample.s - 3.0f).coerceAtLeast(0f), rearAxleScratch)
         val tractorRoadSlope = atan2(frontAxleScratch.y - rearAxleScratch.y, 5.6f) * headingAlign
-        val targetPitch = (-accelMs2 * 0.0055f).coerceIn(-0.024f, 0.024f) - tractorRoadSlope
+        val targetPitch = (-accelMs2 * 0.0008f).coerceIn(-0.004f, 0.004f) - tractorRoadSlope
         val shoulderTilt = if (offRoad) (if (clampedLat >= 0f) 0.015f else -0.015f) else 0f
-        val cornerRoll = (-nextSpeedMs * yawVel * 0.020f) + (-newSteer * (nextSpeedMs / 28f) * 0.018f)
-        val targetRoll = (cornerRoll + shoulderTilt).coerceIn(-0.038f, 0.038f)
+        val cornerRoll = (-nextSpeedMs * yawVel * 0.0020f) + (-newSteer * (nextSpeedMs / 28f) * 0.0018f)
+        val targetRoll = (cornerRoll + shoulderTilt * 0.12f).coerceIn(-0.0040f, 0.0040f)
         val pitchRad = s.pitchRad + (targetPitch - s.pitchRad) * min(1f, dt * 14f)
         val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * 7.2f)
 
         val hitchWorldY = groundY + 2.5f * sin(pitchRad)
-        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f) - (accelMs2 * 0.0025f).coerceIn(-0.012f, 0.012f)
+        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f) - (accelMs2 * 0.0004f).coerceIn(-0.002f, 0.002f)
         val trailerPitchRad = s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 14f)
 
-        // Subtle, realistic heavy-trailer body roll proportional to load height
+        // Subtle 10% heavy-trailer body roll proportional to load height
         val cargoRollMult = when (trailerType) {
             TrailerType.TANKER, TrailerType.REEFER -> 1.22f
             TrailerType.DRY_VAN -> 1.08f
@@ -1215,11 +1321,11 @@ class TruckPhysicsEngine(
         }
         val trailerYawRate = normalizeAngle(trailerHeading - s.trailerHeadingRad) / dt
         val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 28f) * 0.022f
-        val trailerShoulderTilt = if (abs(rearLat) > 7.6f) (if (rearLat >= 0f) 0.020f else -0.020f) else 0f
+        val trailerShoulderTilt = if (!rearOnPad && abs(rearLat) > 7.6f) (if (rearLat >= 0f) 0.020f else -0.020f) else 0f
         val targetTrailerRoll = (
-            ((-nextSpeedMs * trailerYawRate * 0.024f) + fifthWheelSway) * cargoRollMult +
-                rollRad * 0.30f + trailerShoulderTilt
-        ).coerceIn(-0.052f, 0.052f)
+            ((-nextSpeedMs * trailerYawRate * 0.0024f) + fifthWheelSway * 0.10f) * cargoRollMult +
+                rollRad * 0.20f + trailerShoulderTilt * 0.12f
+        ).coerceIn(-0.0055f, 0.0055f)
         val trailerRollRad = s.trailerRollRad + (targetTrailerRoll - s.trailerRollRad) * min(1f, dt * 5.2f)
 
         val (targetShiftPitch, targetShiftRoll) = shifterAnglesForGear(gear)
@@ -1289,9 +1395,9 @@ class TruckPhysicsEngine(
         val baySample = roadWorld.sampleAtDistance(targetBayS)
         val bayRx = -cos(baySample.headingRad)
         val bayRz = sin(baySample.headingRad)
-        val bayX = baySample.x + bayRx * 11.2f
+        val bayX = baySample.x + bayRx * 21.5f
         val bayY = baySample.y + 0.06f
-        val bayZ = baySample.z + bayRz * 11.2f
+        val bayZ = baySample.z + bayRz * 21.5f
         val distToBay = kotlin.math.hypot((nextX - bayX).toDouble(), (nextZ - bayZ).toDouble()).toFloat()
         val hasCompanyBay = s.cargoJobPhase != CargoJobPhase.COMPLETED && (
             s.cargoJobPhase == CargoJobPhase.TO_LOAD ||
@@ -1300,17 +1406,17 @@ class TruckPhysicsEngine(
             )
         var cargoPhase = s.cargoJobPhase
         if (cargoPhase == CargoJobPhase.TO_LOAD || cargoPhase == CargoJobPhase.READY_TO_LOAD) {
-            val inOriginZone = updatedSample.s <= 90f && distToBay <= 24f
+            val inOriginZone = updatedSample.s <= 110f && distToBay <= 30f
             if (inOriginZone && speedKmhNow < 4.5f) {
                 cargoPhase = CargoJobPhase.READY_TO_LOAD
-            } else if (updatedSample.s > 95f) {
+            } else if (updatedSample.s > 115f) {
                 // Player left without loading — keep phase as TO_LOAD until they load
                 cargoPhase = CargoJobPhase.TO_LOAD
             } else {
                 cargoPhase = CargoJobPhase.TO_LOAD
             }
         } else if (cargoPhase == CargoJobPhase.IN_TRANSIT || cargoPhase == CargoJobPhase.READY_TO_UNLOAD) {
-            val inDestZone = updatedSample.s >= roadWorld.totalLength - 125f && distToBay <= 24f
+            val inDestZone = updatedSample.s >= roadWorld.totalLength - 135f && distToBay <= 30f
             cargoPhase = if (inDestZone && speedKmhNow < 4.5f) {
                 CargoJobPhase.READY_TO_UNLOAD
             } else {
@@ -1446,8 +1552,8 @@ class TruckPhysicsEngine(
                 val walkSpeed = 3.6f
                 val dLeft = (lookFwdX * walkForwardInput + strafeLeftX * walkStrafeLeftInput) * walkSpeed * dt
                 val dFwd = (lookFwdZ * walkForwardInput + strafeLeftZ * walkStrafeLeftInput) * walkSpeed * dt
-                val maxLatWalk = if (s.nearGasStation) 20f else 6.8f
-                val maxFwdWalk = if (s.nearGasStation) 12f else 5.5f
+                val maxLatWalk = if (s.nearGasStation) 32f else 10f
+                val maxFwdWalk = if (s.nearGasStation) 26f else 6.5f
                 var candLeft = (offLeft + dLeft).coerceIn(-maxLatWalk, maxLatWalk)
                 var candFwd = (offFwd + dFwd).coerceIn(-16.5f, maxFwdWalk)
 
@@ -1755,8 +1861,8 @@ class TruckPhysicsEngine(
         routeProgress: Float,
         clock: Float
     ): Triple<Float, Float, Float> {
-        // Smooth continuous automatic Day → Golden Afternoon → Sunset → Night → Dawn cycle (~4.6 min full 24h)
-        val tod = (0.26f + clock * 0.0036f + routeProgress * 0.25f) % 1.0f
+        // Smooth long automatic Day → Golden Afternoon → Sunset → Night → Dawn cycle (~28.7 min full 24h)
+        val tod = (0.28f + clock * 0.00058f + routeProgress * 0.08f) % 1.0f
         val stormWave = sin(clock * 0.036f + routeProgress * 14f)
         val rain = ((stormWave - 0.32f) * 1.50f).coerceIn(0f, 0.92f)
         val fog = 0.0014f + rain * 0.0044f + if (tod in 0.14f..0.24f) 0.0016f else 0f

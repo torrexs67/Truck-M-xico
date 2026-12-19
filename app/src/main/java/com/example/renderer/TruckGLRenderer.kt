@@ -543,11 +543,20 @@ class TruckGLRenderer(
         val baseLimitSq = drawDist * drawDist
         val mtnLimit = drawDist + 180f
         val mtnLimitSq = mtnLimit * mtnLimit
+        val landmarkLimit = drawDist + 140f
+        val landmarkLimitSq = landmarkLimit * landmarkLimit
+        val cityLimit = drawDist + 80f
+        val cityLimitSq = cityLimit * cityLimit
         for (i in cachedProps.indices) {
             val prop = cachedProps[i]
             val dx = prop.x - state.worldX
             val dz = prop.z - state.worldZ
-            val limitSq = if (prop.kind == PropKind.MOUNTAIN_PEAK) mtnLimitSq else baseLimitSq
+            val limitSq = when (prop.kind) {
+                PropKind.MOUNTAIN_PEAK -> mtnLimitSq
+                PropKind.COMPANY_WAREHOUSE, PropKind.GAS_STATION -> landmarkLimitSq
+                PropKind.CITY_BUILDING, PropKind.PUEBLO_CHURCH -> cityLimitSq
+                else -> baseLimitSq
+            }
             if (dx * dx + dz * dz <= limitSq) {
                 val mesh = propMeshes[prop.kind] ?: continue
                 setModelTransform(modelMatrix, prop.x, prop.y, prop.z, prop.yawRad, scale = prop.scale)
@@ -1056,7 +1065,7 @@ class TruckGLRenderer(
         val cosH = cos(state.companyBayHeadingRad)
         val rx = -cosH; val rz = sinH
         val fx = sinH; val fz = cosH
-        val hw = 3.2f; val hl = 8.2f
+        val hw = 4.2f; val hl = 11.5f
         val bx = state.companyBayX; val by = state.companyBayY + 0.14f; val bz = state.companyBayZ
         buf.clear()
         buf.put(bx - rx * hw - fx * hl); buf.put(by); buf.put(bz - rz * hw - fz * hl)
@@ -1066,7 +1075,7 @@ class TruckGLRenderer(
         buf.put(bx - rx * hw - fx * hl); buf.put(by); buf.put(bz - rz * hw - fz * hl)
         buf.position(0)
 
-        val ready = state.distanceToBayMeters <= 24f && state.speedKmh < 4.5f
+        val ready = state.distanceToBayMeters <= 30f && state.speedKmh < 4.5f
         val pulse = 0.65f + 0.35f * sin(animFrames * 0.10f)
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glUseProgram(lineProgram)

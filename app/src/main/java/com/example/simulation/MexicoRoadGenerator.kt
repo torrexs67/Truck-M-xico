@@ -58,13 +58,21 @@ enum class PropKind {
     CACTUS_NOPAL,
     PINE_TREE,
     PALM_TREE,
+    OAK_TREE,
+    BUSH_SHRUB,
+    AGAVE_MAGUEY,
+    GRASS_CLUMP,
     ROCK_MESA,
     MOUNTAIN_PEAK,
     HIGHWAY_SIGN,
     TOLL_BOOTH,
     MEXICAN_HOUSE,
     RANCH_BARN,
+    RANCH_CORRAL,
     PUEBLO_CHURCH,
+    CITY_BUILDING,
+    CITY_STOREFRONT,
+    STREET_LAMP,
     GAS_STATION,
     COMPANY_WAREHOUSE
 }
@@ -105,7 +113,12 @@ data class TrafficVehicle(
     var headingRad: Float = 0f,
     var pitchRad: Float = 0f,
     var rollRad: Float = 0f,
-    var wheelSpinRad: Float = 0f
+    var wheelSpinRad: Float = 0f,
+    var gasStopState: Int = 0, // 0=highway, 1=entering, 2=fueling, 3=merging out
+    var gasStopStationS: Float = -1f,
+    var gasStopTimer: Float = 0f,
+    var gasStopCooldown: Float = 0f,
+    var gasLaneOffset: Float = 14.8f
 )
 
 /**
@@ -139,14 +152,79 @@ class MexicoRoadWorld(
     }
 
     val gasStationDistances: List<Float> by lazy {
-        buildList {
-            add(260f)
-            var s = 1320f
-            while (s < totalLength - 500f) {
-                add(s)
-                s += 6500f
+        if (route.realGasStations.isNotEmpty()) {
+            val scale = totalLength / route.realWorldKm.coerceAtLeast(1).toFloat() / 1000f
+            buildList {
+                for (st in route.realGasStations) {
+                    val sMeters = (st.kmFromStart * 1000f * scale).coerceIn(360f, totalLength - 420f)
+                    add(sMeters)
+                }
+            }.distinctBy { (it / 200f).toInt() }.sorted()
+        } else {
+            buildList {
+                add(420f.coerceAtMost(totalLength * 0.25f))
+                var s = 8200f
+                while (s < totalLength - 550f) {
+                    add(s)
+                    s += 11000f
+                }
             }
         }
+    }
+
+    val settlementDistances: List<Triple<Float, String, com.example.data.SettlementType>> by lazy {
+        if (route.settlements.isNotEmpty()) {
+            val scale = totalLength / route.realWorldKm.coerceAtLeast(1).toFloat() / 1000f
+            route.settlements.map { st ->
+                Triple((st.kmFromStart * 1000f * scale).coerceIn(180f, totalLength - 180f), st.name, st.type)
+            }.sortedBy { it.first }
+        } else {
+            buildList {
+                add(Triple(260f, route.originCity, com.example.data.SettlementType.CIUDAD))
+                var s = 5500f
+                var idx = 0
+                while (s < totalLength - 1200f) {
+                    val t = when (idx % 3) {
+                        0 -> com.example.data.SettlementType.RANCHO
+                        1 -> com.example.data.SettlementType.PUEBLO
+                        else -> com.example.data.SettlementType.CIUDAD
+                    }
+                    add(Triple(s, if (t == com.example.data.SettlementType.RANCHO) "Rancho Federal" else "Pueblo", t))
+                    s += 6200f
+                    idx++
+                }
+                add(Triple((totalLength - 320f).coerceAtLeast(600f), route.destinationCity, com.example.data.SettlementType.CIUDAD))
+            }
+        }
+    }
+
+    fun isInsideGasStationPad(s: Float, lat: Float): Boolean {
+        if (lat < 8.0f || lat > 46.0f) return false
+        for (i in gasStationDistances.indices) {
+            if (kotlin.math.abs(gasStationDistances[i] - s) <= 44f) return true
+        }
+        return false
+    }
+
+    fun isInsideCompanyYardPad(s: Float, lat: Float): Boolean {
+        if (lat < 8.0f || lat > 72.0f) return false
+        val originBayS = 28f
+        val destBayS = (totalLength - 42f).coerceAtLeast(120f)
+        return kotlin.math.abs(s - originBayS) <= 52f || kotlin.math.abs(s - destBayS) <= 52f
+    }
+
+    fun nearestGasStationName(s: Float): String? {
+        if (route.realGasStations.isEmpty()) return null
+        var bestIdx = -1
+        var bestDist = 140f
+        for (i in gasStationDistances.indices) {
+            val d = kotlin.math.abs(gasStationDistances[i] - s)
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = i
+            }
+        }
+        return if (bestIdx >= 0 && bestIdx < route.realGasStations.size) route.realGasStations[bestIdx].name else null
     }
 
     val waterBodies: List<WaterBody> by lazy {
@@ -203,14 +281,14 @@ class MexicoRoadWorld(
     }
 
     fun isNearGasStation(s: Float): Boolean {
-        return gasStationAnchorNear(s, maxDistMeters = 90f) != null
+        return gasStationAnchorNear(s, maxDistMeters = 95f) != null
     }
 
     /**
-     * Returns world (x, y, z) of the nearest diesel pump dispenser within maxDistMeters along the highway.
-     * Matches the exact station generation coordinates in [generateWindowProps] (lat=14.6m on +left side).
+     * Returns world (x, y, z) of the nearest 1:1 diesel pump dispenser within maxDistMeters along the highway.
+     * Matches the exact right-side station generation coordinates in [generateWindowProps] (lat=25.0m on +right side).
      */
-    fun gasStationAnchorNear(s: Float, maxDistMeters: Float = 90f): Triple<Float, Float, Float>? {
+    fun gasStationAnchorNear(s: Float, maxDistMeters: Float = 95f): Triple<Float, Float, Float>? {
         var bestDist = maxDistMeters
         var bestS: Float? = null
         for (i in gasStationDistances.indices) {
@@ -223,11 +301,11 @@ class MexicoRoadWorld(
         }
         val stationS = bestS ?: return null
         val sample = sampleAtDistance(stationS)
-        val lx = cos(sample.headingRad)
-        val lz = -sin(sample.headingRad)
-        // Station sits at lat=14.6m on side=+1 (+left); diesel pump island sits at local X=-1.8m -> net 12.8m left
-        val pumpX = sample.x + lx * 12.8f
-        val pumpZ = sample.z + lz * 12.8f
+        val rx = -cos(sample.headingRad)
+        val rz = sin(sample.headingRad)
+        // Station sits at lat=25.0m on +right side; heavy diesel pump island 2 sits at local X=-1.8m -> net 26.8m right
+        val pumpX = sample.x + rx * 26.8f
+        val pumpZ = sample.z + rz * 26.8f
         return Triple(pumpX, sample.y + 1.15f, pumpZ)
     }
 
@@ -391,24 +469,24 @@ class MexicoRoadWorld(
     fun generateWindowProps(startS: Float, endS: Float): List<SceneryProp> {
         val props = ArrayList<SceneryProp>()
         val step = when (propDensity) {
-            1 -> 52f
-            2 -> 36f
-            else -> 26f
+            1 -> 44f
+            2 -> 28f
+            else -> 20f
         }
         val firstGrid = ((startS / step).toInt() * step).coerceAtLeast(step)
         val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
 
-        // Spawn real-world-style Mexican company warehouses at origin (s=28m) and destination (s=total-42m)
+        // 1:1 full-scale Mexican company freight hubs at origin (s=28m) and destination (s=total-42m), right side lat=40.0m
         val originBayS = 28f
-        if (originBayS in (startS - 45f)..(endS + 45f)) {
+        if (originBayS in (startS - 70f)..(endS + 70f)) {
             val os = sampleAtDistance(originBayS)
             val orx = -cos(os.headingRad)
             val orz = sin(os.headingRad)
             props.add(
                 SceneryProp(
-                    os.x + orx * 19.5f,
+                    os.x + orx * 40.0f,
                     os.y - 0.04f,
-                    os.z + orz * 19.5f,
+                    os.z + orz * 40.0f,
                     os.headingRad,
                     1.0f,
                     PropKind.COMPANY_WAREHOUSE
@@ -416,15 +494,15 @@ class MexicoRoadWorld(
             )
         }
         val destBayS = (totalLength - 42f).coerceAtLeast(120f)
-        if (destBayS in (startS - 45f)..(endS + 45f)) {
+        if (destBayS in (startS - 70f)..(endS + 70f)) {
             val ds = sampleAtDistance(destBayS)
             val drx = -cos(ds.headingRad)
             val drz = sin(ds.headingRad)
             props.add(
                 SceneryProp(
-                    ds.x + drx * 19.5f,
+                    ds.x + drx * 40.0f,
                     ds.y - 0.04f,
-                    ds.z + drz * 19.5f,
+                    ds.z + drz * 40.0f,
                     ds.headingRad,
                     1.0f,
                     PropKind.COMPANY_WAREHOUSE
@@ -432,18 +510,18 @@ class MexicoRoadWorld(
             )
         }
 
-        // Spawn official realistic gas stations at their exact anchor coordinates (1:1 with manual refueling pump!)
+        // 1:1 Pull-through diesel truck-stop gas stations on RIGHT side (lat=25.0m) at real-world km positions
         for (i in gasStationDistances.indices) {
             val gs = gasStationDistances[i]
-            if (gs >= startS && gs < endS) {
+            if (gs in (startS - 55f)..(endS + 55f)) {
                 val gsSample = sampleAtDistance(gs)
-                val glx = cos(gsSample.headingRad)
-                val glz = -sin(gsSample.headingRad)
+                val grx = -cos(gsSample.headingRad)
+                val grz = sin(gsSample.headingRad)
                 props.add(
                     SceneryProp(
-                        gsSample.x + glx * 14.6f,
+                        gsSample.x + grx * 25.0f,
                         gsSample.y - 0.04f,
-                        gsSample.z + glz * 14.6f,
+                        gsSample.z + grz * 25.0f,
                         gsSample.headingRad,
                         1.0f,
                         PropKind.GAS_STATION
@@ -466,13 +544,13 @@ class MexicoRoadWorld(
                 continue
             }
 
-            // Green SCT highway sign periodically
-            if (gridIdx % 9 == 0) {
+            // Green SCT highway signs periodically
+            if (gridIdx % 8 == 0) {
                 props.add(
                     SceneryProp(
-                        sample.x - lx * 10.2f,
+                        sample.x - lx * 10.6f,
                         sample.y,
-                        sample.z - lz * 10.2f,
+                        sample.z - lz * 10.6f,
                         sample.headingRad,
                         1.0f,
                         PropKind.HIGHWAY_SIGN
@@ -480,83 +558,231 @@ class MexicoRoadWorld(
                 )
             }
 
-            // Mexican Pueblo Zone (near start 220..520m and every 6.5 km!)
-            val puebloMod = s % 6500f
-            val inPueblo = (s in 200f..520f) || (puebloMod in 1200f..1520f)
-            val nearAnyGas = gasStationDistances.any { kotlin.math.abs(it - s) < 26f }
-            if (inPueblo) {
-                val side = if (gridIdx % 2 == 0) 1f else -1f
-                if (!nearAnyGas && gridIdx % 4 == 0 && (gridIdx / 4) % 2 != 0) {
-                    props.add(
-                        SceneryProp(
-                            sample.x + lx * 28f * side,
-                            sample.y - 0.1f,
-                            sample.z + lz * 28f * side,
-                            sample.headingRad + (if (side > 0) 0f else PI.toFloat()),
-                            1.0f,
-                            PropKind.PUEBLO_CHURCH
-                        )
-                    )
+            val nearAnyGasRight = gasStationDistances.any { kotlin.math.abs(it - s) < 52f }
+            val nearCompanyRight = kotlin.math.abs(s - originBayS) < 62f || kotlin.math.abs(s - destBayS) < 62f
+            val blockRight = nearAnyGasRight || nearCompanyRight
+
+            // Check real-world settlement zone (Rancho / Pueblo / Ciudad)
+            var activeSettlement: com.example.data.SettlementType? = null
+            for (i in settlementDistances.indices) {
+                val (stS, _, stType) = settlementDistances[i]
+                val halfSpan = when (stType) {
+                    com.example.data.SettlementType.RANCHO -> 180f
+                    com.example.data.SettlementType.PUEBLO -> 340f
+                    com.example.data.SettlementType.CIUDAD -> 560f
                 }
-                // Keep houses out of the gas station pull-in forecourt!
-                if (!nearAnyGas) {
-                    val houseLat = 18f + rng.nextFloat() * 15f
-                    props.add(
-                        SceneryProp(
-                            sample.x + lx * houseLat * side,
-                            sample.y - 0.1f,
-                            sample.z + lz * houseLat * side,
-                            sample.headingRad + (if (side > 0) 1.57f else -1.57f),
-                            0.90f + rng.nextFloat() * 0.25f,
-                            PropKind.MEXICAN_HOUSE
-                        )
-                    )
+                if (kotlin.math.abs(s - stS) <= halfSpan) {
+                    activeSettlement = stType
+                    break
                 }
-                val houseLat2 = 19f + rng.nextFloat() * 18f
-                props.add(
-                    SceneryProp(
-                        sample.x - lx * houseLat2 * side,
-                        sample.y - 0.1f,
-                        sample.z - lz * houseLat2 * side,
-                        sample.headingRad + (if (side > 0) -1.57f else 1.57f),
-                        0.85f + rng.nextFloat() * 0.30f,
-                        PropKind.MEXICAN_HOUSE
-                    )
-                )
-            } else if (gridIdx % 7 == 0 && !nearAnyGas) {
-                // Scattered rural ranchos & countryside houses
-                val side = if (rng.nextBoolean()) 1f else -1f
-                val lat = 22f + rng.nextFloat() * 24f
-                val ruralKind = if (rng.nextFloat() < 0.55f) PropKind.RANCH_BARN else PropKind.MEXICAN_HOUSE
-                props.add(
-                    SceneryProp(
-                        sample.x + lx * lat * side,
-                        sample.y - 0.2f,
-                        sample.z + lz * lat * side,
-                        sample.headingRad + (rng.nextFloat() - 0.5f) * 0.6f,
-                        0.9f + rng.nextFloat() * 0.25f,
-                        ruralKind
-                    )
-                )
             }
 
-            // Roadside cacti, trees, desert boulders (keep clear of company yards & water!)
-            val nearCompany = kotlin.math.abs(s - originBayS) < 42f || kotlin.math.abs(s - destBayS) < 42f
+            when (activeSettlement) {
+                com.example.data.SettlementType.CIUDAD -> {
+                    // Dense real-style Mexican city blocks: multi-story buildings, storefronts, houses, street lamps
+                    for (side in listOf(-1f, 1f)) {
+                        if (side < 0f && blockRight) continue
+                        val lampLat = 10.8f
+                        props.add(
+                            SceneryProp(
+                                sample.x + lx * lampLat * side,
+                                sample.y,
+                                sample.z + lz * lampLat * side,
+                                sample.headingRad + (if (side > 0) 0f else PI.toFloat()),
+                                1.0f,
+                                PropKind.STREET_LAMP
+                            )
+                        )
+                        val bLat = 20f + rng.nextFloat() * 14f
+                        val bx = sample.x + lx * bLat * side
+                        val bz = sample.z + lz * bLat * side
+                        if (!isInsideWater(bx, bz)) {
+                            val bRoll = rng.nextFloat()
+                            val bKind = when {
+                                bRoll < 0.44f -> PropKind.CITY_BUILDING
+                                bRoll < 0.78f -> PropKind.CITY_STOREFRONT
+                                else -> PropKind.MEXICAN_HOUSE
+                            }
+                            props.add(
+                                SceneryProp(
+                                    bx,
+                                    sample.y - 0.08f,
+                                    bz,
+                                    sample.headingRad + (if (side > 0) 1.57f else -1.57f),
+                                    0.95f + rng.nextFloat() * 0.35f,
+                                    bKind
+                                )
+                            )
+                        }
+                        // Second row of city skyline buildings for real urban depth
+                        val b2Lat = 44f + rng.nextFloat() * 24f
+                        val b2x = sample.x + lx * b2Lat * side
+                        val b2z = sample.z + lz * b2Lat * side
+                        if (!isInsideWater(b2x, b2z) && gridIdx % 2 == 0) {
+                            props.add(
+                                SceneryProp(
+                                    b2x,
+                                    sample.y - 0.1f,
+                                    b2z,
+                                    sample.headingRad + (if (side > 0) 1.57f else -1.57f),
+                                    1.05f + rng.nextFloat() * 0.45f,
+                                    PropKind.CITY_BUILDING
+                                )
+                            )
+                        }
+                    }
+                }
+                com.example.data.SettlementType.PUEBLO -> {
+                    val side = if (gridIdx % 2 == 0) 1f else -1f
+                    if (!(side < 0f && blockRight)) {
+                        if (gridIdx % 5 == 0) {
+                            props.add(
+                                SceneryProp(
+                                    sample.x + lx * 32f * side,
+                                    sample.y - 0.1f,
+                                    sample.z + lz * 32f * side,
+                                    sample.headingRad + (if (side > 0) 0f else PI.toFloat()),
+                                    1.0f,
+                                    PropKind.PUEBLO_CHURCH
+                                )
+                            )
+                        } else {
+                            val hLat = 19f + rng.nextFloat() * 14f
+                            val hx = sample.x + lx * hLat * side
+                            val hz = sample.z + lz * hLat * side
+                            if (!isInsideWater(hx, hz)) {
+                                val pKind = if (rng.nextFloat() < 0.32f) PropKind.CITY_STOREFRONT else PropKind.MEXICAN_HOUSE
+                                props.add(
+                                    SceneryProp(
+                                        hx,
+                                        sample.y - 0.1f,
+                                        hz,
+                                        sample.headingRad + (if (side > 0) 1.57f else -1.57f),
+                                        0.92f + rng.nextFloat() * 0.25f,
+                                        pKind
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    val opp = -side
+                    if (!(opp < 0f && blockRight)) {
+                        val hLat2 = 20f + rng.nextFloat() * 16f
+                        val hx2 = sample.x + lx * hLat2 * opp
+                        val hz2 = sample.z + lz * hLat2 * opp
+                        if (!isInsideWater(hx2, hz2)) {
+                            props.add(
+                                SceneryProp(
+                                    hx2,
+                                    sample.y - 0.1f,
+                                    hz2,
+                                    sample.headingRad + (if (opp > 0) 1.57f else -1.57f),
+                                    0.88f + rng.nextFloat() * 0.28f,
+                                    PropKind.MEXICAN_HOUSE
+                                )
+                            )
+                        }
+                    }
+                    if (gridIdx % 2 == 0) {
+                        val lSide = if (blockRight) 1f else side
+                        props.add(
+                            SceneryProp(
+                                sample.x + lx * 10.8f * lSide,
+                                sample.y,
+                                sample.z + lz * 10.8f * lSide,
+                                sample.headingRad,
+                                1.0f,
+                                PropKind.STREET_LAMP
+                            )
+                        )
+                    }
+                }
+                com.example.data.SettlementType.RANCHO -> {
+                    val side = if (gridIdx % 2 == 0) 1f else -1f
+                    if (!(side < 0f && blockRight)) {
+                        val lat = 22f + rng.nextFloat() * 20f
+                        val rxp = sample.x + lx * lat * side
+                        val rzp = sample.z + lz * lat * side
+                        if (!isInsideWater(rxp, rzp)) {
+                            val rRoll = rng.nextFloat()
+                            val rKind = when {
+                                rRoll < 0.40f -> PropKind.RANCH_BARN
+                                rRoll < 0.72f -> PropKind.RANCH_CORRAL
+                                else -> PropKind.MEXICAN_HOUSE
+                            }
+                            props.add(
+                                SceneryProp(
+                                    rxp,
+                                    sample.y - 0.12f,
+                                    rzp,
+                                    sample.headingRad + (rng.nextFloat() - 0.5f) * 0.5f,
+                                    0.95f + rng.nextFloat() * 0.25f,
+                                    rKind
+                                )
+                            )
+                        }
+                    }
+                }
+                null -> {
+                    if (gridIdx % 6 == 0 && !blockRight) {
+                        val side = if (rng.nextBoolean()) 1f else -1f
+                        val lat = 24f + rng.nextFloat() * 26f
+                        val ruralKind = when {
+                            rng.nextFloat() < 0.45f -> PropKind.RANCH_BARN
+                            rng.nextFloat() < 0.78f -> PropKind.RANCH_CORRAL
+                            else -> PropKind.MEXICAN_HOUSE
+                        }
+                        props.add(
+                            SceneryProp(
+                                sample.x + lx * lat * side,
+                                sample.y - 0.16f,
+                                sample.z + lz * lat * side,
+                                sample.headingRad + (rng.nextFloat() - 0.5f) * 0.6f,
+                                0.9f + rng.nextFloat() * 0.25f,
+                                ruralKind
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Lush, varied roadside vegetation (multiple layers per side: bushes/agaves/grass near shoulder + trees deeper out!)
             for (side in listOf(-1f, 1f)) {
-                if (nearCompany && side < 0f) continue
-                val lat = if (inPueblo) 36f + rng.nextFloat() * 24f else 13f + rng.nextFloat() * 38f
-                val px = sample.x + lx * lat * side
-                val pz = sample.z + lz * lat * side
-                if (isInsideWater(px, pz)) continue
-                val kind = pickPropForBiome(route.biome, rng)
-                val scale = 0.85f + rng.nextFloat() * 0.68f
-                props.add(SceneryProp(px, sample.y - 0.1f, pz, rng.nextFloat() * 6.28f, scale, kind))
+                if (side < 0f && blockRight) continue
+                val inUrban = activeSettlement == com.example.data.SettlementType.CIUDAD
+                // Inner roadside verge layer (bushes, grass clumps, agaves, nopales)
+                val innerLat = if (inUrban) 11.8f + rng.nextFloat() * 2.5f else 11.4f + rng.nextFloat() * 6.5f
+                val ix = sample.x + lx * innerLat * side
+                val iz = sample.z + lz * innerLat * side
+                if (!isInsideWater(ix, iz)) {
+                    val vKind = pickRoadsideFlora(route.biome, rng)
+                    props.add(SceneryProp(ix, sample.y - 0.08f, iz, rng.nextFloat() * 6.28f, 0.85f + rng.nextFloat() * 0.55f, vKind))
+                }
+                // Mid-distance canopy tree / cactus layer
+                val treeLat = if (inUrban) 32f + rng.nextFloat() * 22f else 18f + rng.nextFloat() * 38f
+                val tx = sample.x + lx * treeLat * side
+                val tz = sample.z + lz * treeLat * side
+                if (!isInsideWater(tx, tz)) {
+                    val kind = pickPropForBiome(route.biome, rng)
+                    val scale = 0.90f + rng.nextFloat() * 0.72f
+                    props.add(SceneryProp(tx, sample.y - 0.1f, tz, rng.nextFloat() * 6.28f, scale, kind))
+                }
+                // Extra deep treeline for lush open-world horizon
+                if (!inUrban && gridIdx % 2 == 0) {
+                    val deepLat = 48f + rng.nextFloat() * 34f
+                    val dx = sample.x + lx * deepLat * side
+                    val dz = sample.z + lz * deepLat * side
+                    if (!isInsideWater(dx, dz)) {
+                        val kind = pickPropForBiome(route.biome, rng)
+                        props.add(SceneryProp(dx, sample.y - 0.18f, dz, rng.nextFloat() * 6.28f, 1.05f + rng.nextFloat() * 0.75f, kind))
+                    }
+                }
             }
 
-            // Distant low-poly Sierra mountains
+            // Distant Sierra mountains
             if (gridIdx % 3 == 0) {
                 val side = if (rng.nextBoolean()) 1f else -1f
-                val lat = 84f + rng.nextFloat() * 90f
+                val lat = 92f + rng.nextFloat() * 94f
                 val mx = sample.x + lx * lat * side
                 val mz = sample.z + lz * lat * side
                 if (!isInsideWater(mx, mz)) {
@@ -578,32 +804,75 @@ class MexicoRoadWorld(
         return props
     }
 
+    private fun pickRoadsideFlora(biome: MexicoBiome, rng: Random): PropKind {
+        val r = rng.nextFloat()
+        return when (biome) {
+            MexicoBiome.DESIERTO_SONORA -> when {
+                r < 0.35f -> PropKind.CACTUS_NOPAL
+                r < 0.65f -> PropKind.AGAVE_MAGUEY
+                r < 0.85f -> PropKind.BUSH_SHRUB
+                else -> PropKind.GRASS_CLUMP
+            }
+            MexicoBiome.SIERRA_MADRE -> when {
+                r < 0.45f -> PropKind.BUSH_SHRUB
+                r < 0.82f -> PropKind.GRASS_CLUMP
+                else -> PropKind.OAK_TREE
+            }
+            MexicoBiome.SELVA_NIEBLA -> when {
+                r < 0.50f -> PropKind.BUSH_SHRUB
+                r < 0.80f -> PropKind.GRASS_CLUMP
+                else -> PropKind.PALM_TREE
+            }
+            MexicoBiome.ALTIPLANO -> when {
+                r < 0.28f -> PropKind.AGAVE_MAGUEY
+                r < 0.56f -> PropKind.BUSH_SHRUB
+                r < 0.82f -> PropKind.GRASS_CLUMP
+                else -> PropKind.CACTUS_NOPAL
+            }
+            MexicoBiome.CANON_NORTE -> when {
+                r < 0.32f -> PropKind.AGAVE_MAGUEY
+                r < 0.62f -> PropKind.BUSH_SHRUB
+                r < 0.84f -> PropKind.GRASS_CLUMP
+                else -> PropKind.CACTUS_NOPAL
+            }
+        }
+    }
+
     private fun pickPropForBiome(biome: MexicoBiome, rng: Random): PropKind {
         val r = rng.nextFloat()
         return when (biome) {
             MexicoBiome.DESIERTO_SONORA -> when {
-                r < 0.45f -> PropKind.CACTUS_SAGUARO
-                r < 0.75f -> PropKind.CACTUS_NOPAL
+                r < 0.34f -> PropKind.CACTUS_SAGUARO
+                r < 0.58f -> PropKind.CACTUS_NOPAL
+                r < 0.78f -> PropKind.AGAVE_MAGUEY
+                r < 0.90f -> PropKind.BUSH_SHRUB
                 else -> PropKind.ROCK_MESA
             }
             MexicoBiome.SIERRA_MADRE -> when {
-                r < 0.74f -> PropKind.PINE_TREE
+                r < 0.52f -> PropKind.PINE_TREE
+                r < 0.82f -> PropKind.OAK_TREE
+                r < 0.92f -> PropKind.BUSH_SHRUB
                 else -> PropKind.ROCK_MESA
             }
             MexicoBiome.SELVA_NIEBLA -> when {
-                r < 0.50f -> PropKind.PALM_TREE
-                r < 0.85f -> PropKind.PINE_TREE
-                else -> PropKind.ROCK_MESA
+                r < 0.40f -> PropKind.PALM_TREE
+                r < 0.72f -> PropKind.OAK_TREE
+                r < 0.90f -> PropKind.PINE_TREE
+                else -> PropKind.BUSH_SHRUB
             }
             MexicoBiome.ALTIPLANO -> when {
-                r < 0.34f -> PropKind.CACTUS_NOPAL
-                r < 0.62f -> PropKind.CACTUS_SAGUARO
-                r < 0.84f -> PropKind.PINE_TREE
+                r < 0.30f -> PropKind.OAK_TREE
+                r < 0.48f -> PropKind.PINE_TREE
+                r < 0.66f -> PropKind.AGAVE_MAGUEY
+                r < 0.82f -> PropKind.CACTUS_NOPAL
+                r < 0.92f -> PropKind.BUSH_SHRUB
                 else -> PropKind.ROCK_MESA
             }
             MexicoBiome.CANON_NORTE -> when {
-                r < 0.42f -> PropKind.ROCK_MESA
-                r < 0.75f -> PropKind.CACTUS_SAGUARO
+                r < 0.28f -> PropKind.ROCK_MESA
+                r < 0.52f -> PropKind.CACTUS_SAGUARO
+                r < 0.74f -> PropKind.OAK_TREE
+                r < 0.88f -> PropKind.AGAVE_MAGUEY
                 else -> PropKind.PINE_TREE
             }
         }

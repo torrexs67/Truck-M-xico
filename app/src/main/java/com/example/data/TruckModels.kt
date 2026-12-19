@@ -141,6 +141,23 @@ enum class MexicoBiome(val label: String) {
     CANON_NORTE("Cañón del Norte")
 }
 
+enum class SettlementType {
+    RANCHO,
+    PUEBLO,
+    CIUDAD
+}
+
+data class RouteSettlement(
+    val name: String,
+    val kmFromStart: Float,
+    val type: SettlementType
+)
+
+data class RealGasStation(
+    val name: String,
+    val kmFromStart: Float
+)
+
 data class MexicoRoute(
     val id: String,
     val highwayCode: String,
@@ -161,7 +178,9 @@ data class MexicoRoute(
     val endMapX: Float,
     val endMapY: Float,
     val originCompany: String = "Central de Carga",
-    val destinationCompany: String = "Centro Logístico"
+    val destinationCompany: String = "Centro Logístico",
+    val settlements: List<RouteSettlement> = emptyList(),
+    val realGasStations: List<RealGasStation> = emptyList()
 )
 
 enum class WeatherMode(val label: String) {
@@ -532,7 +551,28 @@ object TruckCatalog {
             startMapX = 0.55f,
             startMapY = 0.68f,
             endMapX = 0.49f,
-            endMapY = 0.52f
+            endMapY = 0.52f,
+            settlements = listOf(
+                RouteSettlement("CDMX Vallejo", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Tepotzotlán", 22f, SettlementType.PUEBLO),
+                RouteSettlement("Tepeji del Río", 62f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho Palmillas", 122f, SettlementType.RANCHO),
+                RouteSettlement("San Juan del Río", 158f, SettlementType.CIUDAD),
+                RouteSettlement("Pedro Escobedo", 180f, SettlementType.PUEBLO),
+                RouteSettlement("Querétaro", 210f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho Santa Rosa", 242f, SettlementType.RANCHO),
+                RouteSettlement("San José Iturbide", 275f, SettlementType.PUEBLO),
+                RouteSettlement("San Luis de la Paz", 320f, SettlementType.PUEBLO),
+                RouteSettlement("Santa María del Río", 375f, SettlementType.PUEBLO),
+                RouteSettlement("San Luis Potosí", 425f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Parador Tepotzotlán", 0.42f),
+                RealGasStation("Servicio Tepeji", 60f),
+                RealGasStation("Parador Palmillas", 148f),
+                RealGasStation("Estación Querétaro Norte", 216f),
+                RealGasStation("Parador Santa María", 370f)
+            )
         ),
         MexicoRoute(
             id = "mx_40d",
@@ -632,7 +672,26 @@ object TruckCatalog {
             startMapX = 0.43f,
             startMapY = 0.65f,
             endMapX = 0.48f,
-            endMapY = 0.61f
+            endMapY = 0.61f,
+            settlements = listOf(
+                RouteSettlement("La Piedad", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Santa Ana Pacueco", 8f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho La Estancia", 18f, SettlementType.RANCHO),
+                RouteSettlement("Pénjamo", 28f, SettlementType.CIUDAD),
+                RouteSettlement("Cuerámaro Entronque", 38f, SettlementType.PUEBLO),
+                RouteSettlement("Abasolo", 53f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho Santa Elena", 62f, SettlementType.RANCHO),
+                RouteSettlement("Pueblo Nuevo", 72f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho El Divisador", 82f, SettlementType.RANCHO),
+                RouteSettlement("Salamanca", 92f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Estación Santa Ana Pacueco", 0.42f),
+                RealGasStation("Servicio Federal Pénjamo", 29f),
+                RealGasStation("Parador El Bajío Abasolo", 54f),
+                RealGasStation("Estación Pueblo Nuevo", 73f),
+                RealGasStation("Servicio Salamanca Sur", 88f)
+            )
         ),
         MexicoRoute(
             id = "mx_110_irapuato",
@@ -652,7 +711,18 @@ object TruckCatalog {
             startMapX = 0.46f,
             startMapY = 0.61f,
             endMapX = 0.49f,
-            endMapY = 0.62f
+            endMapY = 0.62f,
+            settlements = listOf(
+                RouteSettlement("Irapuato", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho San José", 9f, SettlementType.RANCHO),
+                RouteSettlement("Valtierrilla", 17f, SettlementType.PUEBLO),
+                RouteSettlement("Salamanca", 28f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Servicio Irapuato Sur", 0.42f),
+                RealGasStation("Parador Carr. 45", 13f),
+                RealGasStation("Estación Salamanca Poniente", 24f)
+            )
         ),
         MexicoRoute(
             id = "mx_45d_bajio",
@@ -737,7 +807,27 @@ object TruckCatalog {
             endMapX = 0.43f,
             endMapY = 0.65f,
             originCompany = "Refinería El Bajío",
-            destinationCompany = "Agroindustrial La Piedad"
+            destinationCompany = "Agroindustrial La Piedad",
+            settlements = listOf(
+                RouteSettlement("Salamanca", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho El Divisador", 9f, SettlementType.RANCHO),
+                RouteSettlement("Pueblo Nuevo", 20f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho Santa Elena", 30f, SettlementType.RANCHO),
+                RouteSettlement("Abasolo", 39f, SettlementType.PUEBLO),
+                RouteSettlement("Huanímaro Entronque", 48f, SettlementType.RANCHO),
+                RouteSettlement("Cuerámaro Entronque", 55f, SettlementType.PUEBLO),
+                RouteSettlement("Pénjamo", 64f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho La Estancia", 74f, SettlementType.RANCHO),
+                RouteSettlement("Santa Ana Pacueco", 84f, SettlementType.PUEBLO),
+                RouteSettlement("La Piedad", 92f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Estación Salamanca Sur", 0.42f),
+                RealGasStation("Estación Pueblo Nuevo", 19f),
+                RealGasStation("Parador El Bajío Abasolo", 38f),
+                RealGasStation("Servicio Federal Pénjamo", 62f),
+                RealGasStation("Estación Santa Ana Pacueco", 83f)
+            )
         ),
         MexicoRoute(
             id = "mx_sal_irapuato",
@@ -759,7 +849,19 @@ object TruckCatalog {
             endMapX = 0.46f,
             endMapY = 0.61f,
             originCompany = "Refinería El Bajío",
-            destinationCompany = "CEDIS Irapuato"
+            destinationCompany = "CEDIS Irapuato",
+            settlements = listOf(
+                RouteSettlement("Salamanca", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho La Palma", 6f, SettlementType.RANCHO),
+                RouteSettlement("Valtierrilla", 11f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho San José", 18f, SettlementType.RANCHO),
+                RouteSettlement("Irapuato", 28f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Estación Salamanca Poniente", 0.42f),
+                RealGasStation("Parador Carr. 45", 12f),
+                RealGasStation("Servicio Irapuato Sur", 24f)
+            )
         ),
         MexicoRoute(
             id = "mx_sal_leon",
@@ -781,7 +883,24 @@ object TruckCatalog {
             endMapX = 0.43f,
             endMapY = 0.57f,
             originCompany = "Logística Salamanca",
-            destinationCompany = "Parque Industrial León"
+            destinationCompany = "Parque Industrial León",
+            settlements = listOf(
+                RouteSettlement("Salamanca", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Valtierrilla", 9f, SettlementType.PUEBLO),
+                RouteSettlement("Irapuato", 26f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho El Copal", 40f, SettlementType.RANCHO),
+                RouteSettlement("Silao", 58f, SettlementType.PUEBLO),
+                RouteSettlement("Puerto Interior", 69f, SettlementType.CIUDAD),
+                RouteSettlement("Rancho Duarte", 82f, SettlementType.RANCHO),
+                RouteSettlement("León", 98f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Estación Salamanca Norte", 0.42f),
+                RealGasStation("Parador Libramiento Irapuato", 27f),
+                RealGasStation("Servicio Silao Federal", 57f),
+                RealGasStation("Parador Puerto Interior", 70f),
+                RealGasStation("Estación León Sur", 93f)
+            )
         ),
         MexicoRoute(
             id = "mx_sal_qro",
@@ -803,7 +922,24 @@ object TruckCatalog {
             endMapX = 0.53f,
             endMapY = 0.63f,
             originCompany = "Armadora El Bajío",
-            destinationCompany = "Planta Querétaro Norte"
+            destinationCompany = "Planta Querétaro Norte",
+            settlements = listOf(
+                RouteSettlement("Salamanca", 0f, SettlementType.CIUDAD),
+                RouteSettlement("Villagrán", 20f, SettlementType.PUEBLO),
+                RouteSettlement("Cortazar", 28f, SettlementType.PUEBLO),
+                RouteSettlement("Celaya", 42f, SettlementType.CIUDAD),
+                RouteSettlement("Apaseo el Grande", 60f, SettlementType.PUEBLO),
+                RouteSettlement("Apaseo el Alto", 76f, SettlementType.PUEBLO),
+                RouteSettlement("Rancho El Castillo", 92f, SettlementType.RANCHO),
+                RouteSettlement("Querétaro", 112f, SettlementType.CIUDAD)
+            ),
+            realGasStations = listOf(
+                RealGasStation("Salida Salamanca Oriente", 0.42f),
+                RealGasStation("Parador Cortazar", 27f),
+                RealGasStation("Servicio Libramiento Celaya", 43f),
+                RealGasStation("Estación Apaseo", 63f),
+                RealGasStation("Parador Querétaro Poniente", 104f)
+            )
         ),
         MexicoRoute(
             id = "mx_qro_cdmx",

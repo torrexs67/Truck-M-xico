@@ -559,18 +559,54 @@ object LowPolyMeshBuilder {
             b.addBox(-1.17f, 2.18f, -1.08f, 0.05f, 0.40f, 0.64f, 0.15f, 0.22f, 0.30f)
             b.addBox(1.17f, 2.18f, -1.08f, 0.05f, 0.40f, 0.64f, 0.15f, 0.22f, 0.30f)
 
-            // West-Coast Chrome Mirrors & Stacks
+            // West-Coast Chrome Mirrors, Dual Air Horns, Coiled Rear Air Lines & Heroic Big-Rigs Dual Chrome Stacks
             for (side in listOf(-1f, 1f)) {
-                b.addBox(side * 1.24f, 2.38f, 0.90f, 0.22f, 0.04f, 0.04f, 0.78f, 0.80f, 0.84f)
-                b.addBox(side * 1.24f, 2.02f, 0.90f, 0.22f, 0.04f, 0.04f, 0.78f, 0.80f, 0.84f)
-                b.addTaperedBox(side * 1.35f, 1.98f, 0.92f, 0.12f, 0.18f, 0.10f, 0.16f, 0.48f, r = 0.82f, g = 0.85f, b = 0.90f)
+                b.addBox(side * 1.24f, 2.48f, 0.90f, 0.28f, 0.045f, 0.045f, 0.90f, 0.92f, 0.96f)
+                b.addBox(side * 1.24f, 1.98f, 0.90f, 0.28f, 0.045f, 0.045f, 0.90f, 0.92f, 0.96f)
+                b.addTaperedBox(side * 1.39f, 1.94f, 0.92f, 0.14f, 0.20f, 0.12f, 0.18f, 0.56f, r = 0.88f, g = 0.91f, b = 0.95f)
+                b.addCylinderY(side * 1.39f, 1.74f, 0.92f, 0.08f, 0.08f, 0.16f, 8, 0.86f, 0.89f, 0.94f) // Convex spot mirror
+                // Roof-mounted chrome twin air horns
+                b.addCylinderZ(side * 0.72f, 3.04f, 0.35f, 1.06f, 0.065f, 8, 0.92f, 0.94f, 0.97f, domedCaps = true)
+                b.addCylinderZ(side * 0.72f, 3.04f, 1.02f, 1.16f, 0.105f, 10, 0.94f, 0.96f, 0.99f)
+                // Side rocker diamond-plate chrome trim + boarding steps under cab doors
+                b.addBox(side * 1.16f, 1.02f, 0.48f, 0.14f, 0.08f, 1.18f, 0.86f, 0.89f, 0.93f)
+                b.addBox(side * 1.14f, 0.72f, 0.48f, 0.12f, 0.06f, 0.92f, 0.80f, 0.84f, 0.89f)
+                // Ribbed stainless straps around diesel fuel tanks
+                b.addCylinderZ(side * 1.05f, 0.80f, -0.58f, -0.50f, 0.328f, 10, 0.16f, 0.17f, 0.20f)
+                b.addCylinderZ(side * 1.05f, 0.80f, -1.10f, -1.02f, 0.328f, 10, 0.16f, 0.17f, 0.20f)
+                // Quarter fenders over drive axles
+                b.addTaperedBox(side * 1.08f, 1.06f, -1.42f, 0.48f, 0.52f, 0.44f, 0.34f, 0.14f, r = 0.86f, g = 0.89f, b = 0.94f)
             }
+            // Bold Big Rigs front chrome bumper grille guard / tow hooks + rear deck plate & coiled air hoses
+            b.addBox(-0.62f, 0.44f, 3.22f, 0.14f, 0.12f, 0.18f, 0.92f, 0.94f, 0.97f)
+            b.addBox(0.62f, 0.44f, 3.22f, 0.14f, 0.12f, 0.18f, 0.92f, 0.94f, 0.97f)
+            b.addBox(0f, 1.02f, -1.78f, 1.48f, 0.08f, 0.72f, 0.78f, 0.81f, 0.86f) // Diamond-plate catwalk
+            b.addBox(-0.26f, 1.66f, -2.02f, 0.06f, 0.92f, 0.06f, 0.88f, 0.18f, 0.16f) // Red emergency air line
+            b.addBox(0.26f, 1.66f, -2.02f, 0.06f, 0.92f, 0.06f, 0.16f, 0.44f, 0.92f) // Blue service air line
+            b.addBox(0f, 2.70f, -1.96f, 0.44f, 0.12f, 0.08f, 0.98f, 0.96f, 0.84f) // Rear cab work light
             if (spec.hoodStyle != HoodStyle.AERO_SLOPED && spec.hoodStyle != HoodStyle.AERO_VOLVOX_US) {
-                val stackH = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 2.65f else 2.40f
-                for (sx in listOf(-1.18f, 1.18f)) {
-                    b.addCylinderY(sx, 1.12f, -0.22f, 0.09f, 0.09f, stackH, 8, 0.84f, 0.86f, 0.90f)
-                    b.addTaperedBox(sx, 1.12f + stackH, -0.28f, 0.16f, 0.16f, 0.15f, 0.16f, 0.24f, topDz = -0.10f, r = 0.88f, g = 0.90f, b = 0.94f)
+                val stackH = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 2.95f else 2.68f
+                for (sx in listOf(-1.22f, 1.22f)) {
+                    b.addCylinderY(sx, 0.92f, -0.20f, 0.125f, 0.125f, stackH, 10, 0.92f, 0.94f, 0.97f) // Chunky chrome stack
+                    b.addCylinderY(sx, 1.18f, -0.20f, 0.15f, 0.15f, 1.42f, 10, 0.78f, 0.82f, 0.87f) // Perforated heat shield
+                    b.addTaperedBox(sx, 0.92f + stackH, -0.28f, 0.22f, 0.22f, 0.18f, 0.22f, 0.30f, topDz = -0.14f, r = 0.94f, g = 0.96f, b = 0.99f) // Curved miter cut tip
                 }
+            } else {
+                // Hidden rear sleeper fairing chrome trim + dual lower exhaust tips for aero rigs
+                for (sx in listOf(-1.02f, 1.02f)) {
+                    b.addCylinderY(sx, 1.02f, -1.94f, 0.095f, 0.095f, 2.05f, 8, 0.86f, 0.89f, 0.94f)
+                }
+            }
+            // Prominent chrome grille bars across front nose for aggressive Big Rigs presence
+            if (spec.hoodStyle == HoodStyle.CLASSIC_SQUARE || spec.hoodStyle == HoodStyle.LONG_NOSE_389) {
+                val gz = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 3.22f else 2.92f
+                for (gx in floatArrayOf(-0.36f, -0.18f, 0f, 0.18f, 0.36f)) {
+                    b.addBox(gx, 1.62f, gz + 0.02f, 0.045f, 0.86f, 0.04f, 0.94f, 0.96f, 0.99f)
+                }
+                // Heavy chrome tubular bumper bullbar
+                b.addBox(0f, 0.92f, gz + 0.26f, 1.62f, 0.08f, 0.08f, 0.92f, 0.94f, 0.98f)
+                b.addBox(-0.68f, 0.68f, gz + 0.26f, 0.08f, 0.54f, 0.08f, 0.92f, 0.94f, 0.98f)
+                b.addBox(0.68f, 0.68f, gz + 0.26f, 0.08f, 0.54f, 0.08f, 0.92f, 0.94f, 0.98f)
             }
         }
 
@@ -1068,6 +1104,54 @@ object LowPolyMeshBuilder {
             map[PropKind.PALM_TREE] = b.build()
         }
 
+        // Broad leafy Mexican Oak / Mesquite tree for Bajío, Altiplano & Sierra valleys
+        run {
+            val b = LowPolyBuilder()
+            b.addCylinderY(0f, 0f, 0f, 0.34f, 0.22f, 2.8f, 10, 0.36f, 0.24f, 0.14f)
+            b.addSmoothEllipsoid(0f, 3.85f, 0f, 2.55f, 1.65f, 2.45f, 12, 6, 0.16f, 0.46f, 0.17f, 0.10f, 0.30f, 0.12f)
+            b.addSmoothEllipsoid(-1.45f, 3.45f, 0.85f, 1.65f, 1.18f, 1.55f, 10, 5, 0.18f, 0.50f, 0.19f, 0.11f, 0.32f, 0.13f)
+            b.addSmoothEllipsoid(1.38f, 3.62f, -0.78f, 1.58f, 1.24f, 1.48f, 10, 5, 0.15f, 0.44f, 0.16f, 0.09f, 0.28f, 0.11f)
+            b.addSmoothEllipsoid(0.32f, 4.95f, 0.25f, 1.52f, 1.05f, 1.42f, 10, 5, 0.20f, 0.54f, 0.20f, 0.12f, 0.34f, 0.13f)
+            map[PropKind.OAK_TREE] = b.build()
+        }
+
+        // Dense roadside huizache / chaparral shrub cluster
+        run {
+            val b = LowPolyBuilder()
+            b.addSmoothEllipsoid(0f, 0.58f, 0f, 1.15f, 0.72f, 1.05f, 10, 5, 0.18f, 0.45f, 0.16f, 0.11f, 0.28f, 0.10f)
+            b.addSmoothEllipsoid(-0.82f, 0.44f, 0.42f, 0.78f, 0.52f, 0.72f, 8, 4, 0.20f, 0.48f, 0.18f, 0.12f, 0.30f, 0.11f)
+            b.addSmoothEllipsoid(0.76f, 0.48f, -0.36f, 0.74f, 0.55f, 0.68f, 8, 4, 0.16f, 0.42f, 0.15f, 0.10f, 0.26f, 0.09f)
+            map[PropKind.BUSH_SHRUB] = b.build()
+        }
+
+        // Iconic blue-green Mexican Agave / Maguey rosette
+        run {
+            val b = LowPolyBuilder()
+            b.addSmoothEllipsoid(0f, 0.25f, 0f, 0.38f, 0.32f, 0.38f, 8, 4, 0.20f, 0.48f, 0.44f, 0.12f, 0.32f, 0.30f)
+            for (i in 0 until 8) {
+                val ang = i * (2f * Math.PI.toFloat() / 8f)
+                val px = cos(ang) * 0.76f
+                val pz = sin(ang) * 0.76f
+                b.addSmoothEllipsoid(px, 0.48f, pz, 0.62f, 0.16f, 0.22f, 6, 3, 0.24f, 0.54f, 0.50f, 0.14f, 0.36f, 0.34f)
+            }
+            for (i in 0 until 5) {
+                val ang = i * (2f * Math.PI.toFloat() / 5f) + 0.3f
+                val px = cos(ang) * 0.44f
+                val pz = sin(ang) * 0.44f
+                b.addSmoothEllipsoid(px, 0.78f, pz, 0.42f, 0.22f, 0.18f, 6, 3, 0.26f, 0.58f, 0.52f, 0.15f, 0.38f, 0.35f)
+            }
+            map[PropKind.AGAVE_MAGUEY] = b.build()
+        }
+
+        // Roadside grass tuft clump
+        run {
+            val b = LowPolyBuilder()
+            b.addTaperedBox(-0.28f, 0f, 0.12f, 0.32f, 0.22f, 0.08f, 0.06f, 0.62f, r = 0.46f, g = 0.54f, b = 0.22f)
+            b.addTaperedBox(0.24f, 0f, -0.14f, 0.30f, 0.22f, 0.07f, 0.06f, 0.56f, r = 0.56f, g = 0.58f, b = 0.24f)
+            b.addTaperedBox(0f, 0f, 0f, 0.36f, 0.26f, 0.08f, 0.07f, 0.72f, r = 0.40f, g = 0.50f, b = 0.18f)
+            map[PropKind.GRASS_CLUMP] = b.build()
+        }
+
         // Smooth weathered terracotta desert mesa / sandstone outcrop
         run {
             val b = LowPolyBuilder()
@@ -1138,125 +1222,194 @@ object LowPolyMeshBuilder {
             map[PropKind.PUEBLO_CHURCH] = b.build()
         }
 
+        // Ranch livestock corral with wooden fences, water trough, hay bales & shade roof
         run {
-            // Ultra-realistic Mexican highway Diesel service station ("Gasolinera Parador")
             val b = LowPolyBuilder()
-            // 1. Wide reinforced concrete apron + painted yellow/black entry curb + parking stall lines
-            b.addBox(0f, 0.04f, 0.5f, 15.2f, 0.10f, 22.0f, 0.56f, 0.57f, 0.60f)
-            for (i in 0 until 10) {
-                val cz = -9.6f + i * 2.0f
+            // Wooden perimeter fence
+            for (fx in floatArrayOf(-5.5f, 0f, 5.5f)) {
+                b.addBox(fx, 0.75f, -4.5f, 0.22f, 1.5f, 0.22f, 0.46f, 0.31f, 0.18f)
+                b.addBox(fx, 0.75f, 4.5f, 0.22f, 1.5f, 0.22f, 0.46f, 0.31f, 0.18f)
+            }
+            for (ry in floatArrayOf(0.55f, 1.10f)) {
+                b.addBox(0f, ry, -4.5f, 11.2f, 0.12f, 0.10f, 0.52f, 0.35f, 0.20f)
+                b.addBox(0f, ry, 4.5f, 11.2f, 0.12f, 0.10f, 0.52f, 0.35f, 0.20f)
+                b.addBox(-5.5f, ry, 0f, 0.10f, 0.12f, 9.2f, 0.52f, 0.35f, 0.20f)
+                b.addBox(5.5f, ry, 0f, 0.10f, 0.12f, 9.2f, 0.52f, 0.35f, 0.20f)
+            }
+            // Shade canopy + hay bales + water trough
+            b.addBox(-2.2f, 2.8f, -1.8f, 5.2f, 0.16f, 4.2f, 0.62f, 0.64f, 0.68f)
+            b.addCylinderY(-4.4f, 0f, -3.5f, 0.12f, 0.12f, 2.8f, 6, 0.36f, 0.38f, 0.42f)
+            b.addCylinderY(0f, 0f, -3.5f, 0.12f, 0.12f, 2.8f, 6, 0.36f, 0.38f, 0.42f)
+            b.addBox(2.8f, 0.42f, 1.8f, 2.2f, 0.78f, 1.1f, 0.84f, 0.70f, 0.30f) // Hay bale
+            b.addBox(2.8f, 0.42f, 3.0f, 2.2f, 0.78f, 1.1f, 0.80f, 0.66f, 0.28f) // Hay bale 2
+            b.addBox(-2.6f, 0.45f, 2.2f, 2.6f, 0.62f, 0.95f, 0.52f, 0.56f, 0.62f) // Water trough
+            b.addBox(-2.6f, 0.74f, 2.2f, 2.4f, 0.08f, 0.80f, 0.14f, 0.54f, 0.72f) // Water
+            map[PropKind.RANCH_CORRAL] = b.build()
+        }
+
+        // Multi-story Mexican urban building (apartments / offices / balconies / rooftop tinaco)
+        run {
+            val b = LowPolyBuilder()
+            b.addBox(0f, 5.2f, 0f, 10.6f, 10.4f, 9.2f, 0.86f, 0.80f, 0.70f)
+            b.addBox(0f, 1.4f, 0f, 10.9f, 2.8f, 9.5f, 0.74f, 0.34f, 0.24f) // Ground commercial facade
+            b.addBox(0f, 2.88f, 4.95f, 10.6f, 0.20f, 1.15f, 0.12f, 0.46f, 0.74f) // Awning
+            for (floorY in floatArrayOf(4.6f, 7.6f)) {
+                for (wx in floatArrayOf(-3.2f, 0f, 3.2f)) {
+                    b.addBox(wx, floorY, 4.66f, 1.9f, 1.45f, 0.10f, 0.16f, 0.26f, 0.36f)
+                    b.addBox(wx, floorY - 0.82f, 4.86f, 2.2f, 0.22f, 0.56f, 0.76f, 0.74f, 0.70f) // Balcony
+                }
+            }
+            b.addBox(0f, 10.65f, 0f, 11.0f, 0.52f, 9.6f, 0.58f, 0.56f, 0.54f) // Parapet
+            b.addCylinderY(-2.8f, 10.9f, -1.5f, 0.75f, 0.75f, 1.45f, 10, 0.14f, 0.16f, 0.18f) // Tinaco
+            b.addBox(2.2f, 11.4f, 0.8f, 2.2f, 1.1f, 2.0f, 0.72f, 0.74f, 0.78f) // AC unit
+            map[PropKind.CITY_BUILDING] = b.build()
+        }
+
+        // Mexican street-level storefront (tiendita / farmacia / refaccionaria / taller)
+        run {
+            val b = LowPolyBuilder()
+            b.addBox(0f, 2.2f, 0f, 8.8f, 4.4f, 6.8f, 0.92f, 0.88f, 0.78f)
+            b.addBox(0f, 3.75f, 3.46f, 8.9f, 0.92f, 0.18f, 0.88f, 0.24f, 0.18f) // Sign band
+            b.addBox(0f, 2.75f, 3.92f, 8.6f, 0.18f, 1.15f, 0.08f, 0.56f, 0.30f) // Striped awning
+            b.addBox(-2.1f, 1.55f, 3.46f, 2.6f, 1.85f, 0.10f, 0.18f, 0.30f, 0.42f) // Shop window
+            b.addBox(2.0f, 1.35f, 3.46f, 1.9f, 2.35f, 0.10f, 0.24f, 0.34f, 0.46f) // Roll-up/door
+            b.addBox(0f, 4.55f, 0f, 9.2f, 0.35f, 7.2f, 0.62f, 0.60f, 0.58f)
+            b.addCylinderY(2.2f, 4.72f, -1.6f, 0.62f, 0.62f, 1.15f, 8, 0.15f, 0.16f, 0.18f)
+            map[PropKind.CITY_STOREFRONT] = b.build()
+        }
+
+        // Highway / city avenue street lamp pole
+        run {
+            val b = LowPolyBuilder()
+            b.addCylinderY(0f, 0f, 0f, 0.16f, 0.11f, 8.4f, 8, 0.46f, 0.49f, 0.54f)
+            b.addBox(0.95f, 8.32f, 0f, 2.1f, 0.12f, 0.12f, 0.46f, 0.49f, 0.54f)
+            b.addBox(1.88f, 8.20f, 0f, 0.62f, 0.18f, 0.34f, 0.98f, 0.90f, 0.62f)
+            map[PropKind.STREET_LAMP] = b.build()
+        }
+
+        run {
+            // TRUE 1:1 FULL-SIZE Mexican Pull-Through Diesel Truck Stop ("Gasolinera Parador 1:1")
+            // Placed at RIGHT side lat=25.0m; local +X faces highway (local +16.5m meets laneOffset +8.5m!)
+            val b = LowPolyBuilder()
+            // 1. Massive pull-through concrete apron (34.5m wide x 68m long) + yellow/black highway entry curbs
+            b.addBox(-0.8f, 0.04f, 0f, 34.5f, 0.10f, 68.0f, 0.55f, 0.56f, 0.59f)
+            for (i in 0 until 8) {
+                val cz = -30.5f + i * 2.2f
                 val isY = i % 2 == 0
-                b.addBox(-7.45f, 0.14f, cz, 0.28f, 0.18f, 1.95f, if (isY) 0.96f else 0.14f, if (isY) 0.78f else 0.15f, if (isY) 0.10f else 0.17f)
+                b.addBox(16.2f, 0.14f, cz, 0.36f, 0.22f, 2.1f, if (isY) 0.96f else 0.14f, if (isY) 0.78f else 0.15f, if (isY) 0.10f else 0.17f)
+                b.addBox(16.2f, 0.14f, -cz, 0.36f, 0.22f, 2.1f, if (isY) 0.96f else 0.14f, if (isY) 0.78f else 0.15f, if (isY) 0.10f else 0.17f)
             }
-            for (pz in floatArrayOf(-8.5f, -5.8f, -3.1f)) {
-                b.addBox(4.2f, 0.10f, pz, 2.8f, 0.03f, 0.12f, 0.95f, 0.95f, 0.97f)
+            // Pull-through yellow guide lane stripes (3 wide lanes: +10.2 cars, +2.4 semis, -6.0 heavy diesel!)
+            for (lx in floatArrayOf(13.2f, 4.8f, -3.6f, -9.8f)) {
+                b.addBox(lx, 0.11f, 0f, 0.20f, 0.03f, 48.0f, 0.96f, 0.78f, 0.12f)
             }
-            b.addBox(-3.9f, 0.10f, 0f, 0.16f, 0.03f, 14.2f, 0.95f, 0.78f, 0.12f)
-            b.addBox(-0.2f, 0.10f, 0f, 0.16f, 0.03f, 14.2f, 0.95f, 0.78f, 0.12f)
-            // 2. Wide overhead canopy (dark anti-glare underside + white fascia + green/red bands)
-            b.addBox(-1.6f, 5.00f, 0f, 10.8f, 0.22f, 16.4f, 0.16f, 0.18f, 0.22f)
-            b.addTaperedBox(-1.6f, 5.22f, 0f, 11.0f, 16.6f, 10.7f, 16.2f, 0.90f, r = 0.95f, g = 0.96f, b = 0.98f)
-            b.addBox(-1.6f, 5.44f, 0f, 11.1f, 0.30f, 16.7f, 0.05f, 0.56f, 0.29f)
-            b.addBox(-1.6f, 5.82f, 0f, 11.1f, 0.20f, 16.7f, 0.88f, 0.16f, 0.16f)
-            // Overhead LED ceiling panels under canopy
-            for (lz in floatArrayOf(-5.2f, 0f, 5.2f)) {
-                b.addBox(-3.4f, 4.86f, lz, 1.05f, 0.04f, 1.45f, 0.98f, 0.98f, 0.94f)
-                b.addBox(-0.1f, 4.86f, lz, 1.05f, 0.04f, 1.45f, 0.98f, 0.98f, 0.94f)
+            // Semi-truck parking stalls at north & south ends of forecourt
+            for (pz in floatArrayOf(-28.0f, -23.0f, 23.0f, 28.0f)) {
+                b.addBox(-6.0f, 0.11f, pz, 11.5f, 0.03f, 0.18f, 0.95f, 0.95f, 0.97f)
             }
-            // 3. Two Parallel Diesel/Magna Pump Islands (4 dual-sided dispensers total!) + steel columns + crash bollards
-            for (ix in floatArrayOf(-1.8f, -4.8f)) {
-                b.addBox(ix, 0.18f, 0f, 1.45f, 0.20f, 12.6f, 0.74f, 0.75f, 0.78f)
-                for (cz in floatArrayOf(-5.0f, 5.0f)) {
-                    b.addBox(ix, 2.52f, cz, 0.42f, 4.9f, 0.42f, 0.90f, 0.91f, 0.93f)
-                    b.addBox(ix, 0.65f, cz, 0.48f, 1.15f, 0.48f, 0.05f, 0.54f, 0.28f)
-                    b.addCylinderY(ix, 0.08f, cz + 0.68f, 0.10f, 0.10f, 0.95f, 8, 0.96f, 0.76f, 0.08f)
-                    b.addCylinderY(ix, 0.08f, cz - 0.68f, 0.10f, 0.10f, 0.95f, 8, 0.96f, 0.76f, 0.08f)
+            // 2. Massive HIGH-CLEARANCE overhead canopy (6.4m clear height so 4.1m trailers pass with 2.3m room!)
+            b.addBox(2.1f, 6.45f, 0f, 23.4f, 0.28f, 33.0f, 0.15f, 0.17f, 0.21f)
+            b.addTaperedBox(2.1f, 6.73f, 0f, 23.8f, 33.4f, 23.2f, 32.8f, 1.15f, r = 0.95f, g = 0.96f, b = 0.98f)
+            b.addBox(2.1f, 7.05f, 0f, 24.0f, 0.42f, 33.6f, 0.05f, 0.56f, 0.29f)
+            b.addBox(2.1f, 7.56f, 0f, 24.0f, 0.26f, 33.6f, 0.88f, 0.16f, 0.16f)
+            // Bright LED ceiling fixtures under canopy
+            for (lz in floatArrayOf(-11.0f, -3.5f, 3.5f, 11.0f)) {
+                for (lx in floatArrayOf(10.0f, 2.4f, -6.0f)) {
+                    b.addBox(lx, 6.30f, lz, 1.4f, 0.05f, 2.2f, 0.98f, 0.98f, 0.94f)
                 }
-                for (pz in floatArrayOf(-2.4f, 2.4f)) {
-                    b.addBox(ix, 1.18f, pz, 0.88f, 1.82f, 0.64f, 0.94f, 0.95f, 0.96f)
-                    b.addBox(ix, 1.98f, pz, 0.94f, 0.26f, 0.70f, 0.06f, 0.54f, 0.28f)
-                    b.addBox(ix - 0.45f, 1.56f, pz, 0.04f, 0.36f, 0.44f, 0.08f, 0.12f, 0.16f)
-                    b.addBox(ix + 0.45f, 1.56f, pz, 0.04f, 0.36f, 0.44f, 0.08f, 0.12f, 0.16f)
-                    b.addBox(ix - 0.47f, 1.60f, pz, 0.02f, 0.10f, 0.28f, 0.18f, 0.98f, 0.48f)
-                    b.addBox(ix + 0.47f, 1.60f, pz, 0.02f, 0.10f, 0.28f, 0.18f, 0.98f, 0.48f)
-                    b.addBox(ix, 1.12f, pz + 0.34f, 0.22f, 0.52f, 0.08f, 0.10f, 0.11f, 0.13f) // Diesel black nozzle bay
-                    b.addBox(ix, 1.12f, pz - 0.34f, 0.22f, 0.52f, 0.08f, 0.88f, 0.20f, 0.18f) // Gasoline red bay
-                    b.addBox(ix - 0.48f, 1.14f, pz + 0.16f, 0.08f, 0.32f, 0.08f, 0.08f, 0.09f, 0.10f)
-                }
-                // Trash bin & squeegee bucket at island end
-                b.addBox(ix, 0.62f, 0f, 0.48f, 0.72f, 0.44f, 0.18f, 0.20f, 0.24f)
             }
-            // Air / Water Service Tower on south corner
-            b.addBox(1.8f, 0.82f, 8.8f, 0.48f, 1.50f, 0.38f, 0.08f, 0.48f, 0.84f)
-            b.addBox(1.8f, 1.38f, 8.6f, 0.28f, 0.28f, 0.04f, 0.96f, 0.96f, 0.98f)
-            // 4. Tall illuminated Price Totem Pylon on highway edge
-            b.addBox(-6.6f, 0.35f, -8.8f, 1.45f, 0.65f, 0.58f, 0.34f, 0.36f, 0.40f)
-            b.addBox(-6.6f, 4.10f, -8.8f, 1.60f, 7.30f, 0.46f, 0.95f, 0.96f, 0.98f)
-            b.addBox(-6.6f, 7.10f, -8.8f, 1.68f, 1.00f, 0.50f, 0.05f, 0.56f, 0.29f)
-            b.addBox(-6.6f, 5.55f, -8.8f, 1.64f, 0.82f, 0.48f, 0.10f, 0.12f, 0.15f)
-            b.addBox(-6.6f, 4.35f, -8.8f, 1.64f, 0.82f, 0.48f, 0.88f, 0.16f, 0.16f)
-            b.addBox(-6.6f, 3.15f, -8.8f, 1.64f, 0.82f, 0.48f, 0.06f, 0.58f, 0.30f)
-            // 5. Convenience Store ("Parador / Tienda") with glazed storefront, awning & roof AC units
-            b.addBox(4.8f, 1.98f, 1.2f, 4.8f, 3.85f, 12.2f, 0.92f, 0.90f, 0.85f)
-            b.addBox(4.8f, 3.90f, 1.2f, 5.1f, 0.34f, 12.5f, 0.86f, 0.18f, 0.16f)
-            b.addBox(4.8f, 4.18f, 1.2f, 5.1f, 0.26f, 12.5f, 0.96f, 0.72f, 0.12f)
-            b.addBox(2.36f, 1.65f, 1.2f, 0.10f, 2.25f, 8.8f, 0.18f, 0.30f, 0.42f)
-            b.addBox(2.34f, 1.25f, 1.2f, 0.12f, 2.20f, 1.6f, 0.84f, 0.88f, 0.92f)
-            b.addBox(2.30f, 1.25f, 1.2f, 0.08f, 2.02f, 1.38f, 0.24f, 0.38f, 0.50f)
-            b.addBox(2.14f, 2.98f, 1.2f, 0.96f, 0.14f, 12.2f, 0.08f, 0.52f, 0.28f)
-            b.addBox(4.8f, 4.52f, -1.8f, 1.3f, 0.58f, 1.5f, 0.72f, 0.75f, 0.78f)
-            b.addBox(4.8f, 4.52f, 3.6f, 1.1f, 0.52f, 1.2f, 0.72f, 0.75f, 0.78f)
+            // 3. Two Long Pull-Through Pump Islands (local x = +6.5 cars/pickups, local x = -1.8 heavy diesel!)
+            for (ix in floatArrayOf(6.5f, -1.8f)) {
+                b.addBox(ix, 0.20f, 0f, 1.65f, 0.24f, 24.0f, 0.72f, 0.74f, 0.78f)
+                for (cz in floatArrayOf(-10.2f, 0f, 10.2f)) {
+                    b.addBox(ix, 3.30f, cz, 0.54f, 6.45f, 0.54f, 0.90f, 0.91f, 0.93f)
+                    b.addBox(ix, 0.78f, cz, 0.62f, 1.35f, 0.62f, 0.05f, 0.54f, 0.28f)
+                    b.addCylinderY(ix, 0.10f, cz + 0.92f, 0.13f, 0.13f, 1.15f, 8, 0.96f, 0.76f, 0.08f)
+                    b.addCylinderY(ix, 0.10f, cz - 0.92f, 0.13f, 0.13f, 1.15f, 8, 0.96f, 0.76f, 0.08f)
+                }
+                for (pz in floatArrayOf(-6.8f, -3.4f, 3.4f, 6.8f)) {
+                    b.addBox(ix, 1.24f, pz, 0.96f, 1.98f, 0.72f, 0.94f, 0.95f, 0.96f)
+                    b.addBox(ix, 2.12f, pz, 1.02f, 0.30f, 0.78f, 0.06f, 0.54f, 0.28f)
+                    b.addBox(ix - 0.50f, 1.64f, pz, 0.04f, 0.42f, 0.50f, 0.08f, 0.12f, 0.16f)
+                    b.addBox(ix + 0.50f, 1.64f, pz, 0.04f, 0.42f, 0.50f, 0.08f, 0.12f, 0.16f)
+                    b.addBox(ix - 0.52f, 1.68f, pz, 0.02f, 0.12f, 0.32f, 0.18f, 0.98f, 0.48f)
+                    b.addBox(ix + 0.52f, 1.68f, pz, 0.02f, 0.12f, 0.32f, 0.18f, 0.98f, 0.48f)
+                    b.addBox(ix, 1.18f, pz + 0.38f, 0.24f, 0.56f, 0.09f, 0.10f, 0.11f, 0.13f) // Diesel black bay
+                    b.addBox(ix, 1.18f, pz - 0.38f, 0.24f, 0.56f, 0.09f, 0.88f, 0.20f, 0.18f) // Gasoline red bay
+                }
+                b.addBox(ix, 0.68f, -1.6f, 0.55f, 0.82f, 0.50f, 0.18f, 0.20f, 0.24f) // Trash bin
+            }
+            // 4. Air / Water Service Tower & tall illuminated Price Totem Pylon on highway edge
+            b.addBox(12.8f, 0.92f, 18.5f, 0.58f, 1.72f, 0.46f, 0.08f, 0.48f, 0.84f)
+            b.addBox(15.0f, 0.55f, -26.0f, 2.2f, 1.0f, 0.92f, 0.34f, 0.36f, 0.40f)
+            b.addBox(15.0f, 5.55f, -26.0f, 2.4f, 9.8f, 0.72f, 0.95f, 0.96f, 0.98f)
+            b.addBox(15.0f, 9.65f, -26.0f, 2.52f, 1.35f, 0.76f, 0.05f, 0.56f, 0.29f)
+            b.addBox(15.0f, 7.65f, -26.0f, 2.46f, 1.12f, 0.74f, 0.10f, 0.12f, 0.15f)
+            b.addBox(15.0f, 6.00f, -26.0f, 2.46f, 1.12f, 0.74f, 0.88f, 0.16f, 0.16f)
+            b.addBox(15.0f, 4.35f, -26.0f, 2.46f, 1.12f, 0.74f, 0.06f, 0.58f, 0.30f)
+            // 5. Large Full-Scale Truck Stop Convenience Store / Restaurant / Restrooms behind diesel lanes
+            b.addBox(-15.5f, 2.45f, 0f, 8.2f, 4.8f, 24.0f, 0.92f, 0.90f, 0.85f)
+            b.addBox(-15.5f, 4.92f, 0f, 8.6f, 0.48f, 24.5f, 0.86f, 0.18f, 0.16f)
+            b.addBox(-15.5f, 5.34f, 0f, 8.6f, 0.32f, 24.5f, 0.96f, 0.72f, 0.12f)
+            b.addBox(-11.35f, 2.05f, 0f, 0.12f, 2.65f, 16.0f, 0.18f, 0.30f, 0.42f) // Storefront glass
+            b.addBox(-11.30f, 1.50f, 0f, 0.16f, 2.55f, 2.6f, 0.84f, 0.88f, 0.92f) // Entry frame
+            b.addBox(-10.55f, 3.65f, 0f, 1.65f, 0.18f, 24.0f, 0.08f, 0.52f, 0.28f) // Awning
+            b.addBox(-15.5f, 5.82f, -5.5f, 1.8f, 0.78f, 2.2f, 0.72f, 0.75f, 0.78f) // Rooftop AC
+            b.addBox(-15.5f, 5.82f, 5.5f, 1.6f, 0.72f, 1.9f, 0.72f, 0.75f, 0.78f)
             map[PropKind.GAS_STATION] = b.build()
         }
 
         run {
-            // Real-world-style Mexican Industrial Freight Hub ("CEDIS / Refinería / Parque Industrial")
+            // TRUE 1:1 FULL-SIZE Mexican Industrial Freight Hub ("CEDIS / Refinería / Parque Industrial 1:1")
+            // Placed at RIGHT side lat=40.0m; local +X = +31.5m meets highway right edge at laneOffset +8.5m!
             val b = LowPolyBuilder()
-            // 1. Wide reinforced concrete truck yard apron (local -12..+8 toward highway)
-            b.addBox(-2.0f, 0.05f, 0f, 24.0f, 0.10f, 34.0f, 0.54f, 0.55f, 0.58f)
-            // Painted yellow truck docking bay stripes directly in front of the roll-up doors
-            for (bz in floatArrayOf(-10.2f, -3.4f, 3.4f, 10.2f)) {
-                b.addBox(-7.8f, 0.11f, bz - 1.9f, 7.6f, 0.02f, 0.16f, 0.96f, 0.78f, 0.10f)
-                b.addBox(-7.8f, 0.11f, bz + 1.9f, 7.6f, 0.02f, 0.16f, 0.96f, 0.78f, 0.10f)
+            // 1. Huge reinforced concrete truck maneuvering yard (59.5m deep x 84m long!)
+            b.addBox(1.8f, 0.05f, 0f, 59.5f, 0.10f, 84.0f, 0.53f, 0.54f, 0.57f)
+            // Painted yellow full-size 53' trailer backing / docking bay stripes directly in front of the 6 docks
+            for (bz in floatArrayOf(-27.5f, -16.5f, -5.5f, 5.5f, 16.5f, 27.5f)) {
+                b.addBox(6.5f, 0.12f, bz - 2.3f, 19.5f, 0.02f, 0.22f, 0.96f, 0.78f, 0.10f)
+                b.addBox(6.5f, 0.12f, bz + 2.3f, 19.5f, 0.02f, 0.22f, 0.96f, 0.78f, 0.10f)
             }
-            // 2. Main corrugated steel logistics warehouse + industrial clerestory roof + blue/amber fascia sign
-            b.addBox(3.8f, 3.6f, 0f, 11.4f, 7.2f, 29.0f, 0.80f, 0.82f, 0.86f)
-            b.addBox(3.8f, 0.85f, 0f, 11.6f, 1.7f, 29.2f, 0.48f, 0.50f, 0.54f) // Concrete wainscot skirt
-            b.addTaperedBox(3.8f, 7.2f, 0f, 12.0f, 29.6f, 10.8f, 28.8f, 0.85f, r = 0.56f, g = 0.60f, b = 0.66f)
-            b.addBox(-2.02f, 6.25f, 0f, 0.24f, 1.35f, 29.0f, 0.10f, 0.36f, 0.68f) // Industrial blue sign band
-            b.addBox(-2.08f, 5.55f, 0f, 0.26f, 0.24f, 29.0f, 0.96f, 0.66f, 0.10f) // Amber corporate stripe
-            // 3. Four realistic loading docks with steel roll-up doors, overhead canopies & black rubber bumpers
-            for (dz in floatArrayOf(-10.2f, -3.4f, 3.4f, 10.2f)) {
-                b.addBox(-1.98f, 2.55f, dz, 0.18f, 3.30f, 3.0f, 0.22f, 0.25f, 0.30f) // Roll-up steel slats
-                b.addBox(-2.12f, 2.55f, dz, 0.18f, 3.48f, 3.35f, 0.10f, 0.12f, 0.15f) // Weather seal dock shelter
-                b.addBox(-2.45f, 4.45f, dz, 1.25f, 0.18f, 3.8f, 0.20f, 0.30f, 0.46f) // Rain canopy
-                b.addBox(-2.22f, 1.02f, dz - 1.55f, 0.28f, 0.42f, 0.26f, 0.08f, 0.09f, 0.11f) // Bumper L
-                b.addBox(-2.22f, 1.02f, dz + 1.55f, 0.28f, 0.42f, 0.26f, 0.08f, 0.09f, 0.11f) // Bumper R
-                b.addBox(-2.08f, 4.05f, dz - 1.85f, 0.12f, 0.22f, 0.12f, 0.18f, 0.95f, 0.42f) // Green bay status light
+            // 2. Massive 1:1 corrugated steel logistics warehouse (22m deep x 11.5m tall x 72m long!)
+            b.addBox(-14.5f, 5.75f, 0f, 22.0f, 11.5f, 72.0f, 0.80f, 0.82f, 0.86f)
+            b.addBox(-14.5f, 1.30f, 0f, 22.4f, 2.6f, 72.4f, 0.46f, 0.48f, 0.52f) // Concrete wainscot skirt
+            b.addTaperedBox(-14.5f, 11.5f, 0f, 23.0f, 73.0f, 20.6f, 71.0f, 1.35f, r = 0.54f, g = 0.58f, b = 0.64f)
+            b.addBox(-3.45f, 9.65f, 0f, 0.35f, 2.1f, 72.0f, 0.10f, 0.36f, 0.68f) // Blue corporate band
+            b.addBox(-3.36f, 8.40f, 0f, 0.36f, 0.42f, 72.0f, 0.96f, 0.66f, 0.10f) // Amber industrial stripe
+            // 3. Six full-scale semi-trailer loading docks (4.2m tall x 3.4m wide) facing +X (yard/highway)
+            for (dz in floatArrayOf(-27.5f, -16.5f, -5.5f, 5.5f, 16.5f, 27.5f)) {
+                b.addBox(-3.42f, 3.15f, dz, 0.24f, 4.20f, 3.4f, 0.22f, 0.25f, 0.30f) // Roll-up door
+                b.addBox(-3.26f, 3.15f, dz, 0.24f, 4.45f, 3.85f, 0.10f, 0.12f, 0.15f) // Dock weather seal
+                b.addBox(-2.65f, 5.55f, dz, 1.85f, 0.26f, 4.6f, 0.18f, 0.28f, 0.44f) // Rain canopy
+                b.addBox(-3.05f, 1.15f, dz - 1.85f, 0.36f, 0.55f, 0.34f, 0.08f, 0.09f, 0.11f) // Rubber bumper L
+                b.addBox(-3.05f, 1.15f, dz + 1.85f, 0.36f, 0.55f, 0.34f, 0.08f, 0.09f, 0.11f) // Rubber bumper R
+                b.addBox(-3.24f, 4.95f, dz - 2.25f, 0.16f, 0.30f, 0.16f, 0.18f, 0.95f, 0.42f) // Status LED
             }
-            // 4. Two tall cylindrical storage silos / tanks on the north end
-            for (sx in floatArrayOf(1.6f, 5.8f)) {
-                b.addCylinderY(sx, 0.05f, -18.2f, 2.2f, 2.2f, 9.8f, 18, 0.86f, 0.88f, 0.92f)
-                b.addBox(sx, 7.6f, -18.2f, 4.55f, 0.45f, 4.55f, 0.10f, 0.38f, 0.70f)
-                b.addSmoothEllipsoid(sx, 9.9f, -18.2f, 2.2f, 1.0f, 2.2f, 16, 6, 0.80f, 0.83f, 0.88f, 0.62f, 0.66f, 0.72f)
+            // 4. Three giant cylindrical storage silos / refinery tanks on north end
+            for (sx in floatArrayOf(-20.0f, -11.0f, -2.0f)) {
+                b.addCylinderY(sx, 0.05f, -38.5f, 3.8f, 3.8f, 15.8f, 18, 0.86f, 0.88f, 0.92f)
+                b.addBox(sx, 12.2f, -38.5f, 7.8f, 0.65f, 7.8f, 0.10f, 0.38f, 0.70f)
+                b.addSmoothEllipsoid(sx, 15.9f, -38.5f, 3.8f, 1.5f, 3.8f, 16, 6, 0.80f, 0.83f, 0.88f, 0.62f, 0.66f, 0.72f)
             }
-            // 5. Perimeter masonry wall + security guardhouse ("Caseta") + lift barrier arm
-            b.addBox(-11.2f, 1.15f, -11.5f, 0.45f, 2.30f, 10.6f, 0.76f, 0.74f, 0.70f)
-            b.addBox(-11.2f, 1.15f, 12.0f, 0.45f, 2.30f, 9.8f, 0.76f, 0.74f, 0.70f)
-            b.addBox(-10.8f, 1.45f, 6.2f, 2.4f, 2.85f, 2.8f, 0.90f, 0.90f, 0.92f) // Caseta
-            b.addBox(-10.8f, 2.95f, 6.2f, 2.9f, 0.24f, 3.2f, 0.10f, 0.38f, 0.68f) // Caseta roof
-            b.addBox(-12.05f, 1.68f, 6.2f, 0.08f, 1.05f, 1.85f, 0.18f, 0.32f, 0.46f) // Guard window
-            b.addBox(-11.1f, 0.95f, 1.2f, 0.14f, 0.12f, 4.6f, 0.95f, 0.22f, 0.18f) // Raised barrier post red/white
-            // 6. Stacked cargo pallets & bright yellow industrial forklift parked beside dock
-            b.addBox(-4.6f, 0.65f, 12.6f, 1.35f, 1.20f, 1.35f, 0.72f, 0.56f, 0.34f)
-            b.addBox(-4.6f, 0.65f, 14.3f, 1.35f, 1.20f, 1.35f, 0.68f, 0.52f, 0.32f)
-            b.addBox(-6.6f, 0.68f, 13.4f, 1.15f, 0.85f, 1.95f, 0.96f, 0.70f, 0.10f) // Forklift body
-            b.addBox(-6.6f, 1.55f, 13.1f, 1.02f, 0.95f, 1.10f, 0.16f, 0.18f, 0.22f) // Overhead cage
-            b.addBox(-6.6f, 1.25f, 12.05f, 0.88f, 1.95f, 0.14f, 0.14f, 0.16f, 0.18f) // Lift mast
-            // 7. Two tall yard floodlight poles
-            for (pz in floatArrayOf(-14.5f, 14.5f)) {
-                b.addCylinderY(-10.4f, 0.05f, pz, 0.14f, 0.10f, 7.8f, 6, 0.52f, 0.55f, 0.60f)
-                b.addBox(-9.8f, 7.85f, pz, 1.10f, 0.32f, 0.65f, 0.98f, 0.96f, 0.82f)
+            // 5. Perimeter masonry walls with wide 22m open truck gate + Caseta guardhouse + barrier arm
+            b.addBox(30.4f, 1.45f, -26.5f, 0.65f, 2.90f, 29.0f, 0.76f, 0.74f, 0.70f)
+            b.addBox(30.4f, 1.45f, 26.5f, 0.65f, 2.90f, 29.0f, 0.76f, 0.74f, 0.70f)
+            b.addBox(0f, 1.45f, -41.5f, 61.0f, 2.90f, 0.65f, 0.76f, 0.74f, 0.70f)
+            b.addBox(0f, 1.45f, 41.5f, 61.0f, 2.90f, 0.65f, 0.76f, 0.74f, 0.70f)
+            b.addBox(27.8f, 1.85f, -12.5f, 3.6f, 3.6f, 4.2f, 0.90f, 0.90f, 0.92f) // Guardhouse caseta
+            b.addBox(27.8f, 3.78f, -12.5f, 4.4f, 0.34f, 4.8f, 0.10f, 0.38f, 0.68f) // Caseta overhang
+            b.addBox(29.65f, 2.05f, -12.5f, 0.12f, 1.35f, 2.6f, 0.18f, 0.32f, 0.46f) // Guard window
+            b.addBox(28.5f, 1.15f, -5.8f, 0.18f, 0.16f, 6.2f, 0.95f, 0.22f, 0.18f) // Gate barrier arm
+            // 6. Stacked cargo pallets + two yellow industrial forklifts inside yard
+            b.addBox(1.8f, 0.85f, 34.0f, 2.1f, 1.65f, 2.1f, 0.72f, 0.56f, 0.34f)
+            b.addBox(4.4f, 0.85f, 34.0f, 2.1f, 1.65f, 2.1f, 0.68f, 0.52f, 0.32f)
+            b.addBox(9.2f, 0.90f, 33.5f, 1.45f, 1.10f, 2.45f, 0.96f, 0.70f, 0.10f)
+            b.addBox(9.2f, 1.98f, 33.2f, 1.28f, 1.20f, 1.40f, 0.16f, 0.18f, 0.22f)
+            b.addBox(9.2f, 1.60f, 31.8f, 1.10f, 2.45f, 0.18f, 0.14f, 0.16f, 0.18f)
+            // 7. Four tall 13m industrial yard floodlight towers
+            for (pz in floatArrayOf(-34.0f, 0f, 34.0f)) {
+                b.addCylinderY(28.0f, 0.05f, pz, 0.22f, 0.15f, 13.0f, 6, 0.52f, 0.55f, 0.60f)
+                b.addBox(27.0f, 13.05f, pz, 1.65f, 0.45f, 0.95f, 0.98f, 0.96f, 0.82f)
             }
             map[PropKind.COMPANY_WAREHOUSE] = b.build()
         }
