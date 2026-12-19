@@ -1676,7 +1676,7 @@ private fun WindshieldRainOverlay(
                 val intensity = latestIntensity.coerceIn(0f, 1f)
                 val speedFactor = (0.16f + latestSpeed / 72f).coerceIn(0.16f, 2.0f)
                 val wOn = latestWipersOn
-                val wiperRad = Math.toRadians((latestWiper * 42f).toDouble()).toFloat()
+                val wiperRad = Math.toRadians((-84f + (latestWiper + 1f) * 54f).toDouble()).toFloat()
                 // Exact normalized blade axis matching 3D wiper sweep (upward blade tilts screen-right for +wiperAngleNorm)
                 val bladeDirX = sin(wiperRad)
                 val bladeDirY = -cos(wiperRad)

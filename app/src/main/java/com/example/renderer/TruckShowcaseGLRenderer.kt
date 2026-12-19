@@ -226,7 +226,7 @@ class TruckShowcaseGLRenderer(
         val trailer = pendingTrailer
         tractorMesh = LowPolyMeshBuilder.buildAmericanTractor(spec, livery)
         cabInteriorMesh = LowPolyMeshBuilder.buildCabInteriorAndSleeper(spec, livery, includeExteriorHood = false)
-        steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh()
+        steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh(spec)
         gearShifterMesh = LowPolyMeshBuilder.buildGearShifterMesh()
         trailerMesh = LowPolyMeshBuilder.buildTrailer(trailer, livery)
         landingGearMesh = LowPolyMeshBuilder.buildTrailerLandingGearMesh()

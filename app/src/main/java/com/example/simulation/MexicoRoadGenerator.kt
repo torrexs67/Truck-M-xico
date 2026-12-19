@@ -201,6 +201,16 @@ class MexicoRoadWorld(
     val totalLength: Float = route.simulatedLengthMeters
     private var lastHintIdx = 0
 
+    companion object {
+        const val ORIGIN_BAY_S = 440f
+        const val DEST_BAY_OFFSET = 440f
+        fun originBayS(totalLen: Float): Float = ORIGIN_BAY_S.coerceAtMost(totalLen * 0.22f)
+        fun destBayS(totalLen: Float): Float = (totalLen - DEST_BAY_OFFSET).coerceAtLeast(totalLen * 0.78f)
+    }
+
+    val originBaySVal: Float get() = originBayS(totalLength)
+    val destBaySVal: Float get() = destBayS(totalLength)
+
     // Precomputed lightweight overview polyline for the functional GPS map (zero runtime allocations!)
     val mapPoints: List<Pair<Float, Float>> by lazy {
         val target = 90
@@ -238,17 +248,26 @@ class MexicoRoadWorld(
     }
 
     val settlementDistances: List<Triple<Float, String, com.example.data.SettlementType>> by lazy {
+        val oS = originBaySVal
+        val dS = destBaySVal
         if (route.settlements.isNotEmpty()) {
             val scale = totalLength / route.realWorldKm.coerceAtLeast(1).toFloat() / 1000f
-            route.settlements.map { st ->
-                Triple((st.kmFromStart * 1000f * scale).coerceIn(180f, totalLength - 180f), st.name, st.type)
+            buildList {
+                add(Triple(oS, route.originCity, com.example.data.SettlementType.CIUDAD))
+                for (st in route.settlements) {
+                    val ms = (st.kmFromStart * 1000f * scale).coerceIn(180f, totalLength - 180f)
+                    if (kotlin.math.abs(ms - oS) > 220f && kotlin.math.abs(ms - dS) > 220f) {
+                        add(Triple(ms, st.name, st.type))
+                    }
+                }
+                add(Triple(dS, route.destinationCity, com.example.data.SettlementType.CIUDAD))
             }.sortedBy { it.first }
         } else {
             buildList {
-                add(Triple(260f, route.originCity, com.example.data.SettlementType.CIUDAD))
-                var s = 5500f
+                add(Triple(oS, route.originCity, com.example.data.SettlementType.CIUDAD))
+                var s = oS + 5200f
                 var idx = 0
-                while (s < totalLength - 1200f) {
+                while (s < dS - 1200f) {
                     val t = when (idx % 3) {
                         0 -> com.example.data.SettlementType.RANCHO
                         1 -> com.example.data.SettlementType.PUEBLO
@@ -258,7 +277,7 @@ class MexicoRoadWorld(
                     s += 6200f
                     idx++
                 }
-                add(Triple((totalLength - 320f).coerceAtLeast(600f), route.destinationCity, com.example.data.SettlementType.CIUDAD))
+                add(Triple(dS, route.destinationCity, com.example.data.SettlementType.CIUDAD))
             }
         }
     }
@@ -273,9 +292,7 @@ class MexicoRoadWorld(
 
     fun isInsideCompanyYardPad(s: Float, lat: Float): Boolean {
         if (lat < 8.0f || lat > 92.0f) return false
-        val originBayS = 28f
-        val destBayS = (totalLength - 42f).coerceAtLeast(120f)
-        return kotlin.math.abs(s - originBayS) <= 68f || kotlin.math.abs(s - destBayS) <= 68f
+        return kotlin.math.abs(s - originBaySVal) <= 68f || kotlin.math.abs(s - destBaySVal) <= 68f
     }
 
     fun nearestGasStationName(s: Float): String? {
@@ -765,9 +782,9 @@ class MexicoRoadWorld(
         val firstGrid = ((startS / step).toInt() * step).coerceAtLeast(step)
         val tollInterval = if (route.tollBoothCount > 0) totalLength / (route.tollBoothCount + 1) else totalLength * 2f
 
-        // Larger 1:1 full-scale Mexican company freight hubs at origin (s=28m) and destination (s=total-42m), right side lat=48.0m
-        val originBayS = 28f
-        if (originBayS in (startS - 90f)..(endS + 90f)) {
+        // Larger 1:1 full-scale Mexican company freight hubs with continuous highway continuing 440m past both gates!
+        val originBayS = originBaySVal
+        if (originBayS in (startS - 95f)..(endS + 95f)) {
             val os = sampleAtDistance(originBayS)
             val orx = -cos(os.headingRad)
             val orz = sin(os.headingRad)
@@ -782,8 +799,8 @@ class MexicoRoadWorld(
                 )
             )
         }
-        val destBayS = (totalLength - 42f).coerceAtLeast(120f)
-        if (destBayS in (startS - 90f)..(endS + 90f)) {
+        val destBayS = destBaySVal
+        if (destBayS in (startS - 95f)..(endS + 95f)) {
             val ds = sampleAtDistance(destBayS)
             val drx = -cos(ds.headingRad)
             val drz = sin(ds.headingRad)
@@ -1333,7 +1350,7 @@ object MexicoRoadGenerator {
                 TrafficVehicleType.TRAILER_TRUCK -> 17f + rng.nextFloat() * 4f
             }
             val signedDesired = if (oncoming) -baseSpeed else baseSpeed
-            val sOffset = 55f + i * 64f
+            val sOffset = (45f + i * 52f).coerceIn(35f, (route.simulatedLengthMeters - 45f).coerceAtLeast(80f))
             traffic.add(
                 TrafficVehicle(
                     s = sOffset,

@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
@@ -148,17 +149,18 @@ class TruckGLRenderer(
     private var mirrorQuadBuf: FloatBuffer? = null
     private var dashQuadBuf: FloatBuffer? = null
 
-    // Modern digital cockpit screen texture (reused 256x128 Bitmap, updated only when integer speed changes!)
+    // Live multi-gauge digital cockpit OLED cluster (512x256 reused Bitmap, updated only when quantized values change!)
     private var dashTexId = 0
     private var dashBitmap: Bitmap? = null
     private var dashCanvas: Canvas? = null
     private var dashSpeedPaint: Paint? = null
     private var dashUnitPaint: Paint? = null
     private var dashBorderPaint: Paint? = null
-    private var lastDashSpeedInt = -999
-    private var lastDashEngineOn = true
-    private var lastDashCruiseOn = false
-    private var lastDashCruiseTarget = -1
+    private var dashBarBgPaint: Paint? = null
+    private var dashFillPaint: Paint? = null
+    private var dashArcRect = RectF()
+    private var lastDashKey = Int.MIN_VALUE
+    private var lastDashUpdateFrame = -10L
 
     // Streaming 1:1 road/terrain window cache
     private val chunkSizeMeters = 160f
@@ -350,7 +352,7 @@ class TruckGLRenderer(
         driveWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.42f, 0.52f)
         cabInteriorMesh = LowPolyMeshBuilder.buildCabInteriorAndSleeper(truckSpec, livery, includeExteriorHood = false)
         cabDoorMesh = LowPolyMeshBuilder.buildCabDoorMesh(livery)
-        steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh()
+        steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh(truckSpec)
         speedNeedleMesh = LowPolyMeshBuilder.buildGaugeNeedleMesh(0.18f, 0.88f, 1.0f)
         rpmNeedleMesh = LowPolyMeshBuilder.buildGaugeNeedleMesh(1.0f, 0.34f, 0.14f)
         gearShifterMesh = LowPolyMeshBuilder.buildGearShifterMesh()
@@ -777,15 +779,11 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(gearShifterMesh)
 
-            updateModernDashTextureIfNeeded(
-                state.speedKmh.toInt(),
-                state.engineRunning,
-                state.cruiseControlEnabled,
-                state.cruiseTargetSpeedKmh.toInt()
-            )
+            updateModernDashTextureIfNeeded(state)
             if (dashTexId != 0) {
-                drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.40f, 0.195f, dashTexId)
+                drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.48f, 0.20f, dashTexId)
             }
+            drawAnalogDashNeedles(cabParentMatrix, state)
 
             GLES20.glUniform1f(uIsCabInteriorHandle, 0.0f)
             GLES20.glUniform1f(uCabDomeLightHandle, 0.0f)
@@ -863,16 +861,12 @@ class TruckGLRenderer(
             // Functional 3D driver hands & forearms gripping the wheel & reaching to shift gears!
             drawCabDriverHands(cabParentMatrix, state, wheelRotDeg)
 
-            // Modern Digital Cockpit Screen: sleek dark glass with speed + active cruise badge
-            updateModernDashTextureIfNeeded(
-                state.speedKmh.toInt(),
-                state.engineRunning,
-                state.cruiseControlEnabled,
-                state.cruiseTargetSpeedKmh.toInt()
-            )
+            // Live multi-gauge Digital Cockpit Screen + flanking analog 3D gauge needles
+            updateModernDashTextureIfNeeded(state)
             if (dashTexId != 0) {
-                drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.40f, 0.195f, dashTexId)
+                drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.48f, 0.20f, dashTexId)
             }
+            drawAnalogDashNeedles(cabParentMatrix, state)
 
             // Non-clipping Animated 3D H-Pattern Gear Shifter between seats (z = 0.45)
             Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.04f, 1.56f, 0.45f)
@@ -881,14 +875,14 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(gearShifterMesh)
 
-            // Windshield wipers
-            val wiperDeg = state.wiperAngleNorm * 42f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, -0.46f, 2.18f, 1.20f)
+            // Windshield wipers parked nearly horizontal at the very bottom cowl edge (-84° OFF -> +24° sweep!)
+            val wiperDeg = -84f + (state.wiperAngleNorm + 1f) * 54f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, -0.46f, 2.13f, 1.20f)
             Matrix.rotateM(childMatrixScratch, 0, wiperDeg, 0f, 0f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(wiperMesh)
 
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.36f, 2.18f, 1.20f)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.36f, 2.13f, 1.20f)
             Matrix.rotateM(childMatrixScratch, 0, wiperDeg, 0f, 0f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(wiperMesh)
@@ -980,6 +974,10 @@ class TruckGLRenderer(
         // 5b. Dynamic exhaust stack smoke puffs (white/pale gray idle -> thick black soot under throttle/climb!)
         if (exhaustSmokeEnabled && !isCabView) {
             drawExhaustSmoke()
+        }
+        // 5c. Soft 360-degree additive glow halos for active headlights, fog lights, taillights, blinkers & beacons
+        if (!isCabView) {
+            drawActiveLightHalos(state, trX, trY, trZ, trHeading, trPitch, trRoll)
         }
 
         // Manual Diesel Refueling 3D Catenary Hose & Nozzle
@@ -1134,84 +1132,202 @@ class TruckGLRenderer(
         GLES20.glUseProgram(program)
     }
 
+    private fun drawAnalogDashNeedles(cabBase: FloatArray, state: TruckSimulationState) {
+        // Left round 3D dial (0.80, 2.20, 0.858): Live RPM Tachometer needle (-135° at 0 RPM .. +135° at 2200 RPM)
+        val rpmFrac = if (state.engineRunning) (state.rpm / 2200f).coerceIn(0f, 1f) else 0f
+        val rpmAngleDeg = 135f - rpmFrac * 270f
+        Matrix.translateM(childMatrixScratch, 0, cabBase, 0, 0.80f, 2.20f, 0.858f)
+        Matrix.rotateM(childMatrixScratch, 0, rpmAngleDeg, 0f, 0f, 1f)
+        Matrix.scaleM(childMatrixScratch, 0, 0.92f, 0.92f, 1f)
+        System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+        drawMesh(rpmNeedleMesh)
+
+        // Right round 3D dial (0.16, 2.20, 0.858): Live Turbo Boost / Air Pressure needle
+        val boostFrac = if (state.engineRunning) (state.turboBoostPsi / 32f).coerceIn(0f, 1f) else 0f
+        val boostAngleDeg = 135f - boostFrac * 270f
+        Matrix.translateM(childMatrixScratch, 0, cabBase, 0, 0.16f, 2.20f, 0.858f)
+        Matrix.rotateM(childMatrixScratch, 0, boostAngleDeg, 0f, 0f, 1f)
+        Matrix.scaleM(childMatrixScratch, 0, 0.92f, 0.92f, 1f)
+        System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+        drawMesh(speedNeedleMesh)
+    }
+
     private fun initModernDashTexture() {
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
         dashTexId = ids[0]
         if (dashTexId == 0) return
 
-        val bmp = dashBitmap ?: Bitmap.createBitmap(256, 128, Bitmap.Config.ARGB_8888).also {
+        dashBitmap ?: Bitmap.createBitmap(512, 256, Bitmap.Config.ARGB_8888).also {
             dashBitmap = it
             dashCanvas = Canvas(it)
             dashSpeedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
-                textSize = 72f
+                textSize = 86f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
             dashUnitPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER
-                textSize = 18f
-                letterSpacing = 0.18f
+                textSize = 20f
+                letterSpacing = 0.08f
                 typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             }
             dashBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 style = Paint.Style.STROKE
-                strokeWidth = 3f
-                color = AndroidColor.rgb(42, 68, 92)
+                strokeWidth = 4f
+                color = AndroidColor.rgb(46, 78, 108)
+            }
+            dashBarBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+                color = AndroidColor.rgb(22, 32, 46)
+            }
+            dashFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
             }
         }
-        lastDashSpeedInt = -999
+        lastDashKey = Int.MIN_VALUE
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, dashTexId)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        updateModernDashTextureIfNeeded(0, true, false, 80)
+        updateModernDashTextureIfNeeded(TruckSimulationState())
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
     }
 
-    private fun updateModernDashTextureIfNeeded(
-        speedKmhInt: Int,
-        engineRunning: Boolean,
-        cruiseOn: Boolean,
-        cruiseTargetKmh: Int
-    ) {
+    private fun updateModernDashTextureIfNeeded(state: TruckSimulationState) {
         val texId = dashTexId
         val bmp = dashBitmap ?: return
         val canvas = dashCanvas ?: return
         val sPaint = dashSpeedPaint ?: return
         val uPaint = dashUnitPaint ?: return
         val bPaint = dashBorderPaint ?: return
-        if (texId == 0 || (speedKmhInt == lastDashSpeedInt && engineRunning == lastDashEngineOn &&
-                cruiseOn == lastDashCruiseOn && cruiseTargetKmh == lastDashCruiseTarget)
-        ) return
-        lastDashSpeedInt = speedKmhInt
-        lastDashEngineOn = engineRunning
-        lastDashCruiseOn = cruiseOn
-        lastDashCruiseTarget = cruiseTargetKmh
+        val bgPaint = dashBarBgPaint ?: return
+        val fPaint = dashFillPaint ?: return
+        if (texId == 0) return
 
-        // Sleek modern dark OLED background with live Cruise Control indicator badge
-        canvas.drawColor(AndroidColor.rgb(7, 11, 18))
-        canvas.drawRoundRect(4f, 4f, 252f, 124f, 14f, 14f, bPaint)
+        val spd = state.speedKmh.toInt().coerceIn(0, 199)
+        val rpmBucket = (state.rpm / 45f).toInt().coerceIn(0, 50)
+        val fuelInt = state.fuelPercent.toInt().coerceIn(0, 100)
+        val airInt = state.primaryAirPsi.toInt().coerceIn(0, 150)
+        val turboInt = state.turboBoostPsi.toInt().coerceIn(0, 40)
+        val tempInt = state.engineTempC.toInt().coerceIn(0, 130)
+        val leftBlinkOn = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
+        val rightBlinkOn = state.blinkerLit && (state.blinkerState == BlinkerState.RIGHT || state.blinkerState == BlinkerState.HAZARDS)
+        val flags = (if (state.engineRunning) 1 else 0) or
+            (if (state.cruiseControlEnabled) 2 else 0) or
+            (if (state.parkingBrakeEngaged) 4 else 0) or
+            (if (leftBlinkOn) 8 else 0) or
+            (if (rightBlinkOn) 16 else 0) or
+            (state.headlightMode.ordinal shl 5)
+        val key = spd xor (rpmBucket shl 8) xor ((state.gear + 2) shl 14) xor (fuelInt shl 19) xor
+            ((airInt / 3) shl 25) xor (flags * 1315423911)
+        if (key == lastDashKey || animFrames - lastDashUpdateFrame < 2L) return
+        lastDashKey = key
+        lastDashUpdateFrame = animFrames
 
-        if (!engineRunning) {
-            sPaint.color = AndroidColor.rgb(100, 116, 139)
-            uPaint.color = AndroidColor.rgb(239, 68, 68)
-            canvas.drawText("--", 128f, 76f, sPaint)
-            canvas.drawText("OFF", 128f, 108f, uPaint)
-        } else {
-            sPaint.color = when {
-                speedKmhInt >= 110 -> AndroidColor.rgb(245, 158, 11)
-                else -> AndroidColor.rgb(242, 247, 252)
-            }
-            uPaint.color = AndroidColor.rgb(56, 189, 248)
-            canvas.drawText(speedKmhInt.toString(), 128f, 78f, sPaint)
-            canvas.drawText("KM/H", 128f, 108f, uPaint)
-            if (cruiseOn) {
-                uPaint.color = AndroidColor.rgb(52, 211, 153)
-                canvas.drawText("CC $cruiseTargetKmh", 200f, 28f, uPaint)
-            }
+        // Full multi-gauge OLED instrument cluster (RPM tach + Speed + Gear + Fuel + Air + Turbo + Temp + Lamps)
+        canvas.drawColor(AndroidColor.rgb(7, 12, 20))
+        bPaint.style = Paint.Style.STROKE
+        bPaint.strokeWidth = 4f
+        bPaint.color = AndroidColor.rgb(44, 74, 104)
+        canvas.drawRoundRect(4f, 4f, 508f, 252f, 18f, 18f, bPaint)
+
+        // Top warning & indicator strip
+        uPaint.textAlign = Paint.Align.CENTER
+        uPaint.textSize = 26f
+        uPaint.color = if (leftBlinkOn) AndroidColor.rgb(52, 211, 153) else AndroidColor.rgb(34, 48, 62)
+        canvas.drawText("◄", 38f, 36f, uPaint)
+        uPaint.color = if (rightBlinkOn) AndroidColor.rgb(52, 211, 153) else AndroidColor.rgb(34, 48, 62)
+        canvas.drawText("►", 474f, 36f, uPaint)
+
+        uPaint.textSize = 18f
+        if (state.parkingBrakeEngaged) {
+            uPaint.color = AndroidColor.rgb(248, 113, 113)
+            canvas.drawText("(P)", 102f, 34f, uPaint)
         }
+        if (state.headlightMode != HeadlightMode.OFF) {
+            uPaint.color = if (state.headlightMode == HeadlightMode.HIGH) AndroidColor.rgb(56, 189, 248) else AndroidColor.rgb(52, 211, 153)
+            canvas.drawText(if (state.headlightMode == HeadlightMode.HIGH) "HI" else "LO", 156f, 34f, uPaint)
+        }
+        if (state.cruiseControlEnabled) {
+            uPaint.color = AndroidColor.rgb(52, 211, 153)
+            canvas.drawText("CC ${state.cruiseTargetSpeedKmh.toInt()}", 364f, 34f, uPaint)
+        }
+        if (state.primaryAirPsi < 70f && state.engineRunning) {
+            uPaint.color = AndroidColor.rgb(239, 68, 68)
+            canvas.drawText("AIR!", 256f, 34f, uPaint)
+        }
+
+        // Left: Live RPM Tachometer Arc + sweeping needle + numeric readout
+        dashArcRect.set(28f, 56f, 168f, 196f)
+        bPaint.strokeWidth = 10f
+        bPaint.color = AndroidColor.rgb(26, 38, 54)
+        canvas.drawArc(dashArcRect, 135f, 270f, false, bPaint)
+        bPaint.color = AndroidColor.rgb(34, 197, 94) // Eco green band
+        canvas.drawArc(dashArcRect, 135f + 115f, 75f, false, bPaint)
+        bPaint.color = AndroidColor.rgb(239, 68, 68) // Redline
+        canvas.drawArc(dashArcRect, 135f + 225f, 45f, false, bPaint)
+        val rpmFrac = if (state.engineRunning) (state.rpm / 2200f).coerceIn(0f, 1f) else 0f
+        val rRad = Math.toRadians((135f + rpmFrac * 270f).toDouble())
+        bPaint.strokeWidth = 5f
+        bPaint.color = AndroidColor.rgb(251, 146, 60)
+        canvas.drawLine(98f, 126f, 98f + (cos(rRad) * 56f).toFloat(), 126f + (sin(rRad) * 56f).toFloat(), bPaint)
+        uPaint.textSize = 18f
+        uPaint.color = AndroidColor.rgb(226, 232, 240)
+        canvas.drawText(if (state.engineRunning) "${state.rpm.toInt()}" else "0", 98f, 166f, uPaint)
+        uPaint.textSize = 13f
+        uPaint.color = AndroidColor.rgb(148, 163, 184)
+        canvas.drawText("RPM", 98f, 186f, uPaint)
+
+        // Center: Big digital Speedometer + Gear badge
+        if (!state.engineRunning) {
+            sPaint.color = AndroidColor.rgb(100, 116, 139)
+            canvas.drawText("--", 256f, 136f, sPaint)
+            uPaint.textSize = 20f
+            uPaint.color = AndroidColor.rgb(239, 68, 68)
+            canvas.drawText("OFF", 256f, 168f, uPaint)
+        } else {
+            sPaint.color = if (spd >= 110) AndroidColor.rgb(245, 158, 11) else AndroidColor.rgb(244, 248, 252)
+            canvas.drawText(spd.toString(), 256f, 136f, sPaint)
+            uPaint.textSize = 18f
+            uPaint.color = AndroidColor.rgb(56, 189, 248)
+            canvas.drawText("KM/H", 256f, 162f, uPaint)
+            val gearStr = when {
+                state.gear < 0 -> "R"
+                state.gear == 0 -> "N"
+                else -> "G${state.gear}"
+            }
+            fPaint.color = AndroidColor.rgb(20, 44, 68)
+            canvas.drawRoundRect(220f, 174f, 292f, 212f, 8f, 8f, fPaint)
+            uPaint.textSize = 22f
+            uPaint.color = AndroidColor.rgb(250, 204, 21)
+            canvas.drawText(gearStr, 256f, 201f, uPaint)
+        }
+
+        // Right: Live vertical bar gauges for Fuel, Air PSI, Turbo PSI & Engine Temp °C
+        fun drawGaugeBar(x: Float, label: String, valueText: String, frac: Float, colorInt: Int) {
+            val top = 62f; val bottom = 182f; val bw = 20f
+            canvas.drawRoundRect(x, top, x + bw, bottom, 5f, 5f, bgPaint)
+            val fillTop = bottom - (bottom - top) * frac.coerceIn(0f, 1f)
+            fPaint.color = colorInt
+            canvas.drawRoundRect(x, fillTop, x + bw, bottom, 5f, 5f, fPaint)
+            uPaint.textSize = 13f
+            uPaint.color = AndroidColor.rgb(226, 232, 240)
+            canvas.drawText(valueText, x + bw * 0.5f, 202f, uPaint)
+            uPaint.textSize = 12f
+            uPaint.color = AndroidColor.rgb(148, 163, 184)
+            canvas.drawText(label, x + bw * 0.5f, 220f, uPaint)
+        }
+        drawGaugeBar(344f, "DSL", "$fuelInt%", fuelInt / 100f, if (fuelInt < 18) AndroidColor.rgb(239, 68, 68) else AndroidColor.rgb(245, 158, 11))
+        drawGaugeBar(382f, "AIR", "$airInt", airInt / 130f, if (airInt < 70) AndroidColor.rgb(239, 68, 68) else AndroidColor.rgb(56, 189, 248))
+        drawGaugeBar(420f, "TRB", "$turboInt", turboInt / 32f, AndroidColor.rgb(52, 211, 153))
+        drawGaugeBar(458f, "°C", "$tempInt", ((tempInt - 30f) / 85f), if (tempInt > 98) AndroidColor.rgb(239, 68, 68) else AndroidColor.rgb(251, 191, 36))
+
+        // Bottom subtle odometer strip
+        uPaint.textSize = 15f
+        uPaint.color = AndroidColor.rgb(125, 168, 196)
+        canvas.drawText(String.format("%.1f KM", state.odometerMeters / 1000f), 112f, 234f, uPaint)
 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
         GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
@@ -1548,6 +1664,7 @@ class TruckGLRenderer(
     }
 
     private fun drawTractorLights(parentMat: FloatArray, state: TruckSimulationState) {
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
         val frontZ = if (isEuroCoe) 2.28f else 3.06f
         val headLit = state.headlightMode == HeadlightMode.LOW || state.headlightMode == HeadlightMode.HIGH
         val markerLit = state.headlightMode != HeadlightMode.OFF
@@ -1603,6 +1720,114 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
         }
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+    }
+
+    private fun drawActiveLightHalos(
+        state: TruckSimulationState,
+        trX: Float,
+        trY: Float,
+        trZ: Float,
+        trHeading: Float,
+        trPitch: Float,
+        trRoll: Float
+    ) {
+        val buf = smokeQuadBuf ?: return
+        if (smokeProgram == 0) return
+        val headLit = state.headlightMode == HeadlightMode.LOW || state.headlightMode == HeadlightMode.HIGH
+        val runningOn = state.headlightMode != HeadlightMode.OFF
+        val braking = state.brakeInput > 0.08f
+        val leftBlink = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
+        val rightBlink = state.blinkerLit && (state.blinkerState == BlinkerState.RIGHT || state.blinkerState == BlinkerState.HAZARDS)
+        if (!headLit && !state.fogLightsOn && !runningOn && !braking && !leftBlink && !rightBlink && !state.beaconLightsOn) return
+
+        val sinH = sin(state.truckHeadingRad); val cosH = cos(state.truckHeadingRad)
+        val frontZ = if (isEuroCoe) 2.38f else 3.16f
+        val rightX = -cosH; val rightZ = sinH
+        val fwdX = sinH; val fwdZ = cosH
+        val baseY = state.worldY + state.suspensionOffsetY
+
+        // Build camera-facing billboard basis once so halos look smooth from EVERY 360-degree angle!
+        val fx = camEyeX - state.worldX; val fz = camEyeZ - state.worldZ
+        val fl = kotlin.math.hypot(fx.toDouble(), fz.toDouble()).toFloat().coerceAtLeast(0.01f)
+        val bx = -fz / fl; val bz = fx / fl
+
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glDisableVertexAttribArray(aPosHandle)
+        GLES20.glDisableVertexAttribArray(aNormalHandle)
+        GLES20.glDisableVertexAttribArray(aColorHandle)
+        GLES20.glUseProgram(smokeProgram)
+        GLES20.glEnableVertexAttribArray(aSmokePosHandle)
+        GLES20.glVertexAttribPointer(aSmokePosHandle, 3, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnableVertexAttribArray(aSmokeUvHandle)
+        GLES20.glVertexAttribPointer(aSmokeUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+        GLES20.glDepthMask(false)
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
+
+        fun emitHalo(wx: Float, wy: Float, wz: Float, size: Float, r: Float, g: Float, b: Float, a: Float) {
+            Matrix.setIdentityM(tempMat, 0)
+            tempMat[0] = bx * size; tempMat[1] = 0f; tempMat[2] = bz * size
+            tempMat[4] = 0f; tempMat[5] = size; tempMat[6] = 0f
+            tempMat[8] = fx / fl; tempMat[9] = 0f; tempMat[10] = fz / fl
+            tempMat[12] = wx; tempMat[13] = wy; tempMat[14] = wz
+            Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, tempMat, 0)
+            GLES20.glUniformMatrix4fv(uSmokeMvpHandle, 1, false, mvpMatrix, 0)
+            GLES20.glUniform4f(uSmokeColorHandle, r, g, b, a)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
+        }
+
+        val glowMult = if (state.timeOfDay > 0.72f || state.timeOfDay < 0.22f) 1.0f else 0.55f
+        if (headLit) {
+            val hSize = if (state.headlightMode == HeadlightMode.HIGH) 2.2f else 1.55f
+            val hAlpha = (if (state.headlightMode == HeadlightMode.HIGH) 0.42f else 0.30f) * glowMult
+            for (lx in floatArrayOf(-0.92f, 0.92f)) {
+                emitHalo(state.worldX - rightX * lx + fwdX * frontZ, baseY + 1.18f, state.worldZ - rightZ * lx + fwdZ * frontZ, hSize, 1.0f, 0.95f, 0.80f, hAlpha)
+            }
+        }
+        if (state.fogLightsOn) {
+            for (lx in floatArrayOf(-0.78f, 0.78f)) {
+                emitHalo(state.worldX - rightX * lx + fwdX * (frontZ + 0.05f), baseY + 0.56f, state.worldZ - rightZ * lx + fwdZ * (frontZ + 0.05f), 1.35f, 1.0f, 0.82f, 0.34f, 0.30f * glowMult)
+            }
+        }
+        if (state.beaconLightsOn) {
+            val flash = ((animFrames / 10L) % 2L) == 0L
+            val lx = if (flash) 0.88f else -0.88f
+            val by = if (isEuroCoe) 3.92f else 3.24f
+            val bzOff = if (isEuroCoe) 1.68f else 0.72f
+            emitHalo(state.worldX - rightX * lx + fwdX * bzOff, baseY + by, state.worldZ - rightZ * lx + fwdZ * bzOff, 1.85f, 1.0f, 0.64f, 0.08f, 0.45f)
+        }
+        if (state.hosesConnected && (runningOn || braking || leftBlink || rightBlink)) {
+            val tSin = sin(trHeading); val tCos = cos(trHeading)
+            val tRx = -tCos; val tRz = tSin
+            val rearZ = -11.46f
+            val tailY = if (trailerType == TrailerType.LOWBOY) 1.08f else 1.32f
+            val rxBase = trX + tSin * rearZ
+            val rzBase = trZ + tCos * rearZ
+            val ryBase = trY + sin(trPitch) * rearZ + tailY + (if (trRoll > 0f) 0f else 0f)
+            if (runningOn || braking) {
+                val sz = if (braking) 1.6f else 0.95f
+                val al = (if (braking) 0.42f else 0.24f) * glowMult
+                for (lx in floatArrayOf(-0.92f, 0.92f)) {
+                    emitHalo(rxBase - tRx * lx, ryBase, rzBase - tRz * lx, sz, 1.0f, 0.12f, 0.08f, al)
+                }
+            }
+            if (leftBlink) {
+                emitHalo(rxBase - tRx * 1.04f, ryBase + 0.20f, rzBase - tRz * 1.04f, 1.15f, 1.0f, 0.65f, 0.06f, 0.36f * glowMult)
+            }
+            if (rightBlink) {
+                emitHalo(rxBase + tRx * 1.04f, ryBase + 0.20f, rzBase + tRz * 1.04f, 1.15f, 1.0f, 0.65f, 0.06f, 0.36f * glowMult)
+            }
+        }
+
+        GLES20.glDepthMask(true)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glDisableVertexAttribArray(aSmokePosHandle)
+        GLES20.glDisableVertexAttribArray(aSmokeUvHandle)
+        GLES20.glUseProgram(program)
     }
 
     private fun drawTrailerLights(parentMat: FloatArray, state: TruckSimulationState) {
@@ -2043,7 +2268,14 @@ class TruckGLRenderer(
         var tgtRhPitch = -18f
         var tgtRhYaw = 18f
 
-        val shiftBlend = (state.shiftHandActiveTimer / 0.28f).coerceIn(0f, 1f)
+        // 3-stage right-hand shift animation matched strictly to physics shifter gating (0.90->0.68 reach, 0.68->0.30 grip & slide lever, 0.30->0.00 return)
+        val st = state.shiftHandActiveTimer
+        val shiftBlend = when {
+            st >= 0.68f -> ((0.90f - st) / 0.22f).coerceIn(0f, 1f)
+            st >= 0.30f -> 1f
+            st > 0f -> (st / 0.30f).coerceIn(0f, 1f)
+            else -> 0f
+        }
         val switchBlend = (state.rightSwitchHandTimer / 0.26f).coerceIn(0f, 1f)
         when {
             shiftBlend > 0.04f -> {
@@ -3020,29 +3252,30 @@ class TruckGLRenderer(
                     lit += uSunTint * (specBroad + specTight) * (0.50 + 0.45 * diff);
                     lit = mix(lit, envRefl, clamp(fresnel * sheenStrength, 0.0, 0.30));
 
-                    // Project headlight & foglight beams ONLY onto road/ground strictly ahead (never hood/cab!)
+                    // Feathered smoothstep headlight & foglight beams (zero hard cutoffs from any angle!)
                     vec3 toFrag = vWorldPos - uTruckPos;
                     float distSq = dot(toFrag, toFrag);
                     float fwdProj = dot(toFrag, uTruckFwd);
-                    if (fwdProj > 4.2 && n.y > 0.55 && distSq > 14.0) {
+                    float entryMask = smoothstep(2.2, 5.4, fwdProj) * smoothstep(8.0, 18.0, distSq);
+                    float groundMask = smoothstep(0.12, 0.62, n.y);
+                    float beamEnv = entryMask * groundMask;
+                    if (beamEnv > 0.005) {
                         vec3 rightVec = vec3(-uTruckFwd.z, 0.0, uTruckFwd.x);
                         float latDist = dot(toFrag, rightVec);
-                        if (uLightLevel > 0.4 && fwdProj < 68.0) {
-                            float maxRange = (uLightLevel > 1.0) ? 68.0 : 48.0;
-                            if (fwdProj < maxRange) {
-                                float spread = 3.0 + fwdProj * 0.19;
-                                float leftBeam = clamp(1.0 - abs(latDist + 0.95) / spread, 0.0, 1.0);
-                                float rightBeam = clamp(1.0 - abs(latDist - 0.95) / spread, 0.0, 1.0);
-                                float falloff = 1.0 - fwdProj / maxRange;
-                                float beam = max(leftBeam, rightBeam) * falloff * falloff;
-                                lit += vec3(1.0, 0.94, 0.78) * beam * (0.48 * uLightLevel);
-                            }
+                        if (uLightLevel > 0.3) {
+                            float maxRange = (uLightLevel > 1.0) ? 82.0 : 58.0;
+                            float fwdFade = 1.0 - smoothstep(maxRange * 0.32, maxRange, fwdProj);
+                            float spread = 3.2 + fwdProj * 0.22;
+                            float leftBeam = 1.0 - smoothstep(spread * 0.25, spread, abs(latDist + 0.95));
+                            float rightBeam = 1.0 - smoothstep(spread * 0.25, spread, abs(latDist - 0.95));
+                            float beam = max(leftBeam, rightBeam) * fwdFade * beamEnv;
+                            lit += vec3(1.0, 0.94, 0.78) * beam * (0.50 * uLightLevel);
                         }
-                        if (uFogLights > 0.5 && fwdProj < 28.0) {
-                            float spreadF = 4.2 + fwdProj * 0.28;
-                            float fogBeam = clamp(1.0 - abs(latDist) / spreadF, 0.0, 1.0);
-                            float fallF = 1.0 - fwdProj / 28.0;
-                            lit += vec3(1.0, 0.84, 0.38) * fogBeam * fallF * fallF * 0.34;
+                        if (uFogLights > 0.5) {
+                            float fwdF = 1.0 - smoothstep(10.0, 36.0, fwdProj);
+                            float spreadF = 4.6 + fwdProj * 0.32;
+                            float fogBeam = (1.0 - smoothstep(spreadF * 0.22, spreadF, abs(latDist))) * fwdF * beamEnv;
+                            lit += vec3(1.0, 0.84, 0.38) * fogBeam * 0.38;
                         }
                     }
                 }

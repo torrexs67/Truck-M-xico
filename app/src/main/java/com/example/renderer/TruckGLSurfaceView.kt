@@ -29,15 +29,23 @@ class InteractiveTruckGLSurfaceView(
     var baseWidth = 0
     var baseHeight = 0
 
+    private var isPinching = false
+
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val factor = detector.scaleFactor
-                if (factor in 0.6f..1.6f) {
+                if (factor in 0.6f..1.6f && kotlin.math.abs(factor - 1f) > 0.018f) {
+                    isPinching = true
                     onZoomScaleFactor(factor)
+                    return true
                 }
-                return true
+                return false
+            }
+
+            override fun onScaleEnd(detector: ScaleGestureDetector) {
+                isPinching = false
             }
         }
     )
@@ -57,15 +65,26 @@ class InteractiveTruckGLSurfaceView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        scaleDetector.onTouchEvent(event)
-        if (scaleDetector.isInProgress) {
-            return true
+        if (event.pointerCount >= 2) {
+            scaleDetector.onTouchEvent(event)
+        } else {
+            isPinching = false
         }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 activePointerId = event.getPointerId(0)
-                lastX = event.x
-                lastY = event.y
+                lastX = event.getX(0)
+                lastY = event.getY(0)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                return true
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val idx = event.actionIndex
+                if (activePointerId == MotionEvent.INVALID_POINTER_ID && idx in 0 until event.pointerCount) {
+                    activePointerId = event.getPointerId(idx)
+                    lastX = event.getX(idx)
+                    lastY = event.getY(idx)
+                }
                 parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
@@ -73,15 +92,26 @@ class InteractiveTruckGLSurfaceView(
                 val idx = event.actionIndex
                 if (event.getPointerId(idx) == activePointerId) {
                     val newIdx = if (idx == 0) 1 else 0
-                    if (newIdx < event.pointerCount) {
+                    if (newIdx in 0 until event.pointerCount) {
                         activePointerId = event.getPointerId(newIdx)
                         lastX = event.getX(newIdx)
                         lastY = event.getY(newIdx)
+                    } else {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID
                     }
                 }
+                if (event.pointerCount <= 2) isPinching = false
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (isPinching && event.pointerCount >= 2) {
+                    val idx = event.findPointerIndex(activePointerId)
+                    if (idx >= 0) {
+                        lastX = event.getX(idx)
+                        lastY = event.getY(idx)
+                    }
+                    return true
+                }
                 val idx = event.findPointerIndex(activePointerId)
                 if (idx >= 0) {
                     val x = event.getX(idx)
@@ -91,11 +121,16 @@ class InteractiveTruckGLSurfaceView(
                     lastX = x
                     lastY = y
                     onOrbitDelta(dx * 0.28f, -dy * 0.20f)
+                } else if (event.pointerCount > 0) {
+                    activePointerId = event.getPointerId(0)
+                    lastX = event.getX(0)
+                    lastY = event.getY(0)
                 }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 activePointerId = MotionEvent.INVALID_POINTER_ID
+                isPinching = false
                 parent?.requestDisallowInterceptTouchEvent(false)
                 return true
             }
