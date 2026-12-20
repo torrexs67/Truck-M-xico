@@ -292,7 +292,10 @@ object LowPolyMeshBuilder {
     }
 
     /**
-     * Builds 5 genuinely distinct American tractors with unique hoods, headlights, sleepers, exhausts & aero trim.
+     * Rebuilt bold, chunky semi-truck tractors matching the reference style:
+     * thick painted/chrome bumpers, tall vertical-bar chrome grilles, flared fenders with dark wheel wells,
+     * dark glossy tinted windows & overhanging sun visors, unbroken horizontal accent stripes,
+     * oversized strapped polished fuel tanks + step boxes, tall twin exhaust stacks, and clean rear tandem chassis.
      */
     fun buildAmericanTractor(
         spec: AmericanTruckSpec,
@@ -303,304 +306,420 @@ object LowPolyMeshBuilder {
         val b = LowPolyBuilder()
         val pR = livery.rgbPrimary[0]; val pG = livery.rgbPrimary[1]; val pB = livery.rgbPrimary[2]
         val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
-        val dR = 0.13f; val dG = 0.14f; val dB = 0.16f
-        val cR = 0.89f; val cG = 0.92f; val cB = 0.96f
+        // High-contrast trim palette
+        val chR = 0.14f; val chG = 0.15f; val chB = 0.18f // Clean slate-charcoal rear frame
+        val wellR = 0.06f; val wellG = 0.07f; val wellB = 0.09f // Deep inner wheel-well shadow
+        val glR = 0.08f; val glG = 0.12f; val glB = 0.19f // Deep glossy tinted cab glass
+        val cR = 0.92f; val cG = 0.95f; val cB = 0.99f // Bright mirror chrome
+        val sR = 0.80f; val sG = 0.84f; val sB = 0.89f // Brushed polished aluminum
+        val visR = 0.09f; val visG = 0.10f; val visB = 0.13f // Glossy black sun visor
 
         val isEuroCoe = spec.hoodStyle == HoodStyle.EURO_COE_SCANYO ||
             spec.hoodStyle == HoodStyle.EURO_COE_FH16 ||
             spec.hoodStyle == HoodStyle.EURO_COE_ACTROS ||
             spec.hoodStyle == HoodStyle.EURO_COE_MANO ||
             spec.hoodStyle == HoodStyle.EURO_COE_DAFO
+        val isAeroUs = spec.hoodStyle == HoodStyle.AERO_SLOPED || spec.hoodStyle == HoodStyle.AERO_VOLVOX_US
+        val isLongNose = spec.hoodStyle == HoodStyle.LONG_NOSE_389
+        val isClassic = spec.hoodStyle == HoodStyle.CLASSIC_SQUARE || isLongNose || spec.hoodStyle == HoodStyle.RETRO_LONESTAR
+        val isMuscle = spec.hoodStyle == HoodStyle.CHISELED_MACKO || spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO
 
-        // 1. Heavy C-channel twin frame rails, crossmembers, driveshaft, differentials, air bags & fifth wheel
-        val frameZ = if (isEuroCoe) -0.95f else -0.42f
-        val frameLen = if (isEuroCoe) 5.85f else 6.84f
-        for (s in floatArrayOf(-0.46f, 0.46f)) {
-            b.addBox(s, 0.86f, frameZ, 0.14f, 0.28f, frameLen, dR, dG, dB)
-            b.addBox(s, 1.00f, frameZ, 0.20f, 0.04f, frameLen, 0.19f, 0.21f, 0.24f)
-            b.addBox(s, 0.72f, frameZ, 0.20f, 0.04f, frameLen, 0.19f, 0.21f, 0.24f)
+        // 1. Clean Chunky Exposed Rear Twin Frame Rails, Crossmembers, Tandem Axles & Fifth-Wheel Deck
+        val frameZ = if (isEuroCoe) -0.98f else -0.45f
+        val frameLen = if (isEuroCoe) 5.88f else 6.86f
+        for (side in floatArrayOf(-1f, 1f)) {
+            val fx = side * 0.48f
+            b.addBox(fx, 0.86f, frameZ, 0.16f, 0.28f, frameLen, chR, chG, chB)
+            b.addBox(fx, 1.00f, frameZ, 0.22f, 0.045f, frameLen, 0.22f, 0.24f, 0.28f)
+            b.addBox(fx, 0.72f, frameZ, 0.22f, 0.045f, frameLen, 0.20f, 0.22f, 0.26f)
         }
-        for (cz in floatArrayOf(-3.45f, -2.50f, -1.30f, 0.10f, 1.35f)) {
-            b.addBox(0f, 0.85f, cz, 0.98f, 0.18f, 0.14f, 0.16f, 0.18f, 0.20f)
+        for (cz in floatArrayOf(-3.48f, -2.50f, -1.30f, 0.10f, 1.35f)) {
+            b.addBox(0f, 0.84f, cz, 1.02f, 0.20f, 0.16f, 0.16f, 0.18f, 0.21f)
         }
-        b.addBox(0f, 0.90f, frameZ + 0.15f, 0.90f, 0.10f, frameLen - 0.55f, 0.11f, 0.12f, 0.14f)
-        b.addCylinderZ(0f, 0.62f, -3.15f, 0.65f, 0.065f, 8, 0.22f, 0.24f, 0.27f) // Driveshaft
+        b.addBox(0f, 0.90f, frameZ + 0.18f, 0.94f, 0.10f, frameLen - 0.58f, 0.10f, 0.11f, 0.14f)
+        b.addCylinderZ(0f, 0.60f, -3.15f, 0.65f, 0.07f, 8, 0.22f, 0.24f, 0.28f) // Driveshaft
         for (az in floatArrayOf(-1.85f, -3.15f)) {
-            b.addBox(0f, 0.52f, az, 1.98f, 0.12f, 0.14f, dR, dG, dB) // Axle housing
-            b.addCylinderZ(0f, 0.54f, az - 0.20f, az + 0.20f, 0.22f, 10, 0.18f, 0.20f, 0.23f) // Differential
+            b.addBox(0f, 0.52f, az, 1.98f, 0.13f, 0.15f, chR, chG, chB)
+            b.addCylinderZ(0f, 0.54f, az - 0.22f, az + 0.22f, 0.23f, 10, 0.19f, 0.21f, 0.24f)
             for (sx in floatArrayOf(-0.62f, 0.62f)) {
-                b.addCylinderY(sx, 0.56f, az, 0.13f, 0.13f, 0.26f, 8, 0.09f, 0.10f, 0.12f) // Air spring
-                b.addCylinderY(sx * 0.78f, 0.54f, az + 0.18f, 0.03f, 0.03f, 0.34f, 6, 0.76f, 0.78f, 0.82f) // Shock
+                b.addCylinderY(sx, 0.56f, az, 0.14f, 0.14f, 0.28f, 8, 0.08f, 0.09f, 0.11f)
+                b.addCylinderY(sx * 0.78f, 0.54f, az + 0.18f, 0.032f, 0.032f, 0.34f, 6, sR, sG, sB)
             }
             for (bx in floatArrayOf(-0.82f, 0.82f)) {
-                b.addCylinderZ(bx, 0.64f, az + 0.12f, az + 0.26f, 0.08f, 8, 0.24f, 0.26f, 0.30f) // Brake chamber
+                b.addCylinderZ(bx, 0.64f, az + 0.12f, az + 0.26f, 0.08f, 8, 0.22f, 0.24f, 0.28f)
             }
         }
-        // Sliding fifth-wheel hitch plate + locking jaws + tapered ramps
-        b.addBox(0f, 1.03f, -2.50f, 1.18f, 0.06f, 1.05f, 0.20f, 0.22f, 0.26f)
-        b.addTaperedBox(0f, 1.06f, -2.50f, 1.02f, 0.96f, 0.86f, 0.84f, 0.13f, r = 0.24f, g = 0.26f, b = 0.30f)
-        b.addBox(0f, 1.08f, -2.92f, 0.28f, 0.07f, 0.26f, 0.08f, 0.09f, 0.11f) // Fifth-wheel slot
-        // Rear bumper bar, license plate, mudflap hangers & rubber flaps
-        b.addBox(0f, 0.82f, -3.66f, 1.24f, 0.20f, 0.14f, 0.18f, 0.20f, 0.22f)
-        b.addBox(-0.98f, 0.88f, -3.72f, 0.58f, 0.06f, 0.07f, cR, cG, cB)
-        b.addBox(0.98f, 0.88f, -3.72f, 0.58f, 0.06f, 0.07f, cR, cG, cB)
-        b.addBox(-0.98f, 0.56f, -3.72f, 0.54f, 0.58f, 0.05f, 0.09f, 0.10f, 0.12f)
-        b.addBox(0.98f, 0.56f, -3.72f, 0.54f, 0.58f, 0.05f, 0.09f, 0.10f, 0.12f)
-        b.addBox(-0.82f, 0.82f, -3.74f, 0.26f, 0.12f, 0.04f, 0.95f, 0.16f, 0.14f)
-        b.addBox(0.82f, 0.82f, -3.74f, 0.26f, 0.12f, 0.04f, 0.95f, 0.16f, 0.14f)
-
-        // Air tanks + diamond-plate catwalk deck behind cab + coiled air-line tender
-        b.addCylinderZ(0f, 0.64f, -0.95f, -0.20f, 0.12f, 8, 0.72f, 0.76f, 0.80f)
-        b.addBox(0f, 1.02f, -1.55f, 1.54f, 0.06f, 0.96f, 0.78f, 0.81f, 0.86f)
-        if (!isEuroCoe) {
-            b.addBox(0f, 1.98f, -0.22f, 2.26f, 1.66f, 0.36f, dR, dG, dB)
-            b.addBox(0f, 1.56f, 1.12f, 2.18f, 0.92f, 0.18f, 0.15f, 0.17f, 0.20f)
+        // Clean diamond-plate catwalk behind sleeper + seated fifth-wheel plate
+        b.addBox(0f, 1.02f, -1.78f, 1.56f, 0.07f, 1.06f, sR, sG, sB)
+        b.addBox(0f, 1.04f, -2.52f, 1.24f, 0.06f, 1.08f, 0.20f, 0.22f, 0.26f)
+        b.addTaperedBox(0f, 1.07f, -2.52f, 1.08f, 0.98f, 0.92f, 0.86f, 0.13f, r = 0.25f, g = 0.27f, b = 0.31f)
+        b.addBox(0f, 1.09f, -2.92f, 0.28f, 0.07f, 0.26f, wellR, wellG, wellB)
+        // Rear bumper bar, mudflaps & glowing tail lamps
+        b.addBox(0f, 0.80f, -3.66f, 1.28f, 0.20f, 0.14f, 0.18f, 0.20f, 0.24f)
+        for (side in floatArrayOf(-1f, 1f)) {
+            b.addBox(side * 1.00f, 0.88f, -3.72f, 0.60f, 0.065f, 0.08f, cR, cG, cB)
+            b.addBox(side * 1.00f, 0.56f, -3.72f, 0.56f, 0.58f, 0.055f, 0.08f, 0.09f, 0.11f)
+            b.addBox(side * 0.82f, 0.82f, -3.75f, 0.28f, 0.13f, 0.04f, 0.98f, 0.15f, 0.13f)
+            // Rear quarter chrome fender hugging lead drive axle
+            b.addTaperedBox(side * 1.09f, 1.04f, -1.36f, 0.54f, 0.58f, 0.50f, 0.42f, 0.16f, r = sR, g = sG, b = sB)
         }
         // Pogo stick & color-coded gladhand lines
-        b.addCylinderY(0f, 1.04f, -2.02f, 0.025f, 0.025f, 0.92f, 6, cR, cG, cB)
-        b.addBox(-0.24f, 1.68f, -2.02f, 0.055f, 0.86f, 0.055f, 0.92f, 0.16f, 0.14f)
-        b.addBox(0.24f, 1.68f, -2.02f, 0.055f, 0.86f, 0.055f, 0.14f, 0.44f, 0.94f)
-        b.addBox(0f, 1.68f, -2.02f, 0.05f, 0.86f, 0.05f, 0.18f, 0.80f, 0.32f)
+        b.addCylinderY(0f, 1.04f, -2.02f, 0.025f, 0.025f, 0.90f, 6, cR, cG, cB)
+        b.addBox(-0.24f, 1.66f, -2.02f, 0.055f, 0.82f, 0.055f, 0.94f, 0.16f, 0.14f)
+        b.addBox(0.24f, 1.66f, -2.02f, 0.055f, 0.82f, 0.055f, 0.14f, 0.46f, 0.96f)
+        b.addBox(0f, 1.66f, -2.02f, 0.05f, 0.82f, 0.05f, 0.16f, 0.84f, 0.34f)
+        if (!isEuroCoe) {
+            // Solid dark engine-bay/radiator bulkhead backing so zero gaps appear from side/wheel angles
+            b.addBox(0f, 1.68f, -0.18f, 2.30f, 1.48f, 0.42f, chR, chG, chB)
+            b.addBox(0f, 1.38f, 1.24f, 2.16f, 0.88f, 0.52f, wellR, wellG, wellB)
+        }
 
-        // 2. Model-specific Bumpers, Fuel Tanks, Side Skirts & Step Fairings
-        when (spec.hoodStyle) {
-            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> {
-                b.addTaperedBox(0f, 0.38f, 3.08f, 2.38f, 0.42f, 2.26f, 0.28f, 0.50f, topDz = -0.05f, r = pR * 0.93f, g = pG * 0.93f, b = pB * 0.93f)
-                b.addBox(0f, 0.54f, 3.29f, 1.24f, 0.18f, 0.06f, 0.12f, 0.14f, 0.17f) // Lower intake
-                b.addBox(-0.88f, 0.56f, 3.28f, 0.24f, 0.12f, 0.05f, 0.98f, 0.95f, 0.78f) // Fog L
-                b.addBox(0.88f, 0.56f, 3.28f, 0.24f, 0.12f, 0.05f, 0.98f, 0.95f, 0.78f) // Fog R
+        // 2. Signature Bold Front Bumpers + Oversized Exposed Polished Fuel Tanks & Step Decks
+        when {
+            spec.hoodStyle == HoodStyle.CLASSIC_SQUARE -> {
+                // Yellow "ra 460" style: chunky wide body-colored dropped aero bumper + dark intake & fog recesses
+                val bZ = 3.04f
+                b.addTaperedBox(0f, 0.24f, bZ, 2.58f, 0.48f, 2.52f, 0.40f, 0.72f, topDz = -0.02f, r = pR * 0.97f, g = pG * 0.97f, b = pB * 0.97f)
+                b.addBox(0f, 0.50f, bZ + 0.24f, 1.12f, 0.24f, 0.06f, wellR, wellG, wellB) // Center grille slot
+                b.addBox(0f, 0.30f, bZ + 0.24f, 0.84f, 0.11f, 0.06f, 0.14f, 0.16f, 0.20f)
                 for (side in floatArrayOf(-1f, 1f)) {
-                    b.addBox(side * 1.08f, 0.72f, -0.45f, 0.14f, 0.62f, 2.52f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
-                    b.addBox(side * 1.16f, 0.62f, -0.45f, 0.03f, 0.10f, 2.42f, aR, aG, aB)
-                    b.addBox(side * 1.12f, 0.80f, 0.42f, 0.14f, 0.07f, 0.68f, cR, cG, cB) // Step tread
-                    b.addCylinderZ(side * 0.92f, 0.78f, -0.95f, 0.85f, 0.28f, 10, 0.78f, 0.82f, 0.88f, domedCaps = true)
+                    b.addBox(side * 0.92f, 0.50f, bZ + 0.24f, 0.42f, 0.16f, 0.06f, wellR, wellG, wellB)
+                    b.addBox(side * 0.92f, 0.50f, bZ + 0.26f, 0.24f, 0.10f, 0.04f, 1.0f, 0.95f, 0.72f)
+                    b.addBox(side * 1.18f, 0.40f, bZ + 0.22f, 0.12f, 0.12f, 0.06f, 1.0f, 0.64f, 0.08f) // Corner amber
                 }
             }
-            HoodStyle.CHISELED_MACKO, HoodStyle.MUSCLE_WESTERNO -> {
-                b.addBox(0f, 0.48f, 3.10f, 2.40f, 0.44f, 0.34f, 0.18f, 0.19f, 0.22f)
-                b.addBox(0f, 0.56f, 3.28f, 2.30f, 0.06f, 0.04f, cR, cG, cB)
-                b.addBox(0f, 1.00f, 3.20f, 1.62f, 0.58f, 0.10f, 0.24f, 0.26f, 0.30f) // Heavy guard
-                for (bx in floatArrayOf(-0.62f, -0.22f, 0.22f, 0.62f)) {
-                    b.addBox(bx, 0.98f, 3.24f, 0.08f, 0.58f, 0.08f, cR, cG, cB)
-                }
+            isLongNose || spec.hoodStyle == HoodStyle.RETRO_LONESTAR -> {
+                // Teal "Altiplano 540" & Copper Orange style: massive flat chrome Texas slab bumper
+                val bZ = if (isLongNose) 3.22f else 3.06f
+                b.addTaperedBox(0f, 0.26f, bZ, 2.58f, 0.42f, 2.60f, 0.36f, 0.68f, r = cR, g = cG, b = cB)
+                b.addBox(0f, 0.48f, bZ + 0.22f, 0.78f, 0.18f, 0.06f, wellR, wellG, wellB)
                 for (side in floatArrayOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 1.04f, 0.78f, -0.95f, 0.88f, 0.31f, 12, cR * 0.92f, cG * 0.92f, cB * 0.92f, domedCaps = true)
-                    b.addBox(side * 1.08f, 0.74f, 0.82f, 0.30f, 0.34f, 0.42f, 0.74f, 0.78f, 0.84f) // DEF / battery box
+                    b.addBox(side * 0.68f, 0.42f, bZ + 0.22f, 0.16f, 0.16f, 0.08f, wellR, wellG, wellB) // Tow cutout
+                    b.addBox(side * 1.04f, 0.48f, bZ + 0.22f, 0.28f, 0.13f, 0.05f, 1.0f, 0.74f, 0.14f) // Fog lamp
                 }
             }
-            HoodStyle.EURO_COE_SCANYO, HoodStyle.EURO_COE_FH16, HoodStyle.EURO_COE_ACTROS, HoodStyle.EURO_COE_MANO, HoodStyle.EURO_COE_DAFO -> {
-                val bumperZ = if (spec.hoodStyle == HoodStyle.EURO_COE_DAFO) 2.28f else 2.12f
-                b.addTaperedBox(0f, 0.34f, bumperZ, 2.46f, 0.48f, 2.42f, 0.38f, 0.70f, topDz = -0.03f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
-                b.addBox(0f, 0.64f, bumperZ + 0.23f, 1.62f, 0.28f, 0.08f, 0.12f, 0.14f, 0.17f)
-                b.addBox(0f, 0.46f, bumperZ + 0.25f, 1.38f, 0.05f, 0.05f, cR, cG, cB)
+            isAeroUs -> {
+                // White "cón 740" style: sculpted deep body-colored aero bumper with dark intakes & fog pods
+                val bZ = 3.08f
+                b.addTaperedBox(0f, 0.26f, bZ, 2.56f, 0.50f, 2.46f, 0.36f, 0.66f, topDz = -0.05f, r = pR * 0.96f, g = pG * 0.96f, b = pB * 0.96f)
+                b.addBox(0f, 0.46f, bZ + 0.25f, 1.32f, 0.22f, 0.06f, wellR, wellG, wellB)
+                b.addBox(0f, 0.54f, bZ + 0.26f, 1.24f, 0.05f, 0.04f, cR, cG, cB) // Thin chrome trim bar
                 for (side in floatArrayOf(-1f, 1f)) {
-                    b.addBox(side * 1.13f, 0.66f, -0.82f, 0.14f, 0.60f, 2.60f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
-                    b.addBox(side * 1.21f, 0.58f, -0.82f, 0.03f, 0.10f, 2.48f, aR, aG, aB)
-                    b.addBox(side * 1.21f, 0.78f, -0.82f, 0.02f, 0.05f, 0.18f, 1.0f, 0.66f, 0.08f)
-                    b.addBox(side * 1.18f, 0.62f, 1.94f, 0.16f, 0.06f, 0.46f, 0.80f, 0.84f, 0.90f) // Boarding step
-                    b.addBox(side * 1.18f, 0.86f, 1.94f, 0.16f, 0.06f, 0.46f, 0.80f, 0.84f, 0.90f)
-                    b.addCylinderZ(side * 0.96f, 0.72f, -1.0f, 0.4f, 0.28f, 10, 0.78f, 0.82f, 0.88f)
+                    b.addBox(side * 0.96f, 0.48f, bZ + 0.24f, 0.32f, 0.15f, 0.06f, wellR, wellG, wellB)
+                    b.addBox(side * 0.96f, 0.48f, bZ + 0.26f, 0.22f, 0.10f, 0.04f, 0.98f, 0.98f, 0.90f)
+                }
+            }
+            spec.hoodStyle == HoodStyle.CHISELED_MACKO -> {
+                // Bright Red "Himno Rept" style: aggressive deep body-colored dropped bumper with dark recesses
+                val bZ = 3.08f
+                b.addTaperedBox(0f, 0.24f, bZ, 2.60f, 0.48f, 2.52f, 0.40f, 0.70f, topDz = -0.02f, r = pR * 0.96f, g = pG * 0.96f, b = pB * 0.96f)
+                b.addBox(0f, 0.46f, bZ + 0.24f, 1.18f, 0.22f, 0.07f, wellR, wellG, wellB)
+                for (side in floatArrayOf(-1f, 1f)) {
+                    b.addBox(side * 0.94f, 0.46f, bZ + 0.24f, 0.38f, 0.18f, 0.06f, wellR, wellG, wellB)
+                    b.addBox(side * 0.94f, 0.46f, bZ + 0.26f, 0.22f, 0.11f, 0.04f, 1.0f, 0.94f, 0.78f)
+                }
+            }
+            spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO -> {
+                // Deep Royal Blue style: massive dark-gunmetal chrome heavy slab bumper
+                val bZ = 3.12f
+                b.addTaperedBox(0f, 0.24f, bZ, 2.60f, 0.46f, 2.58f, 0.38f, 0.70f, r = 0.22f, g = 0.25f, b = 0.30f)
+                b.addBox(0f, 0.56f, bZ + 0.24f, 2.48f, 0.07f, 0.04f, cR, cG, cB)
+                b.addBox(0f, 0.36f, bZ + 0.24f, 1.32f, 0.18f, 0.06f, wellR, wellG, wellB)
+                for (side in floatArrayOf(-1f, 1f)) {
+                    b.addBox(side * 0.98f, 0.42f, bZ + 0.24f, 0.28f, 0.12f, 0.04f, 1.0f, 0.96f, 0.80f)
                 }
             }
             else -> {
-                val bZ = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 3.24f else 3.08f
-                b.addTaperedBox(0f, 0.40f, bZ, 2.48f, 0.38f, 2.54f, 0.28f, 0.50f, topDz = -0.02f, r = cR, g = cG, b = cB)
-                b.addBox(-0.66f, 0.44f, bZ + 0.20f, 0.14f, 0.14f, 0.12f, 0.18f, 0.20f, 0.22f) // Tow hook L
-                b.addBox(0.66f, 0.44f, bZ + 0.20f, 0.14f, 0.14f, 0.12f, 0.18f, 0.20f, 0.22f) // Tow hook R
-                for (fx in floatArrayOf(-0.98f, -0.46f, 0.46f, 0.98f)) {
-                    b.addBox(fx, 0.50f, bZ + 0.20f, 0.14f, 0.09f, 0.04f, 1.0f, 0.68f, 0.12f) // Bumper LEDs
-                }
+                // Euro COE wrap-around bold sculpted bumper
+                val bZ = if (spec.hoodStyle == HoodStyle.EURO_COE_DAFO) 2.28f else 2.12f
+                b.addTaperedBox(0f, 0.28f, bZ, 2.54f, 0.50f, 2.48f, 0.40f, 0.76f, topDz = -0.03f, r = pR * 0.95f, g = pG * 0.95f, b = pB * 0.95f)
+                b.addBox(0f, 0.62f, bZ + 0.24f, 1.66f, 0.28f, 0.08f, wellR, wellG, wellB)
+                b.addBox(0f, 0.44f, bZ + 0.25f, 1.44f, 0.055f, 0.05f, cR, cG, cB)
                 for (side in floatArrayOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 1.06f, 0.80f, -0.96f, 0.98f, 0.32f, 14, cR * 0.94f, cG * 0.94f, cB * 0.94f, domedCaps = true)
-                    b.addCylinderY(side * 1.06f, 1.10f, 0.42f, 0.06f, 0.06f, 0.08f, 8, 0.72f, 0.75f, 0.80f) // Tank cap
-                    b.addBox(side * 1.08f, 0.76f, -1.24f, 0.34f, 0.42f, 0.44f, 0.84f, 0.87f, 0.92f) // Tool/DEF box
+                    b.addBox(side * 0.98f, 0.50f, bZ + 0.24f, 0.28f, 0.13f, 0.05f, 1.0f, 0.96f, 0.82f)
                 }
             }
         }
 
-        // 3. Cab Architecture (Euro Flat-Front COE vs American Hooded Conventional)
+        // Signature Oversized Polished Aluminum Fuel Tanks + Dual Black Straps + Full-Length Ribbed Chrome Steps
+        val tankFrontZ = if (isEuroCoe) 0.52f else 1.24f
+        val tankBackZ = if (isEuroCoe) -1.04f else -1.10f
+        for (side in floatArrayOf(-1f, 1f)) {
+            b.addCylinderZ(side * 1.00f, 0.78f, tankBackZ, tankFrontZ, 0.34f, 14, sR * 1.04f, sG * 1.04f, sB * 1.04f, domedCaps = true)
+            b.addCylinderY(side * 1.00f, 1.12f, (tankFrontZ + tankBackZ) * 0.5f + 0.30f, 0.06f, 0.06f, 0.08f, 8, cR, cG, cB)
+            // Crisp dark tank mounting straps (highly visible in screenshot!)
+            for (strapZ in floatArrayOf(tankFrontZ - 0.36f, tankBackZ + 0.36f)) {
+                b.addCylinderZ(side * 1.00f, 0.78f, strapZ - 0.055f, strapZ + 0.055f, 0.352f, 14, wellR, wellG, wellB)
+            }
+            // Wide polished chrome step-deck skirt bridging front fender toward rear axle
+            val stepMidZ = (tankFrontZ + tankBackZ) * 0.5f
+            val stepLen = (tankFrontZ - tankBackZ) + 0.28f
+            b.addBox(side * 1.19f, 0.62f, stepMidZ, 0.24f, 0.07f, stepLen, cR, cG, cB)
+            b.addBox(side * 1.21f, 0.90f, stepMidZ + 0.20f, 0.20f, 0.065f, stepLen * 0.68f, sR, sG, sB)
+            // Battery / step-box end caps
+            b.addBox(side * 1.12f, 0.74f, tankFrontZ + 0.14f, 0.34f, 0.44f, 0.36f, cR * 0.94f, cG * 0.94f, cB * 0.94f)
+            b.addBox(side * 1.26f, 0.74f, tankFrontZ + 0.14f, 0.08f, 0.06f, 0.28f, wellR, wellG, wellB)
+        }
+
+        // 3. Cab Architecture (Euro Flat-Front COE vs American Chunky Conventional)
         if (isEuroCoe) {
             val cabFrontZ = if (spec.hoodStyle == HoodStyle.EURO_COE_DAFO) 2.26f else 2.10f
-            val cabBackZ = -0.35f
+            val cabBackZ = -0.45f
             val cabLen = cabFrontZ - cabBackZ
             val cabCenterZ = (cabFrontZ + cabBackZ) * 0.5f
             val cabHeight = when (spec.hoodStyle) {
-                HoodStyle.EURO_COE_ACTROS, HoodStyle.EURO_COE_SCANYO -> 2.76f
-                HoodStyle.EURO_COE_DAFO -> 2.70f
-                else -> 2.62f
+                HoodStyle.EURO_COE_ACTROS, HoodStyle.EURO_COE_SCANYO -> 2.80f
+                HoodStyle.EURO_COE_DAFO -> 2.74f
+                else -> 2.66f
             }
             val topRoofY = 1.00f + cabHeight
-            b.addBox(0f, 1.21f, cabCenterZ, 2.44f, 0.42f, cabLen, pR * 0.94f, pG * 0.94f, pB * 0.94f)
+            b.addBox(0f, 1.24f, cabCenterZ, 2.48f, 0.48f, cabLen, pR * 0.95f, pG * 0.95f, pB * 0.95f)
             val noseStartZ = 1.18f
             val noseLen = (cabFrontZ - noseStartZ).coerceAtLeast(0.50f)
             val noseCenterZ = (cabFrontZ + noseStartZ) * 0.5f
-            b.addBox(0f, 1.54f, noseCenterZ, 2.44f, 1.08f, noseLen, pR, pG, pB)
-            b.addBox(0f, 1.00f + cabHeight * 0.5f, cabBackZ + 0.08f, 2.44f, cabHeight, 0.16f, pR, pG, pB)
+            b.addBox(0f, 1.56f, noseCenterZ, 2.48f, 1.10f, noseLen, pR, pG, pB)
+            b.addBox(0f, 1.00f + cabHeight * 0.5f, cabBackZ + 0.08f, 2.48f, cabHeight, 0.18f, pR, pG, pB)
             for (side in floatArrayOf(-1f, 1f)) {
-                b.addBox(side * 1.17f, 2.10f, -0.22f, 0.10f, 1.48f, 0.28f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
-                b.addTaperedBox(side * 1.14f, 2.08f, cabFrontZ - 0.04f, 0.16f, 0.16f, 0.14f, 0.14f, 1.08f, topDz = -0.10f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
-                b.addBox(side * 1.21f, 1.22f, 1.55f, 0.14f, 0.34f, 1.28f, 0.16f, 0.18f, 0.20f) // Front wheel arch
-                b.addBox(side * 1.19f, 2.24f, cabBackZ - 0.26f, 0.09f, 2.34f, 0.56f, pR * 0.92f, pG * 0.92f, pB * 0.92f) // Side extender
+                b.addBox(side * 1.18f, 2.10f, -0.26f, 0.12f, 1.52f, 0.34f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
+                b.addTaperedBox(side * 1.15f, 2.10f, cabFrontZ - 0.04f, 0.16f, 0.16f, 0.14f, 0.14f, 1.08f, topDz = -0.10f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
+                b.addBox(side * 1.22f, 1.22f, 1.55f, 0.18f, 0.38f, 1.32f, wellR, wellG, wellB)
+                b.addBox(side * 1.24f, 1.40f, 1.55f, 0.18f, 0.14f, 1.36f, pR, pG, pB)
+                b.addBox(side * 1.21f, 2.26f, cabBackZ - 0.24f, 0.10f, 2.38f, 0.54f, pR * 0.94f, pG * 0.94f, pB * 0.94f)
+                // Crisp horizontal signature stripe wrapping side
+                b.addBox(side * 1.255f, 1.72f, cabCenterZ + 0.15f, 0.03f, 0.22f, cabLen * 0.92f, aR, aG, aB)
+                b.addBox(side * 1.26f, 1.85f, cabCenterZ + 0.15f, 0.02f, 0.05f, cabLen * 0.92f, cR, cG, cB)
             }
             val euroDoorLen = (noseStartZ + 0.22f).coerceAtLeast(1.10f)
             val euroDoorMidZ = (noseStartZ - 0.22f) * 0.5f
-            b.addBox(-1.18f, 1.78f, euroDoorMidZ, 0.08f, 0.72f, euroDoorLen, pR, pG, pB)
-            b.addBox(-1.22f, 1.94f, 0.08f, 0.03f, 0.07f, 0.20f, cR, cG, cB)
-            b.addBox(-1.18f, 2.52f, noseStartZ - 0.04f, 0.07f, 0.76f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
-            b.addBox(-1.18f, 2.52f, -0.14f, 0.07f, 0.76f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
-            b.addBox(0f, 3.16f, cabCenterZ, 2.42f, 0.18f, cabLen * 0.96f, pR * 1.02f, pG * 1.02f, pB * 1.02f)
+            b.addBox(-1.20f, 1.78f, euroDoorMidZ, 0.08f, 0.74f, euroDoorLen, pR, pG, pB)
+            b.addBox(-1.25f, 1.94f, 0.08f, 0.03f, 0.07f, 0.22f, cR, cG, cB)
+            b.addBox(-1.20f, 2.52f, noseStartZ - 0.04f, 0.07f, 0.76f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            b.addBox(-1.20f, 2.52f, -0.14f, 0.07f, 0.76f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            if (includeHood) {
+                b.addBox(0f, 2.56f, cabFrontZ - 0.05f, 2.28f, 0.88f, 0.06f, glR, glG, glB)
+                b.addBox(-1.22f, 2.54f, euroDoorMidZ, 0.04f, 0.70f, euroDoorLen * 0.92f, glR, glG, glB)
+                b.addBox(1.22f, 2.54f, euroDoorMidZ, 0.04f, 0.70f, euroDoorLen * 0.92f, glR, glG, glB)
+            }
+            b.addBox(0f, 3.16f, cabCenterZ, 2.46f, 0.20f, cabLen * 0.97f, pR * 1.02f, pG * 1.02f, pB * 1.02f)
             if (topRoofY > 3.28f) {
-                b.addBox(0f, (3.24f + topRoofY) * 0.5f, cabCenterZ - 0.08f, 2.36f, topRoofY - 3.24f, cabLen * 0.90f, pR * 1.03f, pG * 1.03f, pB * 1.03f)
+                b.addBox(0f, (3.24f + topRoofY) * 0.5f, cabCenterZ - 0.08f, 2.40f, topRoofY - 3.24f, cabLen * 0.92f, pR * 1.03f, pG * 1.03f, pB * 1.03f)
             }
-            b.addTaperedBox(0f, topRoofY, cabCenterZ - 0.14f, 2.38f, cabLen * 0.88f, 2.02f, cabLen * 0.56f, 0.42f, topDz = -0.22f, r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f)
-            b.addBox(0f, 1.82f, noseCenterZ, 2.48f, 0.18f, noseLen * 0.96f, aR, aG, aB)
-            b.addTaperedBox(0f, 3.16f, cabFrontZ + 0.04f, 2.34f, 0.28f, 2.24f, 0.20f, 0.18f, topDz = -0.04f, r = 0.12f, g = 0.14f, b = 0.18f)
+            b.addTaperedBox(0f, topRoofY, cabCenterZ - 0.14f, 2.42f, cabLen * 0.88f, 2.04f, cabLen * 0.56f, 0.42f, topDz = -0.22f, r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f)
+            // Deep glossy overhanging sun visor
+            b.addTaperedBox(0f, 3.06f, cabFrontZ + 0.06f, 2.40f, 0.34f, 2.30f, 0.24f, 0.24f, topDz = -0.05f, r = visR, g = visG, b = visB)
             for (lx in floatArrayOf(-0.88f, -0.44f, 0f, 0.44f, 0.88f)) {
-                b.addBox(lx, topRoofY + 0.06f, cabFrontZ - 0.10f, 0.14f, 0.08f, 0.10f, 1.0f, 0.68f, 0.12f)
+                b.addBox(lx, topRoofY + 0.06f, cabFrontZ - 0.10f, 0.14f, 0.08f, 0.10f, 1.0f, 0.66f, 0.08f)
             }
-            // Roof light bar + twin air horns
-            b.addBox(0f, topRoofY + 0.02f, cabFrontZ - 0.20f, 1.72f, 0.07f, 0.07f, cR, cG, cB)
-            for (sx in floatArrayOf(-0.62f, -0.22f, 0.22f, 0.62f)) {
-                b.addCylinderZ(sx, topRoofY + 0.09f, cabFrontZ - 0.24f, cabFrontZ - 0.08f, 0.10f, 8, 1.0f, 0.95f, 0.72f)
-            }
-            // Signature Euro brand front grilles & projector LED headlights
             val gZ = cabFrontZ + 0.05f
-            b.addTaperedBox(0f, 0.92f, gZ, 1.84f, 0.12f, 1.96f, 0.10f, 1.08f, r = 0.12f, g = 0.14f, b = 0.18f)
-            when (spec.hoodStyle) {
-                HoodStyle.EURO_COE_SCANYO -> {
-                    for (sy in floatArrayOf(1.12f, 1.38f, 1.64f, 1.88f)) b.addBox(0f, sy, gZ + 0.06f, 1.62f, 0.08f, 0.04f, cR, cG, cB)
-                    b.addBox(0f, 1.96f, gZ + 0.07f, 0.68f, 0.06f, 0.04f, 0.96f, 0.20f, 0.14f)
-                }
-                HoodStyle.EURO_COE_FH16 -> {
-                    b.addBox(0f, 1.48f, gZ + 0.08f, 1.66f, 0.10f, 0.05f, cR, cG, cB)
-                    b.addBox(0f, 1.72f, gZ + 0.07f, 1.46f, 0.06f, 0.04f, 0.28f, 0.32f, 0.38f)
-                }
-                HoodStyle.EURO_COE_ACTROS -> {
-                    for (sy in floatArrayOf(1.16f, 1.46f, 1.76f)) b.addBox(0f, sy, gZ + 0.07f, 1.70f, 0.11f, 0.05f, cR, cG, cB)
-                    b.addCylinderZ(0f, 1.46f, gZ + 0.04f, gZ + 0.12f, 0.20f, 14, cR, cG, cB)
-                }
-                HoodStyle.EURO_COE_MANO -> {
-                    b.addBox(0f, 1.92f, gZ + 0.07f, 1.88f, 0.09f, 0.05f, cR, cG, cB)
-                    b.addBox(0f, 1.24f, gZ + 0.06f, 1.62f, 0.06f, 0.04f, 0.88f, 0.22f, 0.16f)
-                }
-                else -> {
-                    for (sy in floatArrayOf(1.08f, 1.32f, 1.56f, 1.80f)) b.addBox(0f, sy, gZ + 0.06f, 1.66f, 0.09f, 0.05f, cR, cG, cB)
-                }
+            b.addTaperedBox(0f, 0.92f, gZ, 1.92f, 0.14f, 2.02f, 0.12f, 1.10f, r = wellR, g = wellG, b = wellB)
+            for (sy in floatArrayOf(1.12f, 1.38f, 1.64f, 1.90f)) {
+                b.addBox(0f, sy, gZ + 0.07f, 1.72f, 0.09f, 0.05f, cR, cG, cB)
             }
-            for (sx in floatArrayOf(-0.98f, 0.98f)) {
-                b.addBox(sx, 0.86f, gZ, 0.40f, 0.22f, 0.08f, 0.18f, 0.20f, 0.24f)
-                b.addBox(sx, 0.86f, gZ + 0.04f, 0.34f, 0.15f, 0.03f, 0.96f, 0.99f, 1.0f)
+            for (sx in floatArrayOf(-1.00f, 1.00f)) {
+                b.addBox(sx, 0.86f, gZ, 0.44f, 0.24f, 0.08f, wellR, wellG, wellB)
+                b.addBox(sx, 0.86f, gZ + 0.04f, 0.36f, 0.16f, 0.03f, 0.98f, 0.99f, 1.0f)
+            }
+            // Twin rear chrome stacks for cohesive Ruta Brava flair
+            for (sx in floatArrayOf(-1.22f, 1.22f)) {
+                b.addCylinderY(sx, 0.96f, cabBackZ - 0.10f, 0.11f, 0.11f, 2.86f, 10, cR, cG, cB)
             }
         } else {
-            // American Conventional Hooded Tractor
+            // === AMERICAN CHUNKY CONVENTIONAL TRACTOR ("RUTA BRAVA" DESIGN) ===
+            val hoodLen = when {
+                isLongNose -> 2.04f
+                isAeroUs -> 1.92f
+                else -> 1.82f
+            }
+            val hoodFrontZ = when {
+                isLongNose -> 3.16f
+                isAeroUs -> 3.04f
+                else -> 2.98f
+            }
+            val hoodMidZ = hoodFrontZ - hoodLen * 0.5f
+            val hoodW = when {
+                isAeroUs || isMuscle -> 1.86f
+                else -> 1.54f
+            }
+
+            // Solid Hood & Upright Tall Vertical-Bar Chrome Radiator Grille (when includeHood = true in showroom)
             if (includeHood) {
-                when (spec.hoodStyle) {
-                    HoodStyle.LONG_NOSE_389 -> {
-                        b.addTaperedBox(0f, 1.14f, 2.12f, 1.44f, 2.06f, 1.20f, 2.00f, 0.96f, topDz = -0.03f, r = pR, g = pG, b = pB)
-                        b.addBox(0f, 2.10f, 2.12f, 0.22f, 0.06f, 1.94f, cR, cG, cB)
-                        b.addBox(0f, 1.56f, 2.12f, 1.42f, 0.14f, 1.88f, aR, aG, aB)
-                        b.addTaperedBox(0f, 1.12f, 3.18f, 1.32f, 0.14f, 1.20f, 0.12f, 1.08f, r = cR, g = cG, b = cB)
-                        for (gx in floatArrayOf(-0.40f, -0.20f, 0f, 0.20f, 0.40f)) b.addBox(gx, 1.66f, 3.24f, 0.045f, 0.92f, 0.04f, cR, cG, cB)
-                    }
-                    HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> {
-                        b.addTaperedBox(0f, 1.06f, 2.04f, 2.14f, 1.96f, 1.78f, 1.56f, 0.90f, topDz = -0.26f, r = pR, g = pG, b = pB)
-                        b.addTaperedBox(0f, 1.10f, 2.98f, 1.44f, 0.14f, 1.26f, 0.10f, 0.56f, topDz = -0.09f, r = cR, g = cG, b = cB)
-                        for (sy in floatArrayOf(1.22f, 1.38f, 1.54f)) b.addBox(0f, sy, 3.04f, 1.20f, 0.05f, 0.04f, 0.16f, 0.18f, 0.22f)
-                    }
-                    HoodStyle.MUSCLE_WESTERNO, HoodStyle.CHISELED_MACKO -> {
-                        b.addTaperedBox(0f, 1.08f, 2.02f, 2.06f, 1.90f, 1.70f, 1.72f, 0.90f, topDz = -0.10f, r = pR, g = pG, b = pB)
-                        b.addBox(0f, 1.08f, 2.36f, 2.14f, 0.24f, 1.16f, 0.14f, 0.16f, 0.19f)
-                        b.addTaperedBox(0f, 1.10f, 2.96f, 1.56f, 0.14f, 1.42f, 0.12f, 0.82f, topDz = -0.04f, r = cR, g = cG, b = cB)
-                        for (sy in floatArrayOf(1.26f, 1.48f, 1.70f)) b.addBox(0f, sy, 3.02f, 1.32f, 0.07f, 0.04f, 0.18f, 0.20f, 0.24f)
-                    }
-                    else -> {
-                        b.addTaperedBox(0f, 1.12f, 1.96f, 1.48f, 1.74f, 1.24f, 1.66f, 0.90f, topDz = -0.04f, r = pR, g = pG, b = pB)
-                        b.addTaperedBox(0f, 2.02f, 1.92f, 1.24f, 1.64f, 0.84f, 1.54f, 0.12f, topDz = -0.03f, r = pR * 1.03f, g = pG * 1.03f, b = pB * 1.03f)
-                        b.addBox(0f, 1.52f, 1.96f, 1.42f, 0.12f, 1.62f, aR, aG, aB)
-                        b.addTaperedBox(0f, 1.10f, 2.87f, 1.30f, 0.14f, 1.16f, 0.12f, 1.04f, r = cR, g = cG, b = cB)
-                        for (gx in floatArrayOf(-0.38f, -0.19f, 0f, 0.19f, 0.38f)) b.addBox(gx, 1.62f, 2.94f, 0.045f, 0.88f, 0.04f, cR, cG, cB)
-                    }
+                val hoodSlope = if (isAeroUs) -0.22f else -0.04f
+                b.addTaperedBox(
+                    0f, 1.12f, hoodMidZ,
+                    hoodW, hoodLen,
+                    hoodW * 0.90f, hoodLen * 0.97f,
+                    0.96f + hoodSlope * 0.35f, topDz = hoodSlope * 0.5f,
+                    r = pR, g = pG, b = pB
+                )
+                // Raised sculpted top crown
+                b.addTaperedBox(
+                    0f, 2.04f + hoodSlope * 0.35f, hoodMidZ - 0.02f,
+                    hoodW * 0.86f, hoodLen * 0.94f,
+                    hoodW * 0.58f, hoodLen * 0.88f,
+                    0.13f, topDz = hoodSlope * 0.25f,
+                    r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f
+                )
+                // Center bright chrome hood spear molding
+                b.addBox(0f, 2.18f + hoodSlope * 0.35f, hoodMidZ, 0.08f, 0.035f, hoodLen * 0.92f, cR, cG, cB)
+
+                // Unbroken horizontal graphic racing stripe running down BOTH sides of the hood!
+                for (side in floatArrayOf(-1f, 1f)) {
+                    val sx = side * (hoodW * 0.485f)
+                    b.addBox(sx, 1.72f + hoodSlope * 0.2f, hoodMidZ, 0.05f, 0.22f, hoodLen * 0.94f, aR, aG, aB)
+                    b.addBox(sx + side * 0.006f, 1.85f + hoodSlope * 0.2f, hoodMidZ, 0.04f, 0.05f, hoodLen * 0.94f, cR, cG, cB)
+                    b.addBox(sx + side * 0.006f, 1.59f + hoodSlope * 0.2f, hoodMidZ, 0.04f, 0.04f, hoodLen * 0.94f, wellR, wellG, wellB)
                 }
+
+                // Iconic tall vertical-bar chrome radiator grille + thick beveled surround!
+                val gH = if (isAeroUs) 0.90f else 1.12f
+                val gW = if (isAeroUs) 1.50f else 1.38f
+                val gZ = hoodFrontZ + 0.06f
+                b.addTaperedBox(0f, 1.04f, gZ, gW + 0.10f, 0.16f, gW * 0.94f + 0.08f, 0.14f, gH, topDz = hoodSlope * 0.25f, r = cR, g = cG, b = cB)
+                b.addTaperedBox(0f, 1.10f, gZ + 0.03f, gW - 0.08f, 0.12f, gW * 0.90f - 0.06f, 0.10f, gH - 0.14f, topDz = hoodSlope * 0.25f, r = wellR, g = wellG, b = wellB)
+                val barCount = if (isClassic) 9 else 7
+                for (i in 0 until barCount) {
+                    val fx = -1f + 2f * (i.toFloat() / (barCount - 1f))
+                    b.addBox(fx * gW * 0.36f, 1.08f + gH * 0.48f, gZ + 0.085f, 0.048f, gH - 0.18f, 0.04f, cR, cG, cB)
+                }
+                b.addBox(0f, 1.08f + gH * 0.92f, gZ + 0.08f, 0.28f, 0.11f, 0.05f, aR, aG, aB) // Brand badge crest
             }
-            // Sculpted front wheel fenders & projector headlight pods + twin chrome air cleaners on classic hoods
-            val isClassic = spec.hoodStyle == HoodStyle.CLASSIC_SQUARE || spec.hoodStyle == HoodStyle.LONG_NOSE_389 || spec.hoodStyle == HoodStyle.RETRO_LONESTAR
-            val fCenterZ = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 2.38f else 2.24f
+
+            // Bold Wide Body-Colored Flared Front Fenders with Deep Dark Wheel-Well Arch Shadows!
+            val fCenterZ = 2.25f
             for (side in floatArrayOf(-1f, 1f)) {
-                if (isClassic) {
-                    b.addTaperedBox(side * 0.96f, 1.20f, fCenterZ, 0.54f, 0.94f, 0.50f, 0.66f, 0.25f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
-                    b.addTaperedBox(side * 0.96f, 0.86f, fCenterZ + 0.48f, 0.54f, 0.34f, 0.52f, 0.38f, 0.36f, topDz = -0.10f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
-                    b.addTaperedBox(side * 0.96f, 0.86f, fCenterZ - 0.50f, 0.54f, 0.34f, 0.52f, 0.38f, 0.36f, topDz = 0.10f, r = pR * 0.90f, g = pG * 0.90f, b = pB * 0.90f)
-                    // Chrome dual headlight pod
-                    b.addBox(side * 0.96f, 1.24f, fCenterZ + 0.64f, 0.38f, 0.22f, 0.20f, cR, cG, cB)
-                    b.addBox(side * 0.96f, 1.24f, fCenterZ + 0.74f, 0.32f, 0.15f, 0.04f, 1.0f, 0.96f, 0.74f)
-                    // Dual stainless Vortox air cleaner cans beside cowl
-                    b.addCylinderY(side * 0.90f, 1.38f, 1.12f, 0.20f, 0.20f, 0.76f, 12, cR, cG, cB)
-                    b.addCylinderY(side * 0.90f, 2.14f, 1.12f, 0.21f, 0.19f, 0.08f, 12, 0.78f, 0.82f, 0.86f)
+                val fx = side * 0.99f
+                // Deep dark arch cavity framing the front steer wheel
+                b.addBox(side * 0.95f, 0.88f, fCenterZ, 0.50f, 0.64f, 1.18f, wellR, wellG, wellB)
+                // Chunky painted fender crown hugging wheel tightly
+                b.addTaperedBox(fx, 1.16f, fCenterZ, 0.62f, 1.18f, 0.58f, 0.88f, 0.26f, r = pR * 0.97f, g = pG * 0.97f, b = pB * 0.97f)
+                // Forward & rear rounded fender aprons dropping cleanly down to bumper & step deck
+                b.addTaperedBox(fx, 0.66f, fCenterZ + 0.58f, 0.62f, 0.34f, 0.58f, 0.40f, 0.54f, topDz = -0.10f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
+                b.addTaperedBox(fx, 0.68f, fCenterZ - 0.58f, 0.62f, 0.34f, 0.58f, 0.40f, 0.52f, topDz = 0.10f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
+
+                // Bold Headlight Pods (matching classic square/dual pods vs aero swept headlights in screenshot)
+                if (isAeroUs) {
+                    b.addBox(side * 0.99f, 1.16f, 2.94f, 0.44f, 0.22f, 0.18f, wellR, wellG, wellB)
+                    b.addBox(side * 0.99f, 1.16f, 3.03f, 0.36f, 0.15f, 0.04f, 0.98f, 0.99f, 1.0f)
+                    b.addBox(side * 1.19f, 1.16f, 2.97f, 0.08f, 0.15f, 0.08f, 1.0f, 0.62f, 0.08f) // Amber turn lamp
                 } else {
-                    b.addBox(side * 0.90f, 1.16f, 2.95f, 0.38f, 0.18f, 0.12f, 0.18f, 0.20f, 0.24f)
-                    b.addBox(side * 0.90f, 1.16f, 3.01f, 0.32f, 0.12f, 0.04f, 0.96f, 0.99f, 1.0f)
-                }
-                // Rear drive quarter fenders + side boarding steps
-                b.addTaperedBox(side * 1.08f, 1.08f, -1.36f, 0.50f, 0.56f, 0.46f, 0.36f, 0.14f, r = cR * 0.94f, g = cG * 0.94f, b = cB * 0.94f)
-                b.addBox(side * 1.16f, 1.02f, 0.48f, 0.14f, 0.07f, 1.22f, cR, cG, cB)
-                b.addBox(side * 1.14f, 0.72f, 0.48f, 0.12f, 0.06f, 0.94f, 0.80f, 0.84f, 0.89f)
-                b.addCylinderZ(side * 1.06f, 0.80f, -0.58f, -0.50f, 0.33f, 12, 0.14f, 0.15f, 0.18f)
-                b.addCylinderZ(side * 1.06f, 0.80f, -1.10f, -1.02f, 0.33f, 12, 0.14f, 0.15f, 0.18f)
-            }
-
-            // Hollow Day Cab (open greenhouse & driver door aperture matching cabInteriorMesh & cabDoorMesh!)
-            b.addBox(0f, 1.29f, 0.48f, 2.28f, 0.24f, 1.38f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
-            b.addBox(0f, 1.65f, 1.14f, 2.24f, 0.94f, 0.12f, pR, pG, pB)
-            for (side in floatArrayOf(-1f, 1f)) {
-                b.addTaperedBox(side * 1.07f, 2.12f, 1.12f, 0.12f, 0.12f, 0.11f, 0.11f, 0.80f, topDz = -0.09f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
-                b.addBox(side * 1.09f, 2.16f, -0.22f, 0.14f, 1.56f, 0.16f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
-            }
-            // Right passenger door panel + chrome handle + window pillars
-            b.addBox(-1.14f, 1.79f, 0.46f, 0.06f, 0.74f, 1.34f, pR, pG, pB)
-            b.addBox(-1.18f, 1.94f, 0.08f, 0.03f, 0.07f, 0.20f, cR, cG, cB)
-            b.addBox(-1.14f, 2.50f, 1.06f, 0.06f, 0.72f, 0.08f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
-            b.addBox(-1.14f, 2.50f, -0.16f, 0.06f, 0.72f, 0.08f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
-            // Roof cap, chrome windshield center mullion, sun visor, amber clearance lamps & twin air horns
-            b.addTaperedBox(0f, 2.94f, 0.40f, 2.24f, 1.34f, 1.94f, 1.04f, 0.17f, topDz = -0.08f, r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f)
-            if (isClassic) b.addTaperedBox(0f, 2.12f, 1.13f, 0.05f, 0.07f, 0.05f, 0.06f, 0.80f, topDz = -0.09f, r = cR, g = cG, b = cB)
-            b.addTaperedBox(0f, 2.78f, 1.15f, 2.20f, 0.26f, 2.12f, 0.18f, 0.15f, topDz = -0.04f, r = cR * 0.94f, g = cG * 0.94f, b = cB * 0.94f)
-            for (lx in floatArrayOf(-0.74f, -0.37f, 0f, 0.37f, 0.74f)) b.addBox(lx, 2.97f, 1.02f, 0.11f, 0.07f, 0.10f, 1.0f, 0.66f, 0.08f)
-            for (side in floatArrayOf(-1f, 1f)) {
-                b.addCylinderZ(side * 0.72f, 3.06f, 0.34f, 1.08f, 0.068f, 10, cR, cG, cB, domedCaps = true)
-                b.addCylinderZ(side * 0.72f, 3.06f, 1.04f, 1.18f, 0.11f, 10, cR, cG, cB)
-            }
-
-            // Sculpted Sleeper Cab with side baggage doors, tinted bunk windows & fairing extenders
-            val sleeperH = when (spec.hoodStyle) {
-                HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> 2.20f
-                HoodStyle.LONG_NOSE_389 -> 1.96f
-                HoodStyle.CHISELED_MACKO -> 1.74f
-                else -> 1.88f
-            }
-            val sleeperLen = if (spec.hoodStyle == HoodStyle.CHISELED_MACKO) 1.56f else 1.84f
-            b.addTaperedBox(0f, 1.08f, -1.04f, 2.36f, sleeperLen, 2.24f, sleeperLen * 0.95f, sleeperH, r = pR, g = pG, b = pB)
-            b.addTaperedBox(0f, 1.08f + sleeperH, -1.04f, 2.24f, sleeperLen * 0.95f, 1.86f, sleeperLen * 0.80f, 0.26f, r = pR * 1.06f, g = pG * 1.06f, b = pB * 1.06f)
-            b.addBox(0f, 1.72f, -1.04f, 2.38f, 0.20f, sleeperLen - 0.04f, aR, aG, aB)
-            for (side in floatArrayOf(-1f, 1f)) {
-                b.addBox(side * 1.18f, 2.18f, -1.08f, 0.05f, 0.42f, 0.68f, 0.13f, 0.20f, 0.28f) // Bunk window
-                b.addBox(side * 1.19f, 1.38f, -1.08f, 0.04f, 0.56f, 0.72f, pR * 0.88f, pG * 0.88f, pB * 0.88f) // Baggage hatch
-                b.addBox(side * 1.21f, 1.44f, -0.84f, 0.03f, 0.08f, 0.12f, cR, cG, cB) // Hatch latch
-                if (spec.hoodStyle == HoodStyle.AERO_SLOPED || spec.hoodStyle == HoodStyle.LONG_NOSE_389 || spec.hoodStyle == HoodStyle.AERO_VOLVOX_US) {
-                    b.addBox(side * 1.18f, 2.20f, -1.96f, 0.08f, 2.18f, 0.44f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+                    // Dark/chrome rectangular dual-headlight bezel perched firmly on front fender
+                    val podZ = fCenterZ + 0.68f
+                    val bezelR = if (spec.hoodStyle == HoodStyle.CHISELED_MACKO || spec.hoodStyle == HoodStyle.CLASSIC_SQUARE) wellR else cR
+                    val bezelG = if (spec.hoodStyle == HoodStyle.CHISELED_MACKO || spec.hoodStyle == HoodStyle.CLASSIC_SQUARE) wellG else cG
+                    val bezelB = if (spec.hoodStyle == HoodStyle.CHISELED_MACKO || spec.hoodStyle == HoodStyle.CLASSIC_SQUARE) wellB else cB
+                    b.addBox(side * 0.99f, 1.24f, podZ, 0.46f, 0.24f, 0.22f, bezelR, bezelG, bezelB)
+                    b.addBox(side * 0.91f, 1.24f, podZ + 0.11f, 0.16f, 0.14f, 0.04f, 1.0f, 0.98f, 0.86f) // Low/Hi inner
+                    b.addBox(side * 1.09f, 1.24f, podZ + 0.11f, 0.14f, 0.14f, 0.04f, 1.0f, 0.95f, 0.78f) // Outer
+                    b.addBox(side * 1.21f, 1.24f, podZ + 0.04f, 0.07f, 0.14f, 0.10f, 1.0f, 0.62f, 0.08f) // Amber marker
+                    // Stainless Vortox air cleaner cans flanking cowl on classic rigs
+                    if (isClassic) {
+                        b.addCylinderY(side * 0.94f, 1.38f, 1.14f, 0.20f, 0.20f, 0.78f, 12, cR, cG, cB)
+                        b.addCylinderY(side * 0.94f, 2.16f, 1.14f, 0.21f, 0.19f, 0.08f, 12, sR, sG, sB)
+                    }
                 }
             }
-            b.addBox(0f, 2.72f, -1.98f, 0.48f, 0.13f, 0.08f, 1.0f, 0.96f, 0.84f) // Rear cab work light
 
-            // Twin tall chrome exhaust stacks with perforated heat shields & miter tips
-            val stackH = if (spec.hoodStyle == HoodStyle.LONG_NOSE_389) 3.04f else 2.74f
-            for (sx in floatArrayOf(-1.22f, 1.22f)) {
-                if (spec.hoodStyle != HoodStyle.AERO_SLOPED && spec.hoodStyle != HoodStyle.AERO_VOLVOX_US) {
-                    b.addCylinderY(sx, 0.92f, -0.20f, 0.128f, 0.128f, stackH, 12, cR, cG, cB)
-                    b.addCylinderY(sx, 1.18f, -0.20f, 0.155f, 0.155f, 1.48f, 12, 0.78f, 0.82f, 0.87f)
-                    b.addTaperedBox(sx, 0.92f + stackH, -0.28f, 0.22f, 0.22f, 0.18f, 0.22f, 0.30f, topDz = -0.14f, r = cR, g = cG, b = cB)
-                } else {
-                    b.addCylinderY(sx * 0.84f, 1.02f, -1.94f, 0.095f, 0.095f, 2.08f, 8, cR * 0.94f, cG * 0.94f, cB * 0.94f)
+            // Cab Structure (clean chunky proportions with continuous stripe & dark overhanging sun visor)
+            b.addBox(0f, 1.29f, 0.48f, 2.32f, 0.28f, 1.40f, pR * 0.94f, pG * 0.94f, pB * 0.94f)
+            b.addBox(0f, 1.66f, 1.15f, 2.28f, 0.98f, 0.14f, pR, pG, pB)
+            b.addBox(0f, 1.72f, 1.22f, 2.30f, 0.22f, 0.04f, aR, aG, aB) // Cowl front accent tie
+            for (side in floatArrayOf(-1f, 1f)) {
+                b.addTaperedBox(side * 1.08f, 2.12f, 1.12f, 0.13f, 0.13f, 0.12f, 0.12f, 0.82f, topDz = -0.09f, r = pR * 0.95f, g = pG * 0.95f, b = pB * 0.95f)
+                b.addBox(side * 1.11f, 2.16f, -0.22f, 0.15f, 1.62f, 0.18f, pR * 0.96f, pG * 0.96f, pB * 0.96f)
+            }
+            // Right passenger door panel with continuous horizontal accent stripe
+            b.addBox(-1.16f, 1.79f, 0.46f, 0.08f, 0.78f, 1.36f, pR, pG, pB)
+            b.addBox(-1.205f, 1.72f, 0.46f, 0.03f, 0.22f, 1.36f, aR, aG, aB)
+            b.addBox(-1.21f, 1.85f, 0.46f, 0.025f, 0.05f, 1.36f, cR, cG, cB)
+            b.addBox(-1.21f, 1.94f, 0.08f, 0.03f, 0.07f, 0.20f, cR, cG, cB)
+            b.addBox(-1.16f, 2.50f, 1.06f, 0.07f, 0.74f, 0.09f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+            b.addBox(-1.16f, 2.50f, -0.16f, 0.07f, 0.74f, 0.09f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+
+            // When rendering showroom preview (includeHood = true), add glossy deep-tinted cab glass matching screenshot!
+            if (includeHood) {
+                // Dark glossy windshield + left & right side cab windows
+                b.addTaperedBox(0f, 2.13f, 1.08f, 2.08f, 0.08f, 2.04f, 0.06f, 0.76f, topDz = -0.09f, r = glR, g = glG, b = glB)
+                b.addBox(-1.17f, 2.50f, 0.46f, 0.04f, 0.66f, 1.18f, glR, glG, glB)
+                b.addBox(1.16f, 1.79f, 0.46f, 0.08f, 0.78f, 1.36f, pR, pG, pB)
+                b.addBox(1.205f, 1.72f, 0.46f, 0.03f, 0.22f, 1.36f, aR, aG, aB)
+                b.addBox(1.21f, 1.85f, 0.46f, 0.025f, 0.05f, 1.36f, cR, cG, cB)
+                b.addBox(1.21f, 1.94f, 0.08f, 0.03f, 0.07f, 0.20f, cR, cG, cB)
+                b.addBox(1.17f, 2.50f, 0.46f, 0.04f, 0.66f, 1.18f, glR, glG, glB)
+                b.addBox(1.16f, 2.50f, 1.06f, 0.07f, 0.74f, 0.09f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+                b.addBox(1.16f, 2.50f, -0.16f, 0.07f, 0.74f, 0.09f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+                // Exterior chrome mirrors directly attached in showroom preview
+                for (side in floatArrayOf(-1f, 1f)) {
+                    b.addBox(side * 1.30f, 2.66f, 1.00f, 0.34f, 0.04f, 0.04f, cR, cG, cB)
+                    b.addBox(side * 1.30f, 2.06f, 1.00f, 0.34f, 0.04f, 0.04f, cR, cG, cB)
+                    b.addCylinderY(side * 1.46f, 1.84f, 1.00f, 0.024f, 0.024f, 0.88f, 8, cR, cG, cB)
+                    b.addBox(side * 1.42f, 2.38f, 1.04f, 0.24f, 0.50f, 0.07f, cR, cG, cB)
+                    b.addBox(side * 1.42f, 1.96f, 1.04f, 0.20f, 0.18f, 0.07f, cR, cG, cB)
                 }
+            }
+
+            // Sculpted roof cap, bold overhanging dark glossy sun visor, amber clearance lamps & twin air horns
+            b.addTaperedBox(0f, 2.94f, 0.40f, 2.28f, 1.38f, 1.98f, 1.08f, 0.18f, topDz = -0.08f, r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f)
+            if (isClassic) {
+                b.addTaperedBox(0f, 2.12f, 1.14f, 0.055f, 0.07f, 0.05f, 0.06f, 0.82f, topDz = -0.09f, r = cR, g = cG, b = cB)
+            }
+            // Bold deep sun visor (black on yellow/red/white/blue; gleaming chrome option on long-nose)
+            val useChromeVisor = isLongNose
+            val vR = if (useChromeVisor) cR else visR
+            val vG = if (useChromeVisor) cG else visG
+            val vB = if (useChromeVisor) cB else visB
+            b.addTaperedBox(0f, 2.74f, 1.16f, 2.28f, 0.30f, 2.18f, 0.22f, 0.24f, topDz = -0.05f, r = vR, g = vG, b = vB)
+            for (lx in floatArrayOf(-0.74f, -0.37f, 0f, 0.37f, 0.74f)) {
+                b.addBox(lx, 2.98f, 1.04f, 0.12f, 0.08f, 0.11f, 1.0f, 0.66f, 0.08f)
+            }
+            for (side in floatArrayOf(-1f, 1f)) {
+                b.addCylinderZ(side * 0.72f, 3.08f, 0.34f, 1.10f, 0.07f, 10, cR, cG, cB, domedCaps = true)
+                b.addCylinderZ(side * 0.72f, 3.08f, 1.06f, 1.20f, 0.115f, 10, cR, cG, cB)
+            }
+
+            // Chunky Seamless Sleeper Cab (tall high-roof aero/blue vs classic flat-top green/orange/red)
+            val sleeperH = when {
+                isAeroUs || spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO -> 2.42f
+                isLongNose -> 2.10f
+                spec.hoodStyle == HoodStyle.CLASSIC_SQUARE -> 2.02f
+                else -> 1.94f
+            }
+            val sleeperLen = when {
+                isAeroUs -> 2.04f
+                spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO -> 1.98f
+                else -> 1.84f
+            }
+            val slMidZ = -0.22f - sleeperLen * 0.5f
+            b.addTaperedBox(0f, 1.06f, slMidZ, 2.38f, sleeperLen, 2.28f, sleeperLen * 0.96f, sleeperH, r = pR, g = pG, b = pB)
+            b.addTaperedBox(0f, 1.06f + sleeperH, slMidZ, 2.28f, sleeperLen * 0.96f, 1.94f, sleeperLen * 0.84f, 0.28f, r = pR * 1.05f, g = pG * 1.05f, b = pB * 1.05f)
+            // Seamless aero roof fairing cap bridging day cab roof to tall sleeper on aero/high-roof rigs
+            if (isAeroUs || spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO) {
+                b.addTaperedBox(0f, 3.06f, 0.34f, 2.26f, 1.24f, 2.10f, 0.68f, 0.48f, topDz = -0.26f, r = pR * 1.05f, g = pG * 1.05f, b = pB * 1.05f)
+            }
+            // Unbroken horizontal signature stripe wrapping cleanly around sleeper!
+            b.addBox(0f, 1.72f, slMidZ, 2.405f, 0.22f, sleeperLen - 0.02f, aR, aG, aB)
+            b.addBox(0f, 1.85f, slMidZ, 2.41f, 0.05f, sleeperLen - 0.02f, cR, cG, cB)
+            b.addBox(0f, 1.59f, slMidZ, 2.41f, 0.04f, sleeperLen - 0.02f, wellR, wellG, wellB)
+            for (side in floatArrayOf(-1f, 1f)) {
+                // Dark glossy bunk windows (upper + lower on high-roof sleepers)
+                b.addBox(side * 1.19f, 2.24f, slMidZ, 0.06f, 0.50f, 0.78f, glR, glG, glB)
+                if (isAeroUs || spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO) {
+                    b.addBox(side * 1.14f, 3.12f, slMidZ, 0.06f, 0.32f, 0.72f, glR, glG, glB)
+                }
+                // Lower baggage hatch + chrome handle
+                b.addBox(side * 1.20f, 1.38f, slMidZ, 0.04f, 0.52f, 0.74f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+                b.addBox(side * 1.22f, 1.44f, slMidZ + 0.24f, 0.03f, 0.08f, 0.14f, cR, cG, cB)
+                // Side sleeper fairing extenders
+                b.addBox(side * 1.19f, 1.06f + sleeperH * 0.5f, slMidZ - sleeperLen * 0.52f, 0.09f, sleeperH * 0.94f, 0.36f, pR * 0.93f, pG * 0.93f, pB * 0.93f)
+            }
+            b.addBox(0f, 2.74f, slMidZ - sleeperLen * 0.52f, 0.50f, 0.13f, 0.08f, 1.0f, 0.96f, 0.84f) // Rear cab work light
+
+            // Tall Twin Gleaming Chrome Vertical Exhaust Stacks (unmistakable silhouette from screenshot!)
+            val stackH = if (isLongNose) 3.16f else if (isAeroUs) 3.10f else 2.94f
+            for (sx in floatArrayOf(-1.26f, 1.26f)) {
+                val stZ = -0.22f
+                b.addCylinderY(sx, 0.88f, stZ, 0.138f, 0.138f, stackH, 12, cR, cG, cB)
+                b.addCylinderY(sx, 1.16f, stZ, 0.165f, 0.165f, 1.56f, 12, sR * 1.04f, sG * 1.04f, sB * 1.04f) // Heat shield
+                b.addTaperedBox(sx, 0.88f + stackH, stZ - 0.06f, 0.24f, 0.24f, 0.19f, 0.24f, 0.32f, topDz = -0.15f, r = cR, g = cG, b = cB)
             }
         }
 
@@ -722,93 +841,59 @@ object LowPolyMeshBuilder {
         } else {
             // Full conventional tilt-hood cover lifting forward from grille hinge (0, 1.08, 2.94)
             val isAero = spec.hoodStyle == HoodStyle.AERO_SLOPED || spec.hoodStyle == HoodStyle.AERO_VOLVOX_US
-            val isClassicLong = spec.hoodStyle == HoodStyle.LONG_NOSE_389 || spec.hoodStyle == HoodStyle.CLASSIC_SQUARE
-            val hoodLen = when (spec.hoodStyle) {
-                HoodStyle.LONG_NOSE_389 -> 1.98f
-                HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> 1.88f
-                else -> 1.74f
+            val isLongNose = spec.hoodStyle == HoodStyle.LONG_NOSE_389
+            val isClassic = spec.hoodStyle == HoodStyle.CLASSIC_SQUARE || isLongNose || spec.hoodStyle == HoodStyle.RETRO_LONESTAR
+            val isMuscle = spec.hoodStyle == HoodStyle.CHISELED_MACKO || spec.hoodStyle == HoodStyle.MUSCLE_WESTERNO
+            val hoodLen = when {
+                isLongNose -> 2.04f
+                isAero -> 1.92f
+                else -> 1.82f
             }
-            val hoodW = when (spec.hoodStyle) {
-                HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US, HoodStyle.MUSCLE_WESTERNO -> 1.86f
-                else -> 1.44f
+            val hoodW = when {
+                isAero || isMuscle -> 1.86f
+                else -> 1.54f
             }
             val midZ = -hoodLen * 0.5f
-            val frontSlopeY = if (isAero) -0.14f else 0.0f
-            // Sculpted top hood shell + raised center power dome
+            val frontSlopeY = if (isAero) -0.22f else -0.04f
+            // Chunky sculpted hood shell + raised crown + center chrome spear
             b.addTaperedBox(
-                0f, 0.88f + frontSlopeY * 0.4f, midZ,
-                hoodW * 0.98f, hoodLen,
-                hoodW * 0.88f, hoodLen * 0.95f,
-                0.18f, r = pR, g = pG, b = pB
+                0f, 0.04f, midZ,
+                hoodW, hoodLen,
+                hoodW * 0.90f, hoodLen * 0.97f,
+                0.96f + frontSlopeY * 0.35f, topDz = frontSlopeY * 0.5f,
+                r = pR, g = pG, b = pB
             )
             b.addTaperedBox(
-                0f, 1.05f + frontSlopeY * 0.4f, midZ + 0.02f,
-                hoodW * 0.54f, hoodLen * 0.92f,
-                hoodW * 0.36f, hoodLen * 0.86f,
-                0.08f, r = pR * 1.03f, g = pG * 1.03f, b = pB * 1.03f
+                0f, 0.96f + frontSlopeY * 0.35f, midZ - 0.02f,
+                hoodW * 0.86f, hoodLen * 0.94f,
+                hoodW * 0.58f, hoodLen * 0.88f,
+                0.13f, topDz = frontSlopeY * 0.25f,
+                r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f
             )
-            // Center chrome/accent racing stripe + hood ornament pedestal
-            b.addBox(0f, 1.13f + frontSlopeY * 0.4f, midZ, 0.16f, 0.03f, hoodLen * 0.88f, aR, aG, aB)
-            b.addBox(0f, 1.145f + frontSlopeY * 0.4f, midZ, 0.04f, 0.02f, hoodLen * 0.92f, chrR, chrG, chrB)
-            b.addBox(0f, 1.05f + frontSlopeY, -0.16f, 0.08f, 0.06f, 0.18f, chrR, chrG, chrB) // Ornament base
-            b.addTaperedBox(0f, 1.11f + frontSlopeY, -0.16f, 0.03f, 0.14f, 0.02f, 0.06f, 0.09f, r = chrR, g = chrG, b = chrB)
-
-            // Side vertical hood panels + chrome seam strip + cowl edge weatherseal
+            b.addBox(0f, 1.10f + frontSlopeY * 0.35f, midZ, 0.08f, 0.035f, hoodLen * 0.92f, chrR, chrG, chrB)
+            // Unbroken horizontal signature stripe lining up exactly with cowl/door/sleeper (y = 1.72 world -> 0.64 local)
             for (side in listOf(-1f, 1f)) {
-                val sx = side * hoodW * 0.48f
-                b.addTaperedBox(
-                    sx, 0.16f, midZ,
-                    0.10f, hoodLen * 0.95f,
-                    0.09f, hoodLen * 0.93f,
-                    0.78f + frontSlopeY * 0.4f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f
-                )
-                // Upper side body character crease chrome molding
-                b.addBox(side * (hoodW * 0.50f), 0.78f + frontSlopeY * 0.3f, midZ, 0.03f, 0.045f, hoodLen * 0.90f, chrR, chrG, chrB)
-                // Engine-bay heat extraction louver vent assembly
-                val ventZ = -hoodLen * 0.62f
-                b.addBox(side * (hoodW * 0.51f), 0.64f, ventZ, 0.035f, 0.24f, 0.46f, chrR, chrG, chrB)
-                b.addBox(side * (hoodW * 0.525f), 0.64f, ventZ, 0.025f, 0.19f, 0.40f, darkR, darkG, darkB)
-                for (i in 0..3) {
-                    val vz = ventZ - 0.14f + i * 0.095f
-                    b.addBox(side * (hoodW * 0.535f), 0.64f, vz, 0.02f, 0.16f, 0.025f, chrR, chrG, chrB)
-                }
-                // Model badge plate forward of louvers
-                b.addBox(side * (hoodW * 0.515f), 0.72f, -hoodLen * 0.26f, 0.03f, 0.06f, 0.26f, aR, aG, aB)
-                // Heavy rubber T-handle hood hold-down latch near cowl
-                b.addBox(side * (hoodW * 0.52f), 0.32f, -hoodLen + 0.14f, 0.06f, 0.16f, 0.05f, darkR, darkG, darkB)
-                b.addBox(side * (hoodW * 0.53f), 0.24f, -hoodLen + 0.14f, 0.07f, 0.05f, 0.08f, chrR, chrG, chrB)
-                // Lower fender inner apron flare strip
-                b.addBox(side * (hoodW * 0.49f), 0.16f, midZ, 0.07f, 0.05f, hoodLen * 0.90f, darkR, darkG, darkB)
+                val sx = side * (hoodW * 0.485f)
+                b.addBox(sx, 0.64f + frontSlopeY * 0.2f, midZ, 0.05f, 0.22f, hoodLen * 0.94f, aR, aG, aB)
+                b.addBox(sx + side * 0.006f, 0.77f + frontSlopeY * 0.2f, midZ, 0.04f, 0.05f, hoodLen * 0.94f, chrR, chrG, chrB)
+                b.addBox(sx + side * 0.006f, 0.51f + frontSlopeY * 0.2f, midZ, 0.04f, 0.04f, hoodLen * 0.94f, darkR, darkG, darkB)
+                // Rubber hold-down latch near cowl
+                b.addBox(side * (hoodW * 0.50f), 0.30f, -hoodLen + 0.14f, 0.06f, 0.16f, 0.05f, darkR, darkG, darkB)
             }
-
-            // Cowl rear rubber gasket seal
+            // Cowl gasket seal
             b.addBox(0f, 0.98f, -hoodLen + 0.02f, hoodW * 0.90f, 0.05f, 0.05f, darkR, darkG, darkB)
-
-            // Front radiator chrome grille surround bezel + recessed core + slats
-            val gW = hoodW * 0.88f
-            val gH = 0.86f + frontSlopeY * 0.4f
-            val gCy = 0.56f + frontSlopeY * 0.2f
-            b.addBox(0f, gCy + gH * 0.48f, -0.02f, gW, 0.10f, 0.10f, chrR, chrG, chrB) // Top bezel
-            b.addBox(0f, gCy - gH * 0.48f, -0.02f, gW, 0.09f, 0.10f, chrR, chrG, chrB) // Bottom bezel
-            b.addBox(-gW * 0.47f, gCy, -0.02f, 0.10f, gH, 0.10f, chrR, chrG, chrB) // Side bezel L
-            b.addBox(gW * 0.47f, gCy, -0.02f, 0.10f, gH, 0.10f, chrR, chrG, chrB) // Side bezel R
-            b.addBox(0f, gCy, -0.035f, gW * 0.88f, gH * 0.88f, 0.05f, darkR, darkG, darkB) // Black radiator backing
-            if (isClassicLong) {
-                // Vertical classic stainless radiator bars
-                val barCount = 11
-                for (i in 0 until barCount) {
-                    val fx = -1f + 2f * (i.toFloat() / (barCount - 1f))
-                    b.addBox(fx * gW * 0.39f, gCy, 0.01f, 0.03f, gH * 0.86f, 0.03f, chrR, chrG, chrB)
-                }
-                b.addBox(0f, gCy, 0.015f, 0.055f, gH * 0.90f, 0.035f, chrR, chrG, chrB) // Center spine
-            } else {
-                // Modern horizontal aero grille louvers
-                for (i in 0..4) {
-                    val fy = -0.34f + i * 0.17f
-                    b.addBox(0f, gCy + fy, 0.01f, gW * 0.84f, 0.045f, 0.03f, chrR, chrG, chrB)
-                }
-                b.addBox(0f, gCy, 0.02f, 0.24f, 0.11f, 0.03f, aR, aG, aB) // Emblem badge
+            // Tall bold vertical-bar chrome radiator grille matching showroom design
+            val gH = if (isAero) 0.90f else 1.12f
+            val gW = if (isAero) 1.50f else 1.38f
+            val gZ = if (isLongNose) 0.22f else 0.08f
+            b.addTaperedBox(0f, -0.04f, gZ, gW + 0.10f, 0.16f, gW * 0.94f + 0.08f, 0.14f, gH, topDz = frontSlopeY * 0.25f, r = chrR, g = chrG, b = chrB)
+            b.addTaperedBox(0f, 0.02f, gZ + 0.03f, gW - 0.08f, 0.12f, gW * 0.90f - 0.06f, 0.10f, gH - 0.14f, topDz = frontSlopeY * 0.25f, r = darkR * 0.65f, g = darkG * 0.65f, b = darkB * 0.65f)
+            val barCount = if (isClassic) 9 else 7
+            for (i in 0 until barCount) {
+                val fx = -1f + 2f * (i.toFloat() / (barCount - 1f))
+                b.addBox(fx * gW * 0.36f, gH * 0.48f, gZ + 0.085f, 0.048f, gH - 0.18f, 0.04f, chrR, chrG, chrB)
             }
+            b.addBox(0f, gH * 0.92f, gZ + 0.08f, 0.28f, 0.11f, 0.05f, aR, aG, aB)
         }
         return b.build()
     }
@@ -932,28 +1017,20 @@ object LowPolyMeshBuilder {
      */
     fun buildTruckWheelMesh(width: Float, radius: Float): MeshData {
         val b = LowPolyBuilder()
-        b.addWheelX(0f, 0f, 0f, width, radius, sides = 20)
+        b.addWheelX(0f, 0f, 0f, width, radius, sides = 22)
         val hx = width * 0.5f
-        val spokeCount = 5
-        for (i in 0 until spokeCount) {
-            val ang = (i * (2.0 * Math.PI / spokeCount)).toFloat()
-            val cy = sin(ang) * (radius * 0.42f)
-            val cz = cos(ang) * (radius * 0.42f)
-            // Outer & inner high-contrast vent holes / lug markers so rotation pops visually
-            b.addBox(hx + 0.008f, cy, cz, 0.018f, 0.075f, 0.075f, 0.14f, 0.16f, 0.19f)
-            b.addBox(-hx - 0.008f, cy, cz, 0.018f, 0.075f, 0.075f, 0.14f, 0.16f, 0.19f)
-            val lugY = sin(ang + 0.31f) * (radius * 0.28f)
-            val lugZ = cos(ang + 0.31f) * (radius * 0.28f)
-            b.addBox(hx + 0.016f, lugY, lugZ, 0.022f, 0.042f, 0.042f, 0.94f, 0.96f, 1.0f)
-            b.addBox(-hx - 0.016f, lugY, lugZ, 0.022f, 0.042f, 0.042f, 0.94f, 0.96f, 1.0f)
-        }
-        // Subtle tire sidewall tread marks around circumference
-        for (i in 0 until 8) {
-            val ang = (i * (2.0 * Math.PI / 8.0)).toFloat()
-            val ty = sin(ang) * (radius * 0.78f)
-            val tz = cos(ang) * (radius * 0.78f)
-            b.addBox(hx + 0.004f, ty, tz, 0.010f, 0.035f, 0.085f, 0.24f, 0.26f, 0.30f)
-            b.addBox(-hx - 0.004f, ty, tz, 0.010f, 0.035f, 0.085f, 0.24f, 0.26f, 0.30f)
+        val ventCount = 8
+        for (i in 0 until ventCount) {
+            val ang = (i * (2.0 * Math.PI / ventCount)).toFloat()
+            val cy = sin(ang) * (radius * 0.44f)
+            val cz = cos(ang) * (radius * 0.44f)
+            // Classic 8-hole deep-dish Alcoa polished aluminum wheel vents
+            b.addBox(hx + 0.010f, cy, cz, 0.018f, 0.068f, 0.068f, 0.10f, 0.12f, 0.15f)
+            b.addBox(-hx - 0.010f, cy, cz, 0.018f, 0.068f, 0.068f, 0.10f, 0.12f, 0.15f)
+            val lugY = sin(ang + 0.39f) * (radius * 0.27f)
+            val lugZ = cos(ang + 0.39f) * (radius * 0.27f)
+            b.addBox(hx + 0.020f, lugY, lugZ, 0.022f, 0.038f, 0.038f, 0.96f, 0.98f, 1.0f)
+            b.addBox(-hx - 0.020f, lugY, lugZ, 0.022f, 0.038f, 0.038f, 0.96f, 0.98f, 1.0f)
         }
         return b.build()
     }
@@ -1478,9 +1555,9 @@ object LowPolyMeshBuilder {
             b.addBox(-0.62f, 2.12f, 0.89f, 0.56f, 0.014f, 0.014f, trimR, trimG, trimB)
         }
 
-        // Turn signal & wiper steering column stalks (hands visibly animate toward these!)
-        b.addBox(0.66f, 2.11f, 0.69f, 0.16f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
-        b.addBox(0.30f, 2.11f, 0.69f, 0.16f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
+        // Turn signal & wiper steering column stalks (aligned with tilted semi column!)
+        b.addBox(0.66f, 2.02f, 0.69f, 0.16f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
+        b.addBox(0.30f, 2.02f, 0.69f, 0.16f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
         // Overhead air horn pull lanyard on left A-pillar/roof
         b.addCylinderY(0.92f, 2.48f, 0.72f, 0.009f, 0.009f, 0.34f, 6, trimR * 0.9f, trimG * 0.75f, trimB * 0.35f)
 
@@ -1495,8 +1572,8 @@ object LowPolyMeshBuilder {
         b.addBox(0f, 2.885f, 0.48f, 0.28f, 0.025f, 0.14f, 0.96f, 0.86f, 0.64f)
         b.addCylinderY(0.18f, 2.38f, 0.86f, 0.016f, 0.012f, 0.38f, 6, 0.10f, 0.11f, 0.13f)
 
-        // Aligned Steering Column connecting dash to wheel hub (0.48, 2.11, 0.62)
-        b.addTaperedBox(0.48f, 1.98f, 0.80f, 0.10f, 0.32f, 0.08f, 0.26f, 0.16f, topDz = -0.14f, r = 0.14f, g = 0.15f, b = 0.18f)
+        // Aligned Steep Semi-Truck Steering Column sloping cleanly down-forward from hub (0.48, 2.04, 0.60) into dash
+        b.addTaperedBox(0.48f, 1.82f, 0.78f, 0.105f, 0.28f, 0.08f, 0.22f, 0.24f, topDz = -0.17f, r = 0.14f, g = 0.15f, b = 0.18f)
 
         // Compact Center Transmission Tunnel, Dual Cupholders & Shifter Boot at z = 0.45
         b.addTaperedBox(0.04f, 1.46f, 0.45f, 0.30f, 0.56f, 0.26f, 0.48f, 0.08f, r = dashR * 0.72f, g = dashG * 0.72f, b = dashB * 0.72f)
@@ -1597,14 +1674,19 @@ object LowPolyMeshBuilder {
     fun buildCabDoorMesh(livery: TruckPaintLivery): MeshData {
         val b = LowPolyBuilder()
         val pR = livery.rgbPrimary[0]; val pG = livery.rgbPrimary[1]; val pB = livery.rgbPrimary[2]
-        b.addBox(0f, 0.38f, -0.69f, 0.09f, 0.74f, 1.34f, 0.21f, 0.23f, 0.26f)
-        b.addBox(0.045f, 0.38f, -0.69f, 0.03f, 0.74f, 1.34f, pR, pG, pB)
+        val aR = livery.rgbAccent[0]; val aG = livery.rgbAccent[1]; val aB = livery.rgbAccent[2]
+        b.addBox(0f, 0.38f, -0.69f, 0.09f, 0.76f, 1.36f, 0.20f, 0.22f, 0.25f)
+        b.addBox(0.048f, 0.38f, -0.69f, 0.032f, 0.76f, 1.36f, pR, pG, pB)
+        // Continuous horizontal signature stripe lining up cleanly with hood & sleeper (y=1.72 world -> 0.30 local)
+        b.addBox(0.068f, 0.30f, -0.69f, 0.024f, 0.22f, 1.36f, aR, aG, aB)
+        b.addBox(0.072f, 0.43f, -0.69f, 0.020f, 0.05f, 1.36f, 0.92f, 0.95f, 0.99f)
+        b.addBox(0.072f, 0.17f, -0.69f, 0.020f, 0.04f, 1.36f, 0.06f, 0.07f, 0.09f)
         b.addBox(-0.06f, 0.48f, -0.68f, 0.10f, 0.09f, 0.68f, 0.30f, 0.26f, 0.22f)
-        b.addBox(-0.04f, 0.66f, -0.92f, 0.04f, 0.06f, 0.14f, 0.84f, 0.86f, 0.90f)
-        b.addBox(0.07f, 0.52f, -1.06f, 0.03f, 0.07f, 0.18f, 0.84f, 0.86f, 0.90f)
-        b.addBox(0.01f, 1.06f, -0.05f, 0.07f, 0.66f, 0.08f, pR * 0.85f, pG * 0.85f, pB * 0.85f)
-        b.addBox(0.01f, 1.06f, -1.32f, 0.07f, 0.66f, 0.08f, pR * 0.85f, pG * 0.85f, pB * 0.85f)
-        b.addBox(0.01f, 1.38f, -0.68f, 0.07f, 0.07f, 1.34f, pR * 0.88f, pG * 0.88f, pB * 0.88f)
+        b.addBox(-0.04f, 0.66f, -0.92f, 0.04f, 0.06f, 0.14f, 0.88f, 0.90f, 0.94f)
+        b.addBox(0.078f, 0.52f, -1.06f, 0.03f, 0.07f, 0.18f, 0.92f, 0.95f, 0.99f)
+        b.addBox(0.01f, 1.06f, -0.05f, 0.07f, 0.66f, 0.08f, pR * 0.88f, pG * 0.88f, pB * 0.88f)
+        b.addBox(0.01f, 1.06f, -1.32f, 0.07f, 0.66f, 0.08f, pR * 0.88f, pG * 0.88f, pB * 0.88f)
+        b.addBox(0.01f, 1.38f, -0.68f, 0.07f, 0.07f, 1.36f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
         return b.build()
     }
 

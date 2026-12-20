@@ -42,7 +42,6 @@ import com.example.data.CustomHudLayout
 import com.example.data.GraphicsQuality
 import com.example.data.GraphicsSettings
 import com.example.data.PedalControlMode
-import com.example.data.ScreenOrientationMode
 import com.example.data.SteeringControlMode
 import com.example.data.TransmissionMode
 import com.example.ui.theme.AsphaltDark
@@ -185,35 +184,6 @@ fun SettingsScreen(
                             checked = graphics.mirrorsEnabled,
                             onCheckedChange = { onUpdateGraphics(graphics.copy(mirrorsEnabled = it)) }
                         )
-
-                        Spacer(Modifier.height(4.dp))
-                        Text("Orientación de Pantalla", style = MaterialTheme.typography.titleMedium, color = ChromeSilver)
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            ScreenOrientationMode.entries.forEach { mode ->
-                                val selected = graphics.orientationMode == mode
-                                Surface(
-                                    onClick = { onUpdateGraphics(graphics.copy(orientationMode = mode)) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(48.dp)
-                                        .testTag("orient_${mode.name}"),
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (selected) SkyCyan.copy(alpha = 0.22f) else CabPanel,
-                                    border = BorderStroke(1.2.dp, if (selected) SkyCyan else ChromeSilver.copy(alpha = 0.14f))
-                                ) {
-                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                        Text(
-                                            text = mode.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = if (selected) SkyCyan else ChromeSilver
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
 

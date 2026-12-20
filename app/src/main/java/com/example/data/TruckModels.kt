@@ -237,9 +237,7 @@ enum class CameraMode(val label: String) {
 }
 
 enum class ScreenOrientationMode(val label: String) {
-    LANDSCAPE("Horizontal"),
-    PORTRAIT("Vertical"),
-    AUTO("Automático")
+    LANDSCAPE("Horizontal")
 }
 
 enum class SteeringControlMode(val label: String, val description: String) {

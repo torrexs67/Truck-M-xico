@@ -787,8 +787,8 @@ class TruckGLRenderer(
             drawMesh(cabInteriorMesh)
 
             val extWheelRotDeg = state.steeringAngleNorm * 380f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.11f, 0.61f)
-            Matrix.rotateM(childMatrixScratch, 0, -24f, 1f, 0f, 0f)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.04f, 0.60f)
+            Matrix.rotateM(childMatrixScratch, 0, 46f, 1f, 0f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, extWheelRotDeg, 0f, 0f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(steeringWheelMesh)
@@ -870,10 +870,10 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(cabDoorMesh)
 
-            // Sculpted 3D Steering Wheel cleanly framed below the unobstructed gauge cluster
+            // Sculpted 3D Steering Wheel tilted forward flatter like a real semi-truck (+46 deg)
             val wheelRotDeg = state.steeringAngleNorm * 380f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.11f, 0.61f)
-            Matrix.rotateM(childMatrixScratch, 0, -24f, 1f, 0f, 0f)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.04f, 0.60f)
+            Matrix.rotateM(childMatrixScratch, 0, 46f, 1f, 0f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, wheelRotDeg, 0f, 0f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(steeringWheelMesh)
@@ -1685,7 +1685,33 @@ class TruckGLRenderer(
 
     private fun drawTractorLights(parentMat: FloatArray, state: TruckSimulationState) {
         GLES20.glDisable(GLES20.GL_CULL_FACE)
-        val frontZ = if (isEuroCoe) 2.28f else 3.06f
+        val isAeroUs = truckSpec.hoodStyle == HoodStyle.AERO_SLOPED || truckSpec.hoodStyle == HoodStyle.AERO_VOLVOX_US
+        val isDafo = truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO
+        val cabFrontZ = if (isDafo) 2.26f else 2.10f
+        val headX = if (isEuroCoe) 1.00f else 0.99f
+        val headY = when {
+            isEuroCoe -> 0.86f
+            isAeroUs -> 1.16f
+            else -> 1.24f
+        }
+        val headZ = if (isEuroCoe) cabFrontZ + 0.11f else 3.07f
+        val blinkX = when {
+            isEuroCoe -> 1.21f
+            isAeroUs -> 1.19f
+            else -> 1.21f
+        }
+        val blinkZ = if (isEuroCoe) cabFrontZ + 0.09f else 2.99f
+        val (fogX, fogY, fogZ) = when (truckSpec.hoodStyle) {
+            HoodStyle.CLASSIC_SQUARE -> Triple(0.92f, 0.50f, 3.32f)
+            HoodStyle.LONG_NOSE_389 -> Triple(1.04f, 0.48f, 3.47f)
+            HoodStyle.RETRO_LONESTAR -> Triple(1.04f, 0.48f, 3.31f)
+            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> Triple(0.96f, 0.48f, 3.36f)
+            HoodStyle.CHISELED_MACKO -> Triple(0.94f, 0.46f, 3.36f)
+            HoodStyle.MUSCLE_WESTERNO -> Triple(0.98f, 0.42f, 3.39f)
+            HoodStyle.EURO_COE_DAFO -> Triple(0.98f, 0.50f, 2.55f)
+            else -> Triple(0.98f, 0.50f, 2.39f)
+        }
+
         val headLit = state.headlightMode == HeadlightMode.LOW || state.headlightMode == HeadlightMode.HIGH
         val markerLit = state.headlightMode != HeadlightMode.OFF
         val leftBlink = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
@@ -1693,25 +1719,35 @@ class TruckGLRenderer(
 
         if (headLit) {
             val s = if (state.headlightMode == HeadlightMode.HIGH) 1.35f else 1.0f
-            for (lx in floatArrayOf(-0.92f, 0.92f)) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, 1.18f, frontZ)
+            for (lx in floatArrayOf(-headX, headX)) {
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, headY, headZ)
                 Matrix.scaleM(childMatrixScratch, 0, s, s, 1f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(whiteLightMesh)
             }
         }
         if (state.fogLightsOn) {
-            for (lx in floatArrayOf(-0.78f, 0.78f)) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, 0.56f, frontZ + 0.04f)
+            for (lx in floatArrayOf(-fogX, fogX)) {
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, fogY, fogZ)
                 Matrix.scaleM(childMatrixScratch, 0, 0.85f, 0.85f, 1f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
             }
         }
         if (markerLit) {
-            val roofY = if (isEuroCoe) 3.74f else 3.02f
-            val roofZ = if (isEuroCoe) 1.98f else 1.06f
-            for (lx in floatArrayOf(-0.70f, -0.35f, 0f, 0.35f, 0.70f)) {
+            val roofY = when (truckSpec.hoodStyle) {
+                HoodStyle.EURO_COE_ACTROS, HoodStyle.EURO_COE_SCANYO -> 3.86f
+                HoodStyle.EURO_COE_DAFO -> 3.80f
+                HoodStyle.EURO_COE_FH16, HoodStyle.EURO_COE_MANO -> 3.72f
+                else -> 3.00f
+            }
+            val roofZ = if (isEuroCoe) cabFrontZ - 0.10f else 1.08f
+            val roofXs = if (isEuroCoe) {
+                floatArrayOf(-0.88f, -0.44f, 0f, 0.44f, 0.88f)
+            } else {
+                floatArrayOf(-0.74f, -0.37f, 0f, 0.37f, 0.74f)
+            }
+            for (lx in roofXs) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, roofY, roofZ)
                 Matrix.scaleM(childMatrixScratch, 0, 0.38f, 0.42f, 1f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
@@ -1719,13 +1755,13 @@ class TruckGLRenderer(
             }
         }
         if (leftBlink) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.06f, 0.98f, frontZ - 0.14f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, blinkX, headY, blinkZ)
             Matrix.scaleM(childMatrixScratch, 0, 0.75f, 0.75f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
         }
         if (rightBlink) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -1.06f, 0.98f, frontZ - 0.14f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -blinkX, headY, blinkZ)
             Matrix.scaleM(childMatrixScratch, 0, 0.75f, 0.75f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
@@ -1762,7 +1798,26 @@ class TruckGLRenderer(
         if (!headLit && !state.fogLightsOn && !runningOn && !braking && !leftBlink && !rightBlink && !state.beaconLightsOn) return
 
         val sinH = sin(state.truckHeadingRad); val cosH = cos(state.truckHeadingRad)
-        val frontZ = if (isEuroCoe) 2.38f else 3.16f
+        val isAeroUs = truckSpec.hoodStyle == HoodStyle.AERO_SLOPED || truckSpec.hoodStyle == HoodStyle.AERO_VOLVOX_US
+        val isDafo = truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO
+        val cabFrontZ = if (isDafo) 2.26f else 2.10f
+        val headX = if (isEuroCoe) 1.00f else 0.99f
+        val headY = when {
+            isEuroCoe -> 0.86f
+            isAeroUs -> 1.16f
+            else -> 1.24f
+        }
+        val headZ = if (isEuroCoe) cabFrontZ + 0.16f else 3.12f
+        val (fogX, fogY, fogZ) = when (truckSpec.hoodStyle) {
+            HoodStyle.CLASSIC_SQUARE -> Triple(0.92f, 0.50f, 3.36f)
+            HoodStyle.LONG_NOSE_389 -> Triple(1.04f, 0.48f, 3.51f)
+            HoodStyle.RETRO_LONESTAR -> Triple(1.04f, 0.48f, 3.35f)
+            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> Triple(0.96f, 0.48f, 3.40f)
+            HoodStyle.CHISELED_MACKO -> Triple(0.94f, 0.46f, 3.40f)
+            HoodStyle.MUSCLE_WESTERNO -> Triple(0.98f, 0.42f, 3.43f)
+            HoodStyle.EURO_COE_DAFO -> Triple(0.98f, 0.50f, 2.59f)
+            else -> Triple(0.98f, 0.50f, 2.43f)
+        }
         val rightX = -cosH; val rightZ = sinH
         val fwdX = sinH; val fwdZ = cosH
         val baseY = state.worldY
@@ -1802,13 +1857,13 @@ class TruckGLRenderer(
         if (headLit) {
             val hSize = if (state.headlightMode == HeadlightMode.HIGH) 2.2f else 1.55f
             val hAlpha = (if (state.headlightMode == HeadlightMode.HIGH) 0.42f else 0.30f) * glowMult
-            for (lx in floatArrayOf(-0.92f, 0.92f)) {
-                emitHalo(state.worldX - rightX * lx + fwdX * frontZ, baseY + 1.18f, state.worldZ - rightZ * lx + fwdZ * frontZ, hSize, 1.0f, 0.95f, 0.80f, hAlpha)
+            for (lx in floatArrayOf(-headX, headX)) {
+                emitHalo(state.worldX - rightX * lx + fwdX * headZ, baseY + headY, state.worldZ - rightZ * lx + fwdZ * headZ, hSize, 1.0f, 0.95f, 0.80f, hAlpha)
             }
         }
         if (state.fogLightsOn) {
-            for (lx in floatArrayOf(-0.78f, 0.78f)) {
-                emitHalo(state.worldX - rightX * lx + fwdX * (frontZ + 0.05f), baseY + 0.56f, state.worldZ - rightZ * lx + fwdZ * (frontZ + 0.05f), 1.35f, 1.0f, 0.82f, 0.34f, 0.30f * glowMult)
+            for (lx in floatArrayOf(-fogX, fogX)) {
+                emitHalo(state.worldX - rightX * lx + fwdX * fogZ, baseY + fogY, state.worldZ - rightZ * lx + fwdZ * fogZ, 1.35f, 1.0f, 0.82f, 0.34f, 0.30f * glowMult)
             }
         }
         if (state.beaconLightsOn) {
@@ -2238,16 +2293,16 @@ class TruckGLRenderer(
 
         val rotRad = Math.toRadians(wheelRotDeg.toDouble()).toFloat()
         val wheelX = 0.48f
-        val wheelY = 2.11f
-        val wheelZ = 0.61f
-        val rimR = 0.23f
+        val wheelY = 2.04f
+        val wheelZ = 0.60f
+        val rimR = 0.195f
 
-        // Left hand target: steering wheel rim, turn signal/wiper stalk, air horn cord, or driver door handle
+        // Left hand target: steering wheel rim (+46 deg forward tilt: cos=0.695, sin=0.719), turn signal/wiper stalk, air horn cord, or driver door handle
         val leftAngle = rotRad + 0.15f
         var tgtLhX = wheelX + cos(leftAngle) * rimR
-        var tgtLhY = wheelY + sin(leftAngle) * rimR * 0.91f
-        var tgtLhZ = wheelZ - sin(leftAngle) * rimR * 0.40f
-        var tgtLhPitch = -14f
+        var tgtLhY = wheelY + sin(leftAngle) * rimR * 0.695f
+        var tgtLhZ = wheelZ + sin(leftAngle) * rimR * 0.719f
+        var tgtLhPitch = -22f
         var tgtLhYaw = -16f
 
         val doorBlend = (state.doorHandTimer / 0.36f).coerceIn(0f, 1f)
@@ -2263,7 +2318,7 @@ class TruckGLRenderer(
                 tgtLhPitch = 28f; tgtLhYaw = -22f
             }
             stalkBlend > 0.04f -> {
-                tgtLhX = 0.72f; tgtLhY = 2.12f; tgtLhZ = 0.76f
+                tgtLhX = 0.72f; tgtLhY = 2.06f; tgtLhZ = 0.76f
                 tgtLhPitch = -6f; tgtLhYaw = -26f
             }
         }
@@ -2283,9 +2338,9 @@ class TruckGLRenderer(
         // Right hand target: steering wheel rim, H-pattern gear shifter, or right dash switches
         val rightAngle = rotRad + PI.toFloat() - 0.15f
         var tgtRhX = wheelX + cos(rightAngle) * rimR
-        var tgtRhY = wheelY + sin(rightAngle) * rimR * 0.91f
-        var tgtRhZ = wheelZ - sin(rightAngle) * rimR * 0.40f
-        var tgtRhPitch = -18f
+        var tgtRhY = wheelY + sin(rightAngle) * rimR * 0.695f
+        var tgtRhZ = wheelZ + sin(rightAngle) * rimR * 0.719f
+        var tgtRhPitch = -22f
         var tgtRhYaw = 18f
 
         // 3-stage right-hand shift animation matched strictly to physics shifter gating (0.90->0.68 reach, 0.68->0.30 grip & slide lever, 0.30->0.00 return)
@@ -2992,12 +3047,13 @@ class TruckGLRenderer(
     private fun drawRain(state: TruckSimulationState, rain: Float, maxParticles: Int) {
         val buf = rainBuffer ?: return
         val count = (maxParticles * rain).toInt().coerceIn(10, 160)
-        if (!isPaused) rainTime += 0.045f
+        if (!isPaused) rainTime += 0.055f
 
         buf.clear()
         val sinH = sin(state.truckHeadingRad)
         val cosH = cos(state.truckHeadingRad)
-        val fallOffset = rainTime * 16f
+        val fallOffset = rainTime * 19f
+        val speedSkew = (state.speedKmh / 140f).coerceIn(0.08f, 0.72f)
         for (i in 0 until count) {
             val base = i * 3
             val rx = RAIN_PATTERN[base]
@@ -3005,23 +3061,26 @@ class TruckGLRenderer(
             val fall = ((RAIN_PATTERN[base + 2] - fallOffset) % 14f + 14f) % 14f
             val wx = state.worldX + cosH * rx + sinH * rz
             val wz = state.worldZ - sinH * rx + cosH * rz
-            val wy = state.worldY + 0.5f + fall
+            val wy = state.worldY + 0.4f + fall
             buf.put(wx); buf.put(wy); buf.put(wz)
-            buf.put(wx - sinH * 0.2f); buf.put(wy - 0.85f); buf.put(wz - cosH * 0.2f)
+            buf.put(wx - sinH * speedSkew); buf.put(wy - 1.35f); buf.put(wz - cosH * speedSkew)
         }
         buf.position(0)
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aNormalHandle)
         GLES20.glDisableVertexAttribArray(aColorHandle)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
 
         GLES20.glUseProgram(lineProgram)
         GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, vpMatrix, 0)
-        GLES20.glUniform4f(uLineColorHandle, 0.72f, 0.82f, 0.94f, 0.55f)
+        GLES20.glUniform4f(uLineColorHandle, 0.78f, 0.88f, 0.96f, (0.18f + rain * 0.16f).coerceIn(0.14f, 0.34f))
         GLES20.glEnableVertexAttribArray(aLinePosHandle)
         GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, buf)
         GLES20.glDrawArrays(GLES20.GL_LINES, 0, count * 2)
         GLES20.glDisableVertexAttribArray(aLinePosHandle)
+        GLES20.glDisable(GLES20.GL_BLEND)
     }
 
     private fun drawFuelHoseAndNozzle(state: TruckSimulationState) {
@@ -3096,54 +3155,54 @@ class TruckGLRenderer(
     }
 
     private fun updateSkyAtmosphere(tod: Float, rain: Float, cloudCoverage: Float = rain) {
-        // Smooth 6-stop Automatic Day / Golden Afternoon / Sunset / Night / Dawn cycle
+        // Richer 6-stop Automatic Day / Golden Afternoon / Sunset / Starlit Night / Dawn cycle
         val r: Float
         val g: Float
         val b: Float
         val sun: Float
         when {
-            tod < 0.14f -> { // Pre-dawn -> Dawn peach
+            tod < 0.14f -> { // Pre-dawn -> Warm peach dawn
                 val t = tod / 0.14f
-                r = 0.07f + t * 0.72f
-                g = 0.10f + t * 0.36f
-                b = 0.18f + t * 0.24f
-                sun = 0.32f + t * 0.40f
+                r = 0.06f + t * 0.78f
+                g = 0.09f + t * 0.40f
+                b = 0.19f + t * 0.27f
+                sun = 0.30f + t * 0.44f
             }
-            tod < 0.28f -> { // Dawn -> Clear Morning
+            tod < 0.28f -> { // Dawn -> Crisp Morning Blue
                 val t = (tod - 0.14f) / 0.14f
-                r = 0.79f - t * 0.34f
-                g = 0.46f + t * 0.22f
-                b = 0.42f + t * 0.48f
-                sun = 0.72f + t * 0.28f
+                r = 0.84f - t * 0.46f
+                g = 0.49f + t * 0.18f
+                b = 0.46f + t * 0.48f
+                sun = 0.74f + t * 0.30f
             }
-            tod < 0.56f -> { // Midday clear Mexican sky
-                r = 0.45f; g = 0.68f; b = 0.90f; sun = 1.0f
+            tod < 0.56f -> { // Vivid cobalt midday sky
+                r = 0.38f; g = 0.67f; b = 0.94f; sun = 1.04f
             }
-            tod < 0.70f -> { // Golden Afternoon
+            tod < 0.70f -> { // Warm Golden Hour
                 val t = (tod - 0.56f) / 0.14f
-                r = 0.45f + t * 0.44f
-                g = 0.68f - t * 0.24f
-                b = 0.90f - t * 0.56f
-                sun = 1.0f - t * 0.20f
+                r = 0.38f + t * 0.54f
+                g = 0.67f - t * 0.23f
+                b = 0.94f - t * 0.62f
+                sun = 1.04f - t * 0.22f
             }
-            tod < 0.80f -> { // Sunset -> Dusk
+            tod < 0.80f -> { // Crimson Sunset -> Indigo Dusk
                 val t = (tod - 0.70f) / 0.10f
-                r = 0.89f - t * 0.82f
-                g = 0.44f - t * 0.34f
-                b = 0.34f - t * 0.16f
-                sun = 0.80f - t * 0.48f
+                r = 0.92f - t * 0.86f
+                g = 0.44f - t * 0.35f
+                b = 0.32f - t * 0.13f
+                sun = 0.82f - t * 0.52f
             }
             else -> { // Deep Starlit Night
-                r = 0.07f; g = 0.10f; b = 0.18f; sun = 0.32f
+                r = 0.06f; g = 0.09f; b = 0.19f; sun = 0.30f
             }
         }
-        val overcast = maxOf(rain, cloudCoverage * 0.55f).coerceIn(0f, 1f)
-        val stormDark = 1.0f - overcast * 0.44f
-        val gray = 0.26f * overcast + 0.06f * rain
-        skyR = r * stormDark + gray
-        skyG = g * stormDark + gray
-        skyB = b * stormDark + gray * 1.12f
-        skySunBoost = sun * (1.0f - overcast * 0.30f)
+        val overcast = maxOf(rain, cloudCoverage * 0.58f).coerceIn(0f, 1f)
+        val stormDark = 1.0f - overcast * 0.48f
+        val gray = 0.24f * overcast + 0.08f * rain
+        skyR = r * stormDark + gray * 0.96f
+        skyG = g * stormDark + gray * 1.02f
+        skyB = b * stormDark + gray * 1.14f
+        skySunBoost = sun * (1.0f - overcast * 0.34f)
     }
 
     private fun compileProgram(vsSrc: String, fsSrc: String): Int {
@@ -3217,7 +3276,7 @@ class TruckGLRenderer(
 
             void main() {
                 if (uFogDensity <= 0.0001) {
-                    vec3 skyLit = vColor * (0.86 + 0.22 * uSunTint);
+                    vec3 skyLit = vColor * (0.86 + 0.24 * uSunTint);
                     gl_FragColor = vec4(clamp(skyLit, 0.0, 1.0), 1.0);
                     return;
                 }
@@ -3226,62 +3285,92 @@ class TruckGLRenderer(
                 vec3 l = normalize(uLightDir);
                 vec3 viewDir = normalize(uCamPos - vWorldPos);
                 float ndotl = dot(n, l);
-                float wrapDiff = clamp((ndotl + 0.18) / 1.18, 0.0, 1.0);
+                float wrapDiff = clamp((ndotl + 0.20) / 1.20, 0.0, 1.0);
                 float diff = max(ndotl, 0.0);
                 float hemi = 0.5 + 0.5 * n.y;
+                float ao = clamp(0.76 + 0.24 * hemi, 0.72, 1.0);
 
                 vec3 baseColor = vColor;
-                float detailFade = clamp(1.0 - vDist / 130.0, 0.0, 1.0);
+                float detailFade = clamp(1.0 - vDist / 160.0, 0.0, 1.0);
                 float maxC = max(baseColor.r, max(baseColor.g, baseColor.b));
                 float minC = min(baseColor.r, min(baseColor.g, baseColor.b));
                 float sat = maxC - minC;
                 float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
 
-                if (uIsCabInterior < 0.5 && detailFade > 0.02 && n.y > 0.78) {
-                    float macroVar = procNoise(vWorldPos.xz * 0.16);
-                    float fineGrain = procNoise(vWorldPos.xz * 1.85);
-                    if (sat < 0.09 && luma < 0.40) {
-                        baseColor *= (1.0 + (fineGrain * 0.045 + macroVar * 0.025) * detailFade);
-                        baseColor *= (1.0 - uRain * 0.24);
-                    } else {
-                        baseColor *= (1.0 + (macroVar * 0.06 + fineGrain * 0.025) * detailFade);
+                // Material detection for rich truck & environment realism
+                float isAsphalt = (n.y > 0.80 && sat < 0.09 && luma < 0.40) ? 1.0 : 0.0;
+                float isChrome = (sat < 0.10 && luma > 0.70) ? 1.0 : 0.0;
+                float isGlass = (baseColor.b > baseColor.r + 0.04 && luma < 0.24 && sat > 0.04) ? 1.0 : 0.0;
+
+                if (uIsCabInterior < 0.5 && detailFade > 0.02) {
+                    float macroVar = procNoise(vWorldPos.xz * 0.14);
+                    float fineGrain = procNoise(vWorldPos.xz * 2.15);
+                    if (isAsphalt > 0.5) {
+                        float microGrit = procNoise(vWorldPos.xz * 6.5);
+                        baseColor *= (1.0 + (fineGrain * 0.055 + microGrit * 0.03 + macroVar * 0.035) * detailFade);
+                        baseColor *= (1.0 - uRain * 0.30);
+                    } else if (n.y > 0.65 && isChrome < 0.5) {
+                        // Subtle meadow, soil & hillside color breakup so terrain feels alive
+                        float ridgeVar = procNoise(vWorldPos.xz * 0.045 + vec2(1.7, 3.1));
+                        baseColor *= (1.0 + (macroVar * 0.075 + ridgeVar * 0.065 + fineGrain * 0.035) * detailFade);
                     }
                 }
 
-                vec3 groundBounce = vec3(0.26, 0.17, 0.11) * (1.0 - hemi);
+                // Warm desert earth bounce underneath + cool sky hemisphere above
+                vec3 groundBounce = mix(vec3(0.28, 0.19, 0.12), vec3(0.16, 0.18, 0.22), uRain) * (1.0 - hemi);
                 vec3 lit;
                 if (uIsCabInterior > 0.5) {
-                    // Clean soft interior shading: zero white specular blowout, warm optional dome light!
-                    vec3 cabAmbient = uSkyColor * (0.42 + 0.30 * hemi) + uSunTint * (0.28 + 0.34 * wrapDiff);
-                    vec3 domeFill = vec3(1.0, 0.82, 0.54) * (uCabDomeLight * 0.44);
+                    vec3 cabAmbient = uSkyColor * (0.44 + 0.30 * hemi) + uSunTint * (0.30 + 0.34 * wrapDiff);
+                    vec3 domeFill = vec3(1.0, 0.82, 0.54) * (uCabDomeLight * 0.46);
                     lit = baseColor * (cabAmbient + domeFill + vec3(0.14, 0.14, 0.16));
                 } else {
-                    lit = baseColor * (
-                        uSkyColor * (0.48 + 0.38 * hemi) +
-                        groundBounce +
-                        uSunTint * (0.32 + 0.74 * wrapDiff)
+                    lit = baseColor * ao * (
+                        uSkyColor * (0.50 + 0.42 * hemi) +
+                        groundBounce * 0.92 +
+                        uSunTint * (0.30 + 0.78 * wrapDiff)
                     );
 
                     vec3 halfDir = normalize(l + viewDir);
                     float ndoth = max(dot(n, halfDir), 0.0001);
                     float ndotv = max(dot(n, viewDir), 0.0);
-                    float fresnel = pow(max(1.0 - ndotv, 0.0001), 3.4);
-
-                    float wetAsphaltBoost = (n.y > 0.85 && sat < 0.09 && luma < 0.40) ? (uRain * 0.28) : 0.0;
-                    float paintShininess = (uQualityTier >= 2) ? (44.0 + uRain * 28.0) : 28.0;
-                    float tierSpecBoost = (uQualityTier >= 1) ? 0.12 : 0.0;
-                    float specBroad = pow(ndoth, 16.0) * (0.06 + fresnel * 0.09);
-                    float specTight = pow(ndoth, paintShininess) * (0.18 + tierSpecBoost + wetAsphaltBoost);
+                    float fresnel = pow(max(1.0 - ndotv, 0.0001), 3.2);
 
                     vec3 reflDir = reflect(-viewDir, n);
                     float reflSky = clamp(reflDir.y * 0.5 + 0.5, 0.0, 1.0);
-                    vec3 envRefl = mix(vec3(0.32, 0.25, 0.20), uFogColor * 1.08, reflSky);
-                    float sheenStrength = (n.y > 0.90 && sat < 0.09 && luma < 0.40)
-                        ? (0.04 + uRain * 0.22)
-                        : ((uQualityTier >= 2) ? 0.18 : (uQualityTier == 1 ? 0.12 : 0.07));
+                    float horizonBand = exp(-abs(reflDir.y) * 5.2);
+                    vec3 envGround = vec3(0.26, 0.22, 0.18);
+                    vec3 envSky = mix(uFogColor * 1.18, uSkyColor * 1.24 + uSunTint * 0.18, clamp(reflSky * 1.15, 0.0, 1.0));
+                    vec3 envRefl = mix(envGround, envSky, smoothstep(-0.08, 0.28, reflDir.y));
+                    envRefl += uSunTint * horizonBand * 0.20;
 
-                    lit += uSunTint * (specBroad + specTight) * (0.50 + 0.45 * diff);
-                    lit = mix(lit, envRefl, clamp(fresnel * sheenStrength, 0.0, 0.30));
+                    if (isChrome > 0.5) {
+                        // Mirror-polished Alcoa chrome & steel reflections!
+                        float chromeSpec = pow(ndoth, 72.0) * 0.92 + pow(ndoth, 18.0) * 0.26;
+                        lit = mix(lit, envRefl * (0.95 + 0.22 * baseColor), 0.46 + fresnel * 0.28);
+                        lit += uSunTint * chromeSpec * (0.55 + 0.45 * diff);
+                    } else if (isGlass > 0.5) {
+                        // Glossy tinted cab windows reflecting the sky
+                        float glassSpec = pow(ndoth, 96.0) * 0.85;
+                        lit = mix(lit, envRefl * 0.92, 0.34 + fresnel * 0.46);
+                        lit += uSunTint * glassSpec * (0.45 + 0.55 * diff);
+                    } else {
+                        // Clearcoat automotive paint + wet rain sheen on asphalt!
+                        float wetAsphaltBoost = isAsphalt * (uRain * 0.34);
+                        float paintShininess = (uQualityTier >= 2) ? (52.0 + uRain * 30.0) : (32.0 + uRain * 18.0);
+                        float tierSpecBoost = (uQualityTier >= 1) ? 0.14 : 0.04;
+                        float specBroad = pow(ndoth, 14.0) * (0.06 + fresnel * 0.10);
+                        float specTight = pow(ndoth, paintShininess) * (0.20 + tierSpecBoost + wetAsphaltBoost);
+                        float sheenStrength = isAsphalt > 0.5
+                            ? (0.05 + uRain * 0.34)
+                            : (sat > 0.12 ? ((uQualityTier >= 2) ? 0.24 : 0.16) : 0.09);
+
+                        lit += uSunTint * (specBroad + specTight) * (0.46 + 0.54 * diff);
+                        lit = mix(lit, envRefl, clamp(fresnel * sheenStrength, 0.0, 0.38));
+
+                        // Crisp subtle rim highlight on vertical painted truck flanks
+                        float rim = pow(max(1.0 - ndotv, 0.0001), 4.0) * (1.0 - abs(n.y)) * (0.10 + 0.12 * sat);
+                        lit += (uSkyColor * 0.65 + uSunTint * 0.35) * rim;
+                    }
 
                     // Feathered smoothstep headlight & foglight beams (zero hard cutoffs from any angle!)
                     vec3 toFrag = vWorldPos - uTruckPos;
@@ -3294,28 +3383,34 @@ class TruckGLRenderer(
                         vec3 rightVec = vec3(-uTruckFwd.z, 0.0, uTruckFwd.x);
                         float latDist = dot(toFrag, rightVec);
                         if (uLightLevel > 0.3) {
-                            float maxRange = (uLightLevel > 1.0) ? 82.0 : 58.0;
+                            float maxRange = (uLightLevel > 1.0) ? 88.0 : 62.0;
                             float fwdFade = 1.0 - smoothstep(maxRange * 0.32, maxRange, fwdProj);
                             float spread = 3.2 + fwdProj * 0.22;
                             float leftBeam = 1.0 - smoothstep(spread * 0.25, spread, abs(latDist + 0.95));
                             float rightBeam = 1.0 - smoothstep(spread * 0.25, spread, abs(latDist - 0.95));
                             float beam = max(leftBeam, rightBeam) * fwdFade * beamEnv;
-                            lit += vec3(1.0, 0.94, 0.78) * beam * (0.50 * uLightLevel);
+                            lit += vec3(1.0, 0.94, 0.78) * beam * (0.54 * uLightLevel);
                         }
                         if (uFogLights > 0.5) {
-                            float fwdF = 1.0 - smoothstep(10.0, 36.0, fwdProj);
+                            float fwdF = 1.0 - smoothstep(10.0, 38.0, fwdProj);
                             float spreadF = 4.6 + fwdProj * 0.32;
                             float fogBeam = (1.0 - smoothstep(spreadF * 0.22, spreadF, abs(latDist))) * fwdF * beamEnv;
-                            lit += vec3(1.0, 0.84, 0.38) * fogBeam * 0.38;
+                            lit += vec3(1.0, 0.84, 0.38) * fogBeam * 0.42;
                         }
                     }
                 }
 
-                lit = acesFilmic(lit * 1.04);
+                // Subtle saturation lift + filmic tone mapping for crisp vivid trucks & natural vistas
+                float litLuma = dot(lit, vec3(0.299, 0.587, 0.114));
+                lit = mix(vec3(litLuma), lit, 1.08);
+                lit = acesFilmic(lit * 1.06);
 
+                // Aerial perspective fog with gentle warm sun-glow scattering on the horizon
                 float fogArg = vDist * uFogDensity;
                 float fogFactor = clamp(exp(-fogArg * fogArg), 0.0, 1.0);
-                vec3 finalColor = mix(uFogColor, lit, fogFactor);
+                float sunScatter = pow(max(dot(normalize(-viewDir), l), 0.0001), 4.0) * (1.0 - uRain * 0.85);
+                vec3 scatterFog = mix(uFogColor, uSunTint * 0.85 + uFogColor * 0.25, sunScatter * 0.26);
+                vec3 finalColor = mix(scatterFog, lit, fogFactor);
                 gl_FragColor = vec4(finalColor, 1.0);
             }
         """

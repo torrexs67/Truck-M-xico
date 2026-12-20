@@ -11,9 +11,6 @@ class SettingsRepository(context: Context) {
         val qualityName = prefs.getString("gfx_quality", GraphicsQuality.LOW_OPTIMIZED.name)
         val quality = runCatching { GraphicsQuality.valueOf(qualityName ?: "") }
             .getOrDefault(GraphicsQuality.LOW_OPTIMIZED)
-        val orientName = prefs.getString("gfx_orientation", ScreenOrientationMode.LANDSCAPE.name)
-        val orient = runCatching { ScreenOrientationMode.valueOf(orientName ?: "") }
-            .getOrDefault(ScreenOrientationMode.LANDSCAPE)
         return GraphicsSettings(
             quality = quality,
             drawDistanceMeters = prefs.getFloat("gfx_draw_dist", quality.drawDistanceMeters),
@@ -21,7 +18,7 @@ class SettingsRepository(context: Context) {
             targetFps = prefs.getInt("gfx_target_fps", 60),
             showFpsCounter = prefs.getBoolean("gfx_show_fps", true),
             dynamicWeatherEnabled = prefs.getBoolean("gfx_dyn_weather", true),
-            orientationMode = orient,
+            orientationMode = ScreenOrientationMode.LANDSCAPE,
             mirrorsEnabled = prefs.getBoolean("gfx_mirrors", true)
         )
     }
@@ -34,7 +31,7 @@ class SettingsRepository(context: Context) {
             .putInt("gfx_target_fps", settings.targetFps)
             .putBoolean("gfx_show_fps", settings.showFpsCounter)
             .putBoolean("gfx_dyn_weather", settings.dynamicWeatherEnabled)
-            .putString("gfx_orientation", settings.orientationMode.name)
+            .putString("gfx_orientation", ScreenOrientationMode.LANDSCAPE.name)
             .putBoolean("gfx_mirrors", settings.mirrorsEnabled)
             .apply()
     }

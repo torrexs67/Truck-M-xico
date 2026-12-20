@@ -20,7 +20,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.CameraMode
-import com.example.data.ScreenOrientationMode
 import com.example.data.TruckCatalog
 import com.example.ui.screens.DriveScreen
 import com.example.ui.screens.GarageScreen
@@ -76,12 +75,8 @@ class MainActivity : ComponentActivity() {
                     onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                 }
 
-                LaunchedEffect(graphics.orientationMode) {
-                    requestedOrientation = when (graphics.orientationMode) {
-                        ScreenOrientationMode.LANDSCAPE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                        ScreenOrientationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                        ScreenOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
-                    }
+                LaunchedEffect(Unit) {
+                    requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
                 }
 
                 BackHandler(enabled = screen != AppScreen.MAIN_MENU) {

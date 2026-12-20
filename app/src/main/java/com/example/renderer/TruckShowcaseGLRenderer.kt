@@ -155,11 +155,11 @@ class TruckShowcaseGLRenderer(
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
         GLES20.glUseProgram(program)
-        GLES20.glUniform3f(uLightDirHandle, 0.45f, 0.80f, 0.38f)
-        GLES20.glUniform3f(uSkyColorHandle, 0.42f, 0.56f, 0.78f)
-        GLES20.glUniform3f(uFogColorHandle, 0.06f, 0.08f, 0.12f)
-        GLES20.glUniform1f(uFogDensityHandle, 0.008f)
-        GLES20.glUniform3f(uSunTintHandle, 1.0f, 0.96f, 0.88f)
+        GLES20.glUniform3f(uLightDirHandle, 0.48f, 0.78f, 0.42f)
+        GLES20.glUniform3f(uSkyColorHandle, 0.48f, 0.64f, 0.88f)
+        GLES20.glUniform3f(uFogColorHandle, 0.08f, 0.11f, 0.16f)
+        GLES20.glUniform1f(uFogDensityHandle, 0.006f)
+        GLES20.glUniform3f(uSunTintHandle, 1.05f, 0.98f, 0.90f)
         GLES20.glUniform3f(uCamPosHandle, eyeX, eyeY, eyeZ)
         GLES20.glUniform1i(uQualityTierHandle, 2)
         GLES20.glUniform1f(uRainHandle, 0.0f)
@@ -179,8 +179,8 @@ class TruckShowcaseGLRenderer(
         cabInteriorMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, 0.48f, 2.11f, 3.3f + 0.61f)
-        Matrix.rotateM(modelMatrix, 0, -24f, 1f, 0f, 0f)
+        Matrix.translateM(modelMatrix, 0, 0.48f, 2.04f, 3.3f + 0.60f)
+        Matrix.rotateM(modelMatrix, 0, 46f, 1f, 0f, 0f)
         steeringWheelMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)

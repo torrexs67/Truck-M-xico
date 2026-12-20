@@ -60,7 +60,10 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -88,7 +91,6 @@ import com.example.data.GraphicsSettings
 import com.example.data.MexicoRoute
 import com.example.data.MusicPlayerState
 import com.example.data.PedalControlMode
-import com.example.data.ScreenOrientationMode
 import com.example.data.SteeringControlMode
 import com.example.data.TrailerCouplingPhase
 import com.example.data.TrailerType
@@ -1064,23 +1066,7 @@ fun DriveScreen(
                         )
                     }
 
-                    Text("Orientación y Espejos", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                        ScreenOrientationMode.entries.forEach { o ->
-                            val sel = graphics.orientationMode == o
-                            Surface(
-                                onClick = { onUpdateGraphics(graphics.copy(orientationMode = o)) },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (sel) SkyCyan.copy(alpha = 0.22f) else CabPanel,
-                                border = BorderStroke(1.dp, if (sel) SkyCyan else ChromeSilver.copy(alpha = 0.14f)),
-                                modifier = Modifier.weight(1f).height(48.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                    Text(o.label, style = MaterialTheme.typography.labelSmall, color = if (sel) SkyCyan else ChromeSilver)
-                                }
-                            }
-                        }
-                    }
+                    Text("Espejos", style = MaterialTheme.typography.labelSmall, color = SkyCyan)
 
                     Surface(
                         onClick = { onUpdateGraphics(graphics.copy(mirrorsEnabled = !graphics.mirrorsEnabled)) },
@@ -1705,21 +1691,27 @@ private fun WindshieldRainOverlay(
     isPaused: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val drops = remember {
+    // Layered translucent flowing water-sheet ribbons (no discrete circular beads)
+    val sheetBands = remember {
         val rng = Random(2026)
-        Array(78) {
+        Array(18) { idx ->
             GlassDrop(
-                u = rng.nextFloat(),
+                u = (idx / 18f) + (rng.nextFloat() - 0.5f) * 0.04f,
                 v = rng.nextFloat(),
-                radius = 2.4f + rng.nextFloat() * 4.0f,
-                speedMul = 0.55f + rng.nextFloat() * 1.15f,
-                streak = 6f + rng.nextFloat() * 13f,
-                alpha = 0.25f + rng.nextFloat() * 0.55f,
-                clearedCooldown = 0f
+                radius = 0.07f + rng.nextFloat() * 0.10f, // Normalized ribbon width
+                speedMul = 0.45f + rng.nextFloat() * 0.90f,
+                streak = 0.34f + rng.nextFloat() * 0.42f, // Normalized vertical flow length
+                alpha = 0.14f + rng.nextFloat() * 0.16f,
+                clearedCooldown = rng.nextFloat() * 6.28318f // Phase offset for gentle lateral wave
             )
         }
     }
+    // Polar arc clarity memory for left & right wiper blades (-84 deg to +24 deg -> 36 smooth slots)
+    val arcSlots = 36
+    val leftClearMap = remember { FloatArray(arcSlots) }
+    val rightClearMap = remember { FloatArray(arcSlots) }
     val clipGlassPath = remember { Path() }
+    var flowTime by remember { mutableFloatStateOf(0f) }
     var frameTick by remember { mutableIntStateOf(0) }
     val latestRenderer by rememberUpdatedState(renderer)
     val latestIntensity by rememberUpdatedState(rainIntensity)
@@ -1737,59 +1729,33 @@ private fun WindshieldRainOverlay(
                 if (latestPaused) return@withFrameNanos
 
                 val intensity = latestIntensity.coerceIn(0f, 1f)
-                val speedFactor = (0.16f + latestSpeed / 72f).coerceIn(0.16f, 2.0f)
-                val wOn = latestWipersOn
-                val wiperRad = Math.toRadians((-84f + (latestWiper + 1f) * 54f).toDouble()).toFloat()
-                // Exact normalized blade axis matching 3D wiper sweep (upward blade tilts screen-right for +wiperAngleNorm)
-                val bladeDirX = sin(wiperRad)
-                val bladeDirY = -cos(wiperRad)
+                val speedFactor = (0.35f + latestSpeed / 58f).coerceIn(0.35f, 2.2f)
+                flowTime += dt * (0.85f + intensity * 1.45f) * speedFactor
 
-                val quad = latestRenderer?.windshieldScreenQuad
-                val pivots = latestRenderer?.wiperPivotsScreen
-
-                for (i in drops.indices) {
-                    val d = drops[i]
-                    if (d.clearedCooldown > 0f) {
-                        d.clearedCooldown = (d.clearedCooldown - dt).coerceAtLeast(0f)
-                        if (d.clearedCooldown <= 0f) {
-                            d.alpha = 0.16f + intensity * 0.42f
-                        }
-                    } else {
-                        d.v += dt * (0.12f + intensity * 0.30f) * d.speedMul * speedFactor
-                        d.alpha = (d.alpha + dt * (0.42f + intensity * 0.85f)).coerceAtMost(0.88f)
-                        if (d.v > 1.02f) {
-                            d.v = -0.04f - (i % 6) * 0.03f
-                            d.u = ((d.u + 0.37f) % 1f)
-                            d.alpha = 0.32f + intensity * 0.5f
-                        }
+                for (i in sheetBands.indices) {
+                    val b = sheetBands[i]
+                    b.v += dt * (0.30f + intensity * 0.55f) * b.speedMul * speedFactor
+                    if (b.v - b.streak > 1.08f) {
+                        b.v = -0.06f - (i % 4) * 0.07f
                     }
+                }
 
-                    // Accurate polar arc wiper clearing mapped directly against projected glass UV coords
-                    if (wOn && d.alpha > 0.04f) {
-                        val sx: Float
-                        val sy: Float
-                        if (quad != null) {
-                            val topX = quad[0] + (quad[2] - quad[0]) * d.u
-                            val topY = quad[1] + (quad[3] - quad[1]) * d.u
-                            val botX = quad[6] + (quad[4] - quad[6]) * d.u
-                            val botY = quad[7] + (quad[5] - quad[7]) * d.u
-                            sx = topX + (botX - topX) * d.v
-                            sy = topY + (botY - topY) * d.v
-                        } else {
-                            sx = 0.14f + d.u * 0.72f
-                            sy = 0.15f + d.v * 0.42f
-                        }
+                // Refill cleared wiper arcs continuously as thick water pours back over the glass
+                val refillRate = (0.34f + intensity * 0.62f) * (0.75f + (latestSpeed / 120f).coerceAtMost(0.65f))
+                for (s in 0 until arcSlots) {
+                    leftClearMap[s] = (leftClearMap[s] - refillRate * dt).coerceAtLeast(0f)
+                    rightClearMap[s] = (rightClearMap[s] - refillRate * dt).coerceAtLeast(0f)
+                }
 
-                        val lpX = pivots?.get(0) ?: 0.36f
-                        val lpY = pivots?.get(1) ?: 0.62f
-                        val rpX = pivots?.get(2) ?: 0.72f
-                        val rpY = pivots?.get(3) ?: 0.62f
-
-                        val clearedByLeft = isDropHitByWiper(sx, sy, lpX, lpY, bladeDirX, bladeDirY)
-                        val clearedByRight = isDropHitByWiper(sx, sy, rpX, rpY, bladeDirX, bladeDirY)
-                        if (clearedByLeft || clearedByRight) {
-                            d.alpha = 0f
-                            d.clearedCooldown = (0.72f - intensity * 0.25f).coerceAtLeast(0.38f) + (i % 5) * 0.11f
+                if (latestWipersOn) {
+                    val slotF = ((latestWiper + 1f) * 0.5f * (arcSlots - 1)).coerceIn(0f, (arcSlots - 1).toFloat())
+                    val center = slotF.toInt()
+                    for (off in -2..2) {
+                        val idx = center + off
+                        if (idx in 0 until arcSlots) {
+                            val clearAmt = if (abs(off) <= 1) 1.0f else 0.72f
+                            if (clearAmt > leftClearMap[idx]) leftClearMap[idx] = clearAmt
+                            if (clearAmt > rightClearMap[idx]) rightClearMap[idx] = clearAmt
                         }
                     }
                 }
@@ -1798,7 +1764,9 @@ private fun WindshieldRainOverlay(
         }
     }
 
-    Canvas(modifier = modifier) {
+    Canvas(
+        modifier = modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+    ) {
         if (frameTick < 0) return@Canvas
         val quad = renderer?.windshieldScreenQuad ?: return@Canvas
         val w = size.width
@@ -1809,12 +1777,13 @@ private fun WindshieldRainOverlay(
         val brX = quad[4] * w; val brY = quad[5] * h
         val blX = quad[6] * w; val blY = quad[7] * h
 
-        // Skip drawing if the windshield is off-screen (e.g. driver turned completely backward)
         val minX = minOf(tlX, trX, brX, blX)
         val maxX = maxOf(tlX, trX, brX, blX)
         val minY = minOf(tlY, trY, brY, blY)
         val maxY = maxOf(tlY, trY, brY, blY)
         if (maxX < 0f || minX > w || maxY < 0f || minY > h) return@Canvas
+        val spanW = (maxX - minX).coerceAtLeast(24f)
+        val spanH = (maxY - minY).coerceAtLeast(24f)
 
         clipGlassPath.rewind()
         clipGlassPath.moveTo(tlX, tlY)
@@ -1824,61 +1793,144 @@ private fun WindshieldRainOverlay(
         clipGlassPath.close()
 
         val intensity = rainIntensity.coerceIn(0f, 1f)
-        val activeCount = (20 + intensity * (drops.size - 20)).toInt().coerceIn(0, drops.size)
+        val filmAlpha = (0.18f + intensity * 0.42f).coerceIn(0f, 0.62f)
+        val shimmer = sin(flowTime * 1.9f) * 0.03f
 
         clipPath(clipGlassPath) {
-            for (i in 0 until activeCount) {
-                val d = drops[i]
-                if (d.alpha < 0.05f || d.clearedCooldown > 0.01f) continue
+            // 1. Thick translucent flooded water haze across the entire windshield (creates wet blurry glass look)
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color(0xFFD6EAFA).copy(alpha = (filmAlpha * 0.92f + shimmer).coerceIn(0f, 0.68f)),
+                        Color(0xFFBBD7EE).copy(alpha = (filmAlpha * 0.78f).coerceIn(0f, 0.58f)),
+                        Color(0xFFCEE6F8).copy(alpha = (filmAlpha * 1.05f - shimmer).coerceIn(0f, 0.72f))
+                    ),
+                    startY = minY,
+                    endY = maxY
+                ),
+                topLeft = Offset(minX, minY),
+                size = androidx.compose.ui.geometry.Size(spanW, spanH)
+            )
 
-                val topX = tlX + (trX - tlX) * d.u
-                val topY = tlY + (trY - tlY) * d.u
-                val botX = blX + (brX - blX) * d.u
-                val botY = blY + (brY - blY) * d.u
-                val px = topX + (botX - topX) * d.v
-                val py = topY + (botY - topY) * d.v
-                val streakLen = d.streak * (0.55f + (speedKmh / 100f).coerceAtMost(1.7f))
+            // 2. Soft blurred condensation / pooled water clouds warping the view across the glass
+            for (p in 0 until 6) {
+                val uDrift = ((p * 0.19f + sin(flowTime * 0.42f + p * 1.3f) * 0.06f)).coerceIn(0.05f, 0.95f)
+                val vDrift = ((p * 0.23f + flowTime * (0.08f + (p % 3) * 0.03f)) % 1.0f)
+                val cx = minX + spanW * uDrift
+                val cy = minY + spanH * vDrift
+                val rad = spanW * (0.18f + (p % 3) * 0.06f)
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            Color(0xFFEAF6FF).copy(alpha = (0.11f + intensity * 0.16f)),
+                            Color(0xFFC2DFF4).copy(alpha = (0.05f + intensity * 0.08f)),
+                            Color.Transparent
+                        ),
+                        center = Offset(cx, cy),
+                        radius = rad
+                    ),
+                    radius = rad,
+                    center = Offset(cx, cy)
+                )
+            }
 
-                // Soft vertical rain trail strictly on glass
+            // 3. Broad transparent sheets of water rushing down the glass (zero dotted beads)
+            val windShear = (speedKmh / 140f).coerceIn(0f, 0.12f)
+            for (i in sheetBands.indices) {
+                val b = sheetBands[i]
+                val uWave = (b.u + sin(flowTime * 1.6f + b.clearedCooldown) * 0.018f).coerceIn(0f, 1f)
+                val vEnd = b.v.coerceIn(-0.1f, 1.15f)
+                val vStart = (b.v - b.streak).coerceIn(-0.2f, 1.15f)
+                val uTop = (uWave - (if (uWave < 0.5f) -1f else 1f) * windShear * 0.3f).coerceIn(0f, 1f)
+
+                val topX = tlX + (trX - tlX) * uTop
+                val topY = tlY + (trY - tlY) * uTop
+                val botX = blX + (brX - blX) * uWave
+                val botY = blY + (brY - blY) * uWave
+                val p0 = Offset(topX + (botX - topX) * vStart, topY + (botY - topY) * vStart)
+                val p1 = Offset(topX + (botX - topX) * vEnd, topY + (botY - topY) * vEnd)
+                val ribbonAlpha = (b.alpha * (0.45f + intensity * 0.85f)).coerceIn(0f, 0.34f)
                 drawLine(
-                    color = Color(0xFFBFE6FF).copy(alpha = d.alpha * 0.34f),
-                    start = Offset(px, py - streakLen),
-                    end = Offset(px, py),
-                    strokeWidth = d.radius * 0.62f,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFFE6F5FF).copy(alpha = ribbonAlpha),
+                            Color(0xFFCDE8FB).copy(alpha = ribbonAlpha * 0.65f),
+                            Color.Transparent
+                        ),
+                        start = p0,
+                        end = p1
+                    ),
+                    start = p0,
+                    end = p1,
+                    strokeWidth = b.radius * spanW,
                     cap = StrokeCap.Round
                 )
-                // Translucent outer droplet bead
-                drawCircle(
-                    color = Color(0xFFE0F4FF).copy(alpha = d.alpha * 0.56f),
-                    radius = d.radius,
-                    center = Offset(px, py)
+            }
+
+            // 4. Crisp squeegee-cleared fan arcs erased smoothly through the blurred water film (DstOut)
+            val pivots = renderer.wiperPivotsScreen
+            val lpX = (pivots?.get(0) ?: 0.36f) * w
+            val lpY = (pivots?.get(1) ?: 0.62f) * h
+            val rpX = (pivots?.get(2) ?: 0.72f) * w
+            val rpY = (pivots?.get(3) ?: 0.62f) * h
+            val bladeLen = spanH * 0.96f
+            val innerStart = spanH * 0.08f
+            val strokeW = (spanW / arcSlots) * 2.25f
+
+            for (s in 0 until arcSlots) {
+                val lClear = leftClearMap[s]
+                val rClear = rightClearMap[s]
+                if (lClear <= 0.02f && rClear <= 0.02f) continue
+                val norm = (s.toFloat() / (arcSlots - 1f)) * 2f - 1f
+                val rad = Math.toRadians((-84f + (norm + 1f) * 54f).toDouble()).toFloat()
+                val dx = sin(rad)
+                val dy = -cos(rad)
+                if (lClear > 0.02f) {
+                    drawLine(
+                        color = Color.Black.copy(alpha = (lClear * 0.92f).coerceIn(0f, 0.94f)),
+                        start = Offset(lpX + dx * innerStart, lpY + dy * innerStart),
+                        end = Offset(lpX + dx * bladeLen, lpY + dy * bladeLen),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.DstOut
+                    )
+                }
+                if (rClear > 0.02f) {
+                    drawLine(
+                        color = Color.Black.copy(alpha = (rClear * 0.92f).coerceIn(0f, 0.94f)),
+                        start = Offset(rpX + dx * innerStart, rpY + dy * innerStart),
+                        end = Offset(rpX + dx * bladeLen, rpY + dy * bladeLen),
+                        strokeWidth = strokeW,
+                        cap = StrokeCap.Round,
+                        blendMode = BlendMode.DstOut
+                    )
+                }
+            }
+
+            // 5. Subtle translucent white water-edge wake ahead of active moving wiper blades
+            if (wipersOn) {
+                val wRad = Math.toRadians((-84f + (wiperAngleNorm + 1f) * 54f).toDouble()).toFloat()
+                val wdx = sin(wRad)
+                val wdy = -cos(wRad)
+                val wakeColor = Color(0xFFF0F9FF).copy(alpha = 0.24f + intensity * 0.26f)
+                drawLine(
+                    color = wakeColor,
+                    start = Offset(lpX + wdx * innerStart, lpY + wdy * innerStart),
+                    end = Offset(lpX + wdx * bladeLen, lpY + wdy * bladeLen),
+                    strokeWidth = 6f,
+                    cap = StrokeCap.Round
                 )
-                // Bright specular highlight
-                drawCircle(
-                    color = Color.White.copy(alpha = d.alpha * 0.80f),
-                    radius = d.radius * 0.40f,
-                    center = Offset(px - d.radius * 0.28f, py - d.radius * 0.28f)
+                drawLine(
+                    color = wakeColor,
+                    start = Offset(rpX + wdx * innerStart, rpY + wdy * innerStart),
+                    end = Offset(rpX + wdx * bladeLen, rpY + wdy * bladeLen),
+                    strokeWidth = 6f,
+                    cap = StrokeCap.Round
                 )
             }
         }
     }
-}
-
-private fun isDropHitByWiper(
-    dropX: Float,
-    dropY: Float,
-    pivotX: Float,
-    pivotY: Float,
-    bladeDirX: Float,
-    bladeDirY: Float
-): Boolean {
-    val dx = dropX - pivotX
-    val dy = dropY - pivotY
-    // Project onto wiper blade arm (swept radius covers glass height)
-    val along = dx * bladeDirX + dy * bladeDirY
-    if (along !in 0.03f..0.49f) return false
-    val perp = abs(-dx * bladeDirY + dy * bladeDirX)
-    return perp < 0.056f
 }
 
 @Composable
