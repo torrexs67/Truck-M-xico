@@ -540,7 +540,7 @@ class TruckGLRenderer(
         val maxIdx = (roadWorld.totalLength / chunkSizeMeters).toInt()
         // Wider streaming window ahead AND behind so rear/orbit views and highways reach far to the horizon!
         val backCount = 3
-        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 4).coerceIn(4, 6)
+        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 2).coerceIn(3, 5)
         val minKeep = (currentIdx - backCount).coerceAtLeast(0)
         val maxKeep = (currentIdx + aheadCount).coerceAtMost(maxIdx)
 
@@ -561,7 +561,7 @@ class TruckGLRenderer(
                     val startS = idx * chunkSizeMeters
                     val endS = ((idx + 1) * chunkSizeMeters).coerceAtMost(roadWorld.totalLength)
                     if (endS > startS + 1f) {
-                        val nodes = roadWorld.buildWindowNodes(startS, endS, 16f)
+                        val nodes = roadWorld.buildWindowNodes(startS, endS, 10f)
                         streamChunks[idx] = LowPolyMeshBuilder.buildRoadChunk(nodes, roadWorld.route.biome)
                     }
                 }
@@ -588,7 +588,7 @@ class TruckGLRenderer(
             smokeSystem.update(
                 dt = smokeDt,
                 truckX = state.worldX,
-                truckY = state.worldY + state.suspensionOffsetY,
+                truckY = state.worldY,
                 truckZ = state.worldZ,
                 truckHeadingRad = state.truckHeadingRad,
                 truckSpeedMs = state.speedMs,
@@ -615,7 +615,7 @@ class TruckGLRenderer(
             ensureMirrorFbos(res)
             val mW = res
             val mH = (res * 1.45f).toInt()
-            if (tier == 0) {
+            if (tier <= 1) {
                 if (totalFrames % 2 == 0) {
                     renderMirrorPass(state, leftMirrorFbo, mW, mH, isLeft = true)
                 } else {
@@ -672,25 +672,32 @@ class TruckGLRenderer(
             drawMesh(mesh)
         }
 
-        // 3. Streamed Mexican props
+        // 3. Streamed Mexican props (frustum-culled behind camera + small foliage culled sooner on Low/Medium)
         val baseLimitSq = drawDist * drawDist
+        val smallLimit = drawDist * if (tier <= 1) 0.72f else 0.90f
+        val smallLimitSq = smallLimit * smallLimit
         val mtnLimit = drawDist + 180f
         val mtnLimitSq = mtnLimit * mtnLimit
         val landmarkLimit = drawDist + 140f
         val landmarkLimitSq = landmarkLimit * landmarkLimit
         val cityLimit = drawDist + 80f
         val cityLimitSq = cityLimit * cityLimit
+        val camFwdX = -viewMatrix[2]
+        val camFwdZ = -viewMatrix[10]
         for (i in cachedProps.indices) {
             val prop = cachedProps[i]
-            val dx = prop.x - state.worldX
-            val dz = prop.z - state.worldZ
+            val dx = prop.x - camEyeX
+            val dz = prop.z - camEyeZ
+            val distSq = dx * dx + dz * dz
+            if (distSq > 784f && (dx * camFwdX + dz * camFwdZ) < -24f) continue
             val limitSq = when (prop.kind) {
                 PropKind.MOUNTAIN_PEAK -> mtnLimitSq
                 PropKind.COMPANY_WAREHOUSE, PropKind.GAS_STATION -> landmarkLimitSq
                 PropKind.CITY_BUILDING, PropKind.PUEBLO_CHURCH -> cityLimitSq
+                PropKind.CACTUS_NOPAL, PropKind.BUSH_SHRUB, PropKind.GRASS_CLUMP, PropKind.STREET_LAMP -> smallLimitSq
                 else -> baseLimitSq
             }
-            if (dx * dx + dz * dz <= limitSq) {
+            if (distSq <= limitSq) {
                 val mesh = propMeshes[prop.kind] ?: continue
                 setModelTransform(modelMatrix, prop.x, prop.y, prop.z, prop.yawRad, scale = prop.scale)
                 drawMesh(mesh)
@@ -724,7 +731,7 @@ class TruckGLRenderer(
         drawTrafficVehicles(state, drawDist, truckS)
 
         // 5. Player tractor / 3D Cabin + Rotating Steering Wheel + Functional Driver Hands + Gear Shifter + Door + Mirrors
-        val tractorY = state.worldY + state.suspensionOffsetY
+        val tractorY = state.worldY
         if (!isCabView) {
             GLES20.glDisable(GLES20.GL_CULL_FACE)
             GLES20.glUniform1f(uIsCabInteriorHandle, 0.0f)
@@ -938,7 +945,7 @@ class TruckGLRenderer(
         val trRoll: Float
         if (state.trailerAttached) {
             trX = state.worldX - sin(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
-            trY = state.worldY + state.trailerSuspensionOffsetY + 2.5f * sin(state.pitchRad)
+            trY = state.worldY + 2.5f * sin(state.pitchRad)
             trZ = state.worldZ - cos(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
             trHeading = state.trailerHeadingRad
             trPitch = state.trailerPitchRad
@@ -1523,10 +1530,10 @@ class TruckGLRenderer(
         for (hIdx in 0..2) {
             val lat = offsets[hIdx]
             val sx = state.worldX + rxT * lat - sinT * 1.15f
-            val sy = state.worldY + 1.66f + state.suspensionOffsetY
+            val sy = state.worldY + 1.66f
             val sz = state.worldZ + rzT * lat - cosT * 1.15f
             val ex = trX + rxTr * lat + sinTr * 0.10f
-            val ey = trY + 1.38f + state.trailerSuspensionOffsetY
+            val ey = trY + 1.38f
             val ez = trZ + rzTr * lat + cosTr * 0.10f
 
             buf.clear()
@@ -1745,7 +1752,7 @@ class TruckGLRenderer(
         val frontZ = if (isEuroCoe) 2.38f else 3.16f
         val rightX = -cosH; val rightZ = sinH
         val fwdX = sinH; val fwdZ = cosH
-        val baseY = state.worldY + state.suspensionOffsetY
+        val baseY = state.worldY
 
         // Build camera-facing billboard basis once so halos look smooth from EVERY 360-degree angle!
         val fx = camEyeX - state.worldX; val fz = camEyeZ - state.worldZ

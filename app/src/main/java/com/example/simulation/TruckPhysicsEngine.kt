@@ -974,7 +974,7 @@ class TruckPhysicsEngine(
             )
         }
 
-        val (nearSample, currentLat) = roadWorld.findNearestOnSpline(s.worldX, s.worldZ)
+        val (nearSample, currentLat) = roadWorld.findNearestOnSpline(s.worldX, s.worldZ, s.distanceMeters)
         val effClutch = if (controls.transmissionMode == TransmissionMode.MANUAL_CLUTCH) {
             clutchInput.coerceIn(0f, 1f)
         } else 0f
@@ -1172,7 +1172,7 @@ class TruckPhysicsEngine(
         var nextX = s.worldX + sin(nextHeading) * nextSpeedMs * dt
         var nextZ = s.worldZ + cos(nextHeading) * nextSpeedMs * dt
 
-        val (updatedSample, updatedLat) = roadWorld.findNearestOnSpline(nextX, nextZ)
+        val (updatedSample, updatedLat) = roadWorld.findNearestOnSpline(nextX, nextZ, s.distanceMeters)
         val clampedLat = updatedLat.coerceIn(-85f, 85f)
         if (abs(updatedLat) > 85f) {
             val rx = -cos(updatedSample.headingRad)
@@ -1185,8 +1185,9 @@ class TruckPhysicsEngine(
             roadWorld.isInsideCompanyYardPad(updatedSample.s, clampedLat)
         val offRoadBlend = if (onPad) 0f else ((abs(clampedLat) - 9.5f) / 14f).coerceIn(0f, 1f)
         val rawGroundY = updatedSample.y - offRoadBlend * 1.45f + 0.04f
-        // Tight ground-hugging vertical tracking so tires never float or sink through hills/slopes!
-        smoothGroundY += (rawGroundY - smoothGroundY) * min(1f, dt * 24f)
+        // Lock tractor elevation directly to the C1 Hermite road surface for silky-smooth, stair-step-free gliding
+        val groundY = rawGroundY
+        smoothGroundY = groundY
 
         val trailerWheelbase = 11.5f
         val headingDiff = normalizeAngle(nextHeading - s.trailerHeadingRad)
@@ -1201,14 +1202,15 @@ class TruckPhysicsEngine(
         val hitchZ = nextZ - cos(nextHeading) * 2.5f
         val rearTandemX = hitchX - sin(trailerHeading) * 9.7f
         val rearTandemZ = hitchZ - cos(trailerHeading) * 9.7f
-        val (rearSample, rearLat) = roadWorld.findNearestOnSpline(rearTandemX, rearTandemZ)
+        val (rearSample, rearLat) = roadWorld.findNearestOnSpline(rearTandemX, rearTandemZ, (updatedSample.s - 12f).coerceAtLeast(0f))
         val rearOnPad = roadWorld.isInsideGasStationPad(rearSample.s, rearLat) ||
             roadWorld.isInsideCompanyYardPad(rearSample.s, rearLat)
         val rearOffBlend = if (rearOnPad) 0f else ((abs(rearLat) - 9.5f) / 14f).coerceIn(0f, 1f)
         val rawRearGroundY = rearSample.y - rearOffBlend * 1.45f + 0.04f
-        smoothRearGroundY += (rawRearGroundY - smoothRearGroundY) * min(1f, dt * 24f)
+        val rearGroundY = rawRearGroundY
+        smoothRearGroundY = rearGroundY
 
-        // Road imperfections (potholes, spilled sand, patches) -> damped vertical suspension jolt + thud sound
+        // Road imperfections trigger subtle audio feedback only (no vertical chassis or tire jumping!)
         val absNowMs = abs(nextSpeedMs)
         var bumpImpulse = 0f
         if (!onPad && absNowMs > 2.2f && abs(updatedSample.s - lastBumpS) > 4.5f) {
@@ -1216,15 +1218,13 @@ class TruckPhysicsEngine(
                 val imp = roadWorld.roadImperfections[k]
                 if (abs(imp.s - updatedSample.s) < imp.radius + 1.4f && abs(imp.laneOffset - clampedLat) < imp.radius + 1.3f) {
                     bumpImpulse = when (imp.kind) {
-                        RoadImperfectionKind.POTHOLE -> 0.85f * (absNowMs / 24f).coerceIn(0.3f, 1.0f)
-                        RoadImperfectionKind.SAND_SPILL -> 0.30f * (absNowMs / 24f).coerceIn(0.25f, 0.8f)
-                        RoadImperfectionKind.ASPHALT_PATCH -> 0.22f
+                        RoadImperfectionKind.POTHOLE -> 0.55f * (absNowMs / 24f).coerceIn(0.3f, 1.0f)
+                        RoadImperfectionKind.SAND_SPILL -> 0.25f * (absNowMs / 24f).coerceIn(0.25f, 0.8f)
+                        RoadImperfectionKind.ASPHALT_PATCH -> 0f
                         RoadImperfectionKind.OIL_STREAK -> 0f
                     }
                     if (bumpImpulse > 0.1f) {
                         lastBumpS = updatedSample.s
-                        suspVelY -= bumpImpulse * 1.05f
-                        trailerSuspVelY -= bumpImpulse * 0.65f
                         if (imp.kind == RoadImperfectionKind.POTHOLE) {
                             callbacks?.onRoadBump(bumpImpulse)
                         }
@@ -1233,37 +1233,16 @@ class TruckPhysicsEngine(
                 }
             }
         }
-        // Multi-axis air-ride suspension tuned per truck class & trailer type (wheels NEVER sink below road!)
         val isEuroRig = truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_SCANYO ||
             truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_FH16 ||
             truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_ACTROS ||
             truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_MANO ||
             truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_DAFO
-        val tractorSuspK = if (isEuroRig) 44f else 31f // Euro cabovers firmer; US sleepers plush long-travel air-ride
-        val tractorSuspDamp = if (isEuroRig) 9.8f else 7.4f
-        val trSuspK = when (trailerType) {
-            TrailerType.TANKER, TrailerType.GRAIN_HOPPER -> 26f
-            TrailerType.DRY_VAN, TrailerType.REEFER, TrailerType.CAR_HAULER -> 29f
-            TrailerType.FLATBED, TrailerType.FLATBED_MACHINERY, TrailerType.LOWBOY -> 38f
-        }
-        val trSuspDamp = when (trailerType) {
-            TrailerType.TANKER, TrailerType.GRAIN_HOPPER -> 6.8f
-            TrailerType.DRY_VAN, TrailerType.REEFER, TrailerType.CAR_HAULER -> 7.6f
-            TrailerType.FLATBED, TrailerType.FLATBED_MACHINERY, TrailerType.LOWBOY -> 9.4f
-        }
-        val roadMicroWave = (sin(updatedSample.s * 0.42f) * 0.008f + sin(updatedSample.s * 1.15f) * 0.004f) *
-            (absNowMs / 25f).coerceIn(0f, 1f)
-        val roadRough = (if (offRoad) sin(updatedSample.s * 2.1f) * 0.036f else 0f) + roadMicroWave
-        val brakeDip = if (brakingNow && absNowMs > 1f) (0.018f * scaledBrakeInput) else 0f
-        suspVelY += (-(suspY - (roadRough - brakeDip)) * tractorSuspK - suspVelY * tractorSuspDamp) * dt
-        suspY = (suspY + suspVelY * dt).coerceIn(-0.045f, 0.16f)
-        val trRoadWave = (sin((updatedSample.s - 9.7f) * 0.42f) * 0.009f + sin((updatedSample.s - 9.7f) * 1.15f) * 0.004f) *
-            (absNowMs / 25f).coerceIn(0f, 1f)
-        val trRough = (if (!rearOnPad && abs(rearLat) > 7.6f) sin((updatedSample.s - 9.7f) * 1.9f) * 0.032f else 0f) + trRoadWave
-        trailerSuspVelY += (-(trailerSuspY - trRough) * trSuspK - trailerSuspVelY * trSuspDamp) * dt
-        trailerSuspY = (trailerSuspY + trailerSuspVelY * dt).coerceIn(-0.045f, 0.16f)
-        val groundY = smoothGroundY
-        val rearGroundY = smoothRearGroundY
+        // Keep vertical suspension offsets locked to zero so wheels and trailer stay 100% glued to asphalt
+        suspVelY = 0f
+        suspY = 0f
+        trailerSuspVelY = 0f
+        trailerSuspY = 0f
 
         // 6. ADVANCED TRAFFIC AI (ZERO SIDEWAYS SKATING: velocity-coupled steering + exact heading!)
         var bumpTimer = (s.collisionBumpTimer - dt).coerceAtLeast(0f)
@@ -1825,43 +1804,39 @@ class TruckPhysicsEngine(
             }
         }
 
-        // Realistic subtle tractor & trailer tilt matched to each truck's suspension compliance
-        val accelMs2 = (nextSpeedMs - speedMs) / dt
+        // Smooth road-following pitch (zero noisy frame-to-frame accel spikes!) with subtle damped roll
         val yawVel = yawDelta / dt
         roadWorld.sampleInto((updatedSample.s + 2.6f).coerceAtMost(roadWorld.totalLength - 0.1f), frontAxleScratch)
         roadWorld.sampleInto((updatedSample.s - 3.0f).coerceAtLeast(0f), rearAxleScratch)
         val tractorRoadSlope = atan2(frontAxleScratch.y - rearAxleScratch.y, 5.6f) * headingAlign
-        val pitchCompliance = if (isEuroRig) 0.0010f else 0.0016f
-        val rollCompliance = if (isEuroRig) 0.0022f else 0.0034f
-        val targetPitch = (-accelMs2 * pitchCompliance).coerceIn(-0.0085f, 0.0085f) - tractorRoadSlope
-        val shoulderTilt = if (offRoad) (if (clampedLat >= 0f) 0.022f else -0.022f) else 0f
-        val cornerRoll = (-nextSpeedMs * yawVel * rollCompliance) + (-newSteer * (nextSpeedMs / 28f) * rollCompliance * 0.85f)
-        val targetRoll = (cornerRoll + shoulderTilt * 0.18f).coerceIn(-0.0095f, 0.0095f)
-        val pitchRad = s.pitchRad + (targetPitch - s.pitchRad) * min(1f, dt * if (isEuroRig) 13f else 9.5f)
-        val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * if (isEuroRig) 7.5f else 5.4f)
+        val rollCompliance = if (isEuroRig) 0.0018f else 0.0024f
+        val targetPitch = -tractorRoadSlope
+        val cornerRoll = (-nextSpeedMs * yawVel * rollCompliance) + (-newSteer * (nextSpeedMs / 28f) * rollCompliance * 0.65f)
+        val targetRoll = cornerRoll.coerceIn(-0.0075f, 0.0075f)
+        val pitchRad = s.pitchRad + (targetPitch - s.pitchRad) * min(1f, dt * 16f)
+        val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * 6.5f)
 
         val hitchWorldY = groundY + 2.5f * sin(pitchRad)
-        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f) - (accelMs2 * 0.0007f).coerceIn(-0.0045f, 0.0045f)
+        val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f)
         val trailerPitchRad = if (trailerAttached) {
-            s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 11f)
+            s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 16f)
         } else {
             parkedTrailerPitch
         }
 
-        // Heavy-trailer body roll proportional to center-of-gravity height & fifth-wheel transfer
+        // Subtle damped trailer roll in turns with zero jitter
         val cargoRollMult = when (trailerType) {
-            TrailerType.TANKER, TrailerType.REEFER, TrailerType.CAR_HAULER -> 1.45f
-            TrailerType.DRY_VAN, TrailerType.GRAIN_HOPPER -> 1.25f
-            TrailerType.FLATBED, TrailerType.FLATBED_MACHINERY, TrailerType.LOWBOY -> 0.88f
+            TrailerType.TANKER, TrailerType.REEFER, TrailerType.CAR_HAULER -> 1.30f
+            TrailerType.DRY_VAN, TrailerType.GRAIN_HOPPER -> 1.15f
+            TrailerType.FLATBED, TrailerType.FLATBED_MACHINERY, TrailerType.LOWBOY -> 0.85f
         }
         val trailerYawRate = normalizeAngle(trailerHeading - s.trailerHeadingRad) / dt
-        val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 28f) * 0.032f
-        val trailerShoulderTilt = if (!rearOnPad && abs(rearLat) > 7.6f) (if (rearLat >= 0f) 0.025f else -0.025f) else 0f
+        val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 28f) * 0.024f
         val targetTrailerRoll = (
-            ((-nextSpeedMs * trailerYawRate * 0.0032f) + fifthWheelSway * 0.14f) * cargoRollMult +
-                rollRad * 0.25f + trailerShoulderTilt * 0.16f
-        ).coerceIn(-0.011f, 0.011f)
-        val trailerRollRad = if (trailerAttached) s.trailerRollRad + (targetTrailerRoll - s.trailerRollRad) * min(1f, dt * 4.5f) else 0f
+            ((-nextSpeedMs * trailerYawRate * 0.0024f) + fifthWheelSway * 0.12f) * cargoRollMult +
+                rollRad * 0.22f
+        ).coerceIn(-0.0085f, 0.0085f)
+        val trailerRollRad = if (trailerAttached) s.trailerRollRad + (targetTrailerRoll - s.trailerRollRad) * min(1f, dt * 5.0f) else 0f
 
         // 3-stage hand-gated gear shifter: lever ONLY moves while right hand grips knob (shiftHandTimer in 0.68..0.30)!
         val (gearRestPitch, gearRestRoll) = shifterAnglesForGear(gear)
@@ -2159,8 +2134,8 @@ class TruckPhysicsEngine(
             companyBayZ = bayZ,
             companyBayHeadingRad = bayHeading,
             distanceToBayMeters = distToBay,
-            suspensionOffsetY = suspY,
-            trailerSuspensionOffsetY = trailerSuspY,
+            suspensionOffsetY = 0f,
+            trailerSuspensionOffsetY = 0f,
             exhaustSmokeIntensity = exhaustIntensity,
             exhaustSmokeBlackness = exhaustBlackness,
             shiftHandActiveTimer = shiftHandTimer,

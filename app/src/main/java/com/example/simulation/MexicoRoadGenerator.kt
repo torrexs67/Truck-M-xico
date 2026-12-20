@@ -697,44 +697,65 @@ class MexicoRoadWorld(
     /**
      * Finds the nearest point along the 1:1 highway spline for true free-roam physics.
      */
-    fun findNearestOnSpline(worldX: Float, worldZ: Float): Pair<RoadSample, Float> {
-        val searchStart = (lastHintIdx - 4).coerceAtLeast(0)
-        val searchEnd = (lastHintIdx + 6).coerceAtMost(coarseNodes.size - 2)
-        var bestIdx = lastHintIdx.coerceIn(0, coarseNodes.size - 2)
+    fun findNearestOnSpline(worldX: Float, worldZ: Float, hintS: Float = -1f): Pair<RoadSample, Float> {
+        val lastSeg = coarseNodes.size - 2
+        val centerIdx = if (hintS >= 0f) {
+            (hintS / coarseStep).toInt().coerceIn(0, lastSeg)
+        } else {
+            lastHintIdx.coerceIn(0, lastSeg)
+        }
+        val searchStart = (centerIdx - 4).coerceAtLeast(0)
+        val searchEnd = (centerIdx + 5).coerceAtMost(lastSeg)
+        var bestIdx = centerIdx
+        var bestT = 0f
         var bestDistSq = Float.MAX_VALUE
 
         for (i in searchStart..searchEnd) {
-            val n = coarseNodes[i]
-            val dx = worldX - n.x
-            val dz = worldZ - n.z
+            val a = coarseNodes[i]
+            val b = coarseNodes[i + 1]
+            val abX = b.x - a.x
+            val abZ = b.z - a.z
+            val abLenSq = (abX * abX + abZ * abZ).coerceAtLeast(1e-4f)
+            val t = (((worldX - a.x) * abX + (worldZ - a.z) * abZ) / abLenSq).coerceIn(0f, 1f)
+            val px = a.x + abX * t
+            val pz = a.z + abZ * t
+            val dx = worldX - px
+            val dz = worldZ - pz
             val d2 = dx * dx + dz * dz
             if (d2 < bestDistSq) {
                 bestDistSq = d2
                 bestIdx = i
+                bestT = t
             }
         }
 
         if (bestDistSq > 450f * 450f) {
-            for (i in 0 until coarseNodes.size - 1) {
-                val n = coarseNodes[i]
-                val dx = worldX - n.x
-                val dz = worldZ - n.z
+            for (i in 0..lastSeg) {
+                val a = coarseNodes[i]
+                val b = coarseNodes[i + 1]
+                val abX = b.x - a.x
+                val abZ = b.z - a.z
+                val abLenSq = (abX * abX + abZ * abZ).coerceAtLeast(1e-4f)
+                val t = (((worldX - a.x) * abX + (worldZ - a.z) * abZ) / abLenSq).coerceIn(0f, 1f)
+                val px = a.x + abX * t
+                val pz = a.z + abZ * t
+                val dx = worldX - px
+                val dz = worldZ - pz
                 val d2 = dx * dx + dz * dz
                 if (d2 < bestDistSq) {
                     bestDistSq = d2
                     bestIdx = i
+                    bestT = t
                 }
             }
         }
 
-        lastHintIdx = bestIdx
+        if (hintS < 0f) {
+            lastHintIdx = bestIdx
+        }
         val a = coarseNodes[bestIdx]
         val b = coarseNodes[bestIdx + 1]
-        val abX = b.x - a.x
-        val abZ = b.z - a.z
-        val abLenSq = (abX * abX + abZ * abZ).coerceAtLeast(1f)
-        val t = (((worldX - a.x) * abX + (worldZ - a.z) * abZ) / abLenSq).coerceIn(0f, 1f)
-        val sExact = (a.s + (b.s - a.s) * t).coerceIn(0f, totalLength - 0.1f)
+        val sExact = (a.s + (b.s - a.s) * bestT).coerceIn(0f, totalLength - 0.1f)
         val sample = sampleAtDistance(sExact)
 
         val rx = -cos(sample.headingRad)

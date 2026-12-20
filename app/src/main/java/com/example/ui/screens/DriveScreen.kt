@@ -67,6 +67,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -236,7 +238,68 @@ fun DriveScreen(
                 renderScale = graphics.renderScale,
                 onCabLookDelta = onCabLookDelta,
                 onZoomDelta = onZoomDelta,
+                enableTouchHandlers = false,
                 modifier = Modifier.fillMaxSize()
+            )
+            // Pure Compose multi-touch camera-look & pinch-zoom layer so holding the walking joystick
+            // or any steering/pedal/switch button NEVER blocks rotating the camera with another finger!
+            val latestLookDelta by rememberUpdatedState(onCabLookDelta)
+            val latestZoomDelta by rememberUpdatedState(onZoomDelta)
+            val latestDisableLook by rememberUpdatedState(isEditingControls || isSleeping)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            var activeLookId: PointerId? = null
+                            var lastLookPos = Offset.Zero
+                            var lastPinchDist = 0f
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Main)
+                                if (latestDisableLook) {
+                                    activeLookId = null
+                                    lastPinchDist = 0f
+                                    continue
+                                }
+                                val pressed = event.changes.filter { it.pressed && !it.isConsumed }
+                                if (pressed.isEmpty()) {
+                                    activeLookId = null
+                                    lastPinchDist = 0f
+                                    continue
+                                }
+                                if (pressed.size >= 2) {
+                                    val p0 = pressed[0].position
+                                    val p1 = pressed[1].position
+                                    val dist = hypot(p1.x - p0.x, p1.y - p0.y)
+                                    if (lastPinchDist > 10f && dist > 10f) {
+                                        val factor = (dist / lastPinchDist).coerceIn(0.85f, 1.18f)
+                                        if (abs(factor - 1f) > 0.012f) {
+                                            latestZoomDelta(factor)
+                                        }
+                                    }
+                                    lastPinchDist = dist
+                                    activeLookId = pressed[0].id
+                                    lastLookPos = pressed[0].position
+                                    pressed.forEach { it.consume() }
+                                } else {
+                                    lastPinchDist = 0f
+                                    val p = pressed[0]
+                                    if (activeLookId != p.id) {
+                                        activeLookId = p.id
+                                        lastLookPos = p.position
+                                    } else {
+                                        val dx = p.position.x - lastLookPos.x
+                                        val dy = p.position.y - lastLookPos.y
+                                        lastLookPos = p.position
+                                        if (abs(dx) > 0.1f || abs(dy) > 0.1f) {
+                                            latestLookDelta(dx * 0.28f, -dy * 0.20f)
+                                        }
+                                    }
+                                    p.consume()
+                                }
+                            }
+                        }
+                    }
             )
         }
 

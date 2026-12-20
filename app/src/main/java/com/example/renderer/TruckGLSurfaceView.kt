@@ -20,7 +20,8 @@ class InteractiveTruckGLSurfaceView(
     context: Context,
     renderer: GLSurfaceView.Renderer,
     private val onOrbitDelta: (Float, Float) -> Unit,
-    private val onZoomScaleFactor: (Float) -> Unit = {}
+    private val onZoomScaleFactor: (Float) -> Unit = {},
+    private val enableTouchHandlers: Boolean = true
 ) : GLSurfaceView(context) {
 
     private var lastX = 0f
@@ -65,6 +66,7 @@ class InteractiveTruckGLSurfaceView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!enableTouchHandlers) return false
         if (event.pointerCount >= 2) {
             scaleDetector.onTouchEvent(event)
         } else {
@@ -145,6 +147,7 @@ fun TruckGLViewport(
     renderScale: Float,
     onCabLookDelta: (Float, Float) -> Unit,
     onZoomDelta: (Float) -> Unit,
+    enableTouchHandlers: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -153,7 +156,8 @@ fun TruckGLViewport(
             context = context,
             renderer = renderer,
             onOrbitDelta = onCabLookDelta,
-            onZoomScaleFactor = onZoomDelta
+            onZoomScaleFactor = onZoomDelta,
+            enableTouchHandlers = enableTouchHandlers
         )
     }
     var appliedScale by remember { mutableFloatStateOf(-1f) }

@@ -2,6 +2,7 @@ package com.example.viewmodel
 
 import android.app.Application
 import android.net.Uri
+import android.view.Choreographer
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AudioSettings
@@ -113,6 +114,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private var physicsEngine: TruckPhysicsEngine? = null
     private var simLoopJob: Job? = null
+    private var vsyncCallback: Choreographer.FrameCallback? = null
     private var deliveryRewarded = false
 
     // Live touch inputs (volatile for 60Hz loop)
@@ -224,18 +226,36 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun startPhysicsLoop(engine: TruckPhysicsEngine, renderer: TruckGLRenderer) {
         simLoopJob?.cancel()
-        simLoopJob = viewModelScope.launch {
-            var lastNs = System.nanoTime()
-            var lastSaveNs = lastNs
-            var uiTickCounter = 0
-            while (isActive) {
-                val targetDelayMs = if (_graphicsSettings.value.targetFps <= 35) 32L else 16L
-                delay(targetDelayMs)
-                val now = System.nanoTime()
-                val dt = ((now - lastNs) / 1_000_000_000f).coerceIn(0.004f, 0.05f)
-                lastNs = now
+        simLoopJob = null
+        vsyncCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
 
-                if (_isPaused.value) continue
+        var lastNs = 0L
+        var lastSaveNs = 0L
+        var smoothDt = 1f / 60f
+        var frameParity = 0
+        var uiTickCounter = 0
+
+        val callback = object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                if (vsyncCallback !== this) return
+                Choreographer.getInstance().postFrameCallback(this)
+
+                if (lastNs == 0L) {
+                    lastNs = frameTimeNanos
+                    lastSaveNs = frameTimeNanos
+                    return
+                }
+                val rawDt = ((frameTimeNanos - lastNs) / 1_000_000_000f).coerceIn(0.008f, 0.033f)
+                val targetLowFps = _graphicsSettings.value.targetFps <= 35
+                frameParity++
+                if (targetLowFps && (frameParity and 1) == 1) {
+                    return
+                }
+                lastNs = frameTimeNanos
+                smoothDt += (rawDt - smoothDt) * 0.25f
+                val dt = smoothDt.coerceIn(0.008f, 0.033f)
+
+                if (_isPaused.value) return
 
                 val gfx = _graphicsSettings.value
                 engine.setRefuelingHeld(refuelHoldInput)
@@ -317,7 +337,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     nextState.cruiseTargetSpeedKmh != prevUi.cruiseTargetSpeedKmh ||
                     nextState.deliveryCompleted != prevUi.deliveryCompleted
 
-                if (discreteChanged || targetDelayMs > 20L || (uiTickCounter and 1) == 0) {
+                if (discreteChanged || targetLowFps || (uiTickCounter and 1) == 0) {
                     _simState.value = nextState
                 }
 
@@ -325,12 +345,14 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     deliveryRewarded = true
                     awardDeliveryReward()
                     clearSavedTrip()
-                } else if (!nextState.deliveryCompleted && (now - lastSaveNs) >= 4_000_000_000L) {
-                    lastSaveNs = now
+                } else if (!nextState.deliveryCompleted && (frameTimeNanos - lastSaveNs) >= 4_000_000_000L) {
+                    lastSaveNs = frameTimeNanos
                     saveActiveTripNow()
                 }
             }
         }
+        vsyncCallback = callback
+        Choreographer.getInstance().postFrameCallback(callback)
     }
 
     private fun awardDeliveryReward() {
@@ -377,6 +399,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
         simLoopJob?.cancel()
         simLoopJob = null
+        vsyncCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+        vsyncCallback = null
         audioEngine.stop()
         musicRepo.resumeAfterGamePause()
         _isPaused.value = false
