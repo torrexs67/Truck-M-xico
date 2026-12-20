@@ -82,6 +82,9 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var tollBeepTimer = 0f
     @Volatile private var hoodLatchTimer = 0f
     @Volatile private var hoodOpening = true
+    @Volatile private var autoClutchTimer = 0f
+    @Volatile private var autoClutchDur = 0.28f
+    @Volatile private var autoClutchIsUpshift = true
     @Volatile private var soundProfile = EngineSoundProfile(
         baseFreqMult = 1.0f,
         subWeight = 0.72f,
@@ -160,8 +163,14 @@ class TruckAudioEngine : TruckAudioCallbacks {
     }
 
     override fun onGearShift() {
-        // Silenced per user request: only natural RPM drop/rise and gentle turbo breath.
+        // Silenced mechanical clunk; smooth RPM & clutch space handles transitions.
         shiftClunkTimer = 0f
+    }
+
+    override fun onAutoShiftClutchSpace(isUpshift: Boolean) {
+        autoClutchIsUpshift = isUpshift
+        autoClutchDur = if (isUpshift) 0.30f else 0.25f
+        autoClutchTimer = autoClutchDur
     }
 
     override fun onGearGrind() {
@@ -447,7 +456,16 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     exhRes += ((lp1 - lp2) - exhRes) * (if (prof.isV8) 0.072f else if (prof.engineChar == 1) 0.065f else 0.095f)
 
                     val engGain = ((rpm - 120f) / 540f).coerceIn(0f, 1f)
-                    dieselSample = (lp2 * 0.84f + exhRes * 0.48f) * (0.48f + throttle * 0.52f) * engGain
+                    // Brief automatic transmission clutch-disengage torque-interrupt space (unload dip + smooth re-engage swell!)
+                    val clutchDipMult = if (autoClutchTimer > 0f) {
+                        val frac = 1f - (autoClutchTimer / autoClutchDur).coerceIn(0f, 1f)
+                        when {
+                            frac < 0.28f -> 1f - (frac / 0.28f) * 0.72f
+                            frac < 0.62f -> 0.28f
+                            else -> 0.28f + ((frac - 0.62f) / 0.38f) * 0.72f
+                        }
+                    } else 1f
+                    dieselSample = (lp2 * 0.84f + exhRes * 0.48f) * (0.48f + throttle * 0.52f) * engGain * clutchDipMult
 
                     // Deep staccato Jake Brake / VEB compression-release bark tailored per engine
                     if (jake) {
@@ -574,9 +592,22 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += (highPassNoise * 0.68f + noiseLp * 0.44f + rumbleLp * 0.40f) * env * env * 0.62f
                 }
 
-                // Gear shift sound removed intentionally — only smooth RPM & engine transition
+                // Gear shift mechanical clunk removed intentionally; play crisp AMT clutch-space breath on auto shifts
                 if (shiftClunkTimer > 0f) {
                     shiftClunkTimer = 0f
+                }
+                if (autoClutchTimer > 0f) {
+                    autoClutchTimer -= dt
+                    val frac = 1f - (autoClutchTimer / autoClutchDur).coerceIn(0f, 1f)
+                    // Subtle pneumatic clutch-actuator sigh + soft flywheel coast rumble in the quiet gap
+                    val airEnv = sin(frac * PI.toFloat())
+                    val breath = if (autoClutchIsUpshift) {
+                        (noiseLp * 0.16f + highPassNoise * 0.055f) * airEnv * airEnv
+                    } else {
+                        (noiseLp * 0.12f + rumbleLp * 0.24f) * airEnv
+                    }
+                    val softThump = if (frac in 0.16f..0.28f) rumbleLp * 0.36f * sin(((frac - 0.16f) / 0.12f) * PI.toFloat()) else 0f
+                    fxSample += breath + softThump
                 }
 
                 // Loading/unloading dock hydraulic release + confirmation chime

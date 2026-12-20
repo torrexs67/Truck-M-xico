@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -28,10 +30,13 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -379,40 +385,6 @@ fun PedalsControlPad(
                 )
             }
         }
-        PedalControlMode.CLASSIC_BUTTONS -> {
-            Row(
-                modifier = modifier,
-                horizontalArrangement = Arrangement.spacedBy(pedalSpacing),
-                verticalAlignment = Alignment.Bottom
-            ) {
-                if (showClutch) {
-                    BigRigsMetallicPedal(
-                        title = "EMBR",
-                        accentColor = DieselAmber,
-                        widthDp = 52,
-                        heightDp = if (compactLandscape) 94 else 104,
-                        testTag = "classic_clutch_pedal",
-                        onPressedChange = { onClutchChanged(if (it) 1f else 0f) }
-                    )
-                }
-                BigRigsMetallicPedal(
-                    title = "FRENO",
-                    accentColor = AirAlertRed,
-                    widthDp = if (showClutch) 54 else 64,
-                    heightDp = if (compactLandscape) 96 else 106,
-                    testTag = "classic_brake_pedal",
-                    onPressedChange = { onBrakeChanged(if (it) 1f else 0f) }
-                )
-                BigRigsMetallicPedal(
-                    title = "GAS",
-                    accentColor = HighwayGreen,
-                    widthDp = if (showClutch) 52 else 58,
-                    heightDp = if (compactLandscape) 124 else 146,
-                    testTag = "classic_gas_pedal",
-                    onPressedChange = { onThrottleChanged(if (it) 1f else 0f) }
-                )
-            }
-        }
     }
 }
 
@@ -643,3 +615,347 @@ private fun BigRigsMetallicPedal(
         )
     }
 }
+
+/**
+ * Interactive drag/tap H-pattern manual gear shifter lever with optional range selector
+ * (BAJA 1-6, MEDIA 7-12, ALTA 13-18) designed for real clutch-gated shifting.
+ */
+@Composable
+fun ManualHPatternShifter(
+    currentGear: Int,
+    maxGears: Int,
+    onSetGearDirect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val totalRanges = ((maxGears.coerceAtLeast(6) - 1) / 6) + 1
+    var rangeIndex by remember(maxGears) {
+        mutableIntStateOf(
+            if (currentGear > 0) ((currentGear - 1) / 6).coerceIn(0, totalRanges - 1) else 0
+        )
+    }
+    LaunchedEffect(currentGear, totalRanges) {
+        if (currentGear > 0) {
+            rangeIndex = ((currentGear - 1) / 6).coerceIn(0, totalRanges - 1)
+        }
+    }
+
+    val latestOnSetGear by rememberUpdatedState(onSetGearDirect)
+    val latestCurrentGear by rememberUpdatedState(currentGear)
+    val latestRangeIndex by rememberUpdatedState(rangeIndex)
+    val latestMaxGears by rememberUpdatedState(maxGears)
+
+    var knobNormX by remember { mutableFloatStateOf(0.50f) }
+    var knobNormY by remember { mutableFloatStateOf(0.50f) }
+    var isDragging by remember { mutableStateOf(false) }
+
+    val rangeBase = rangeIndex * 6
+    val colXs = remember { floatArrayOf(0.14f, 0.38f, 0.62f, 0.86f) }
+    val topY = 0.21f
+    val midY = 0.50f
+    val botY = 0.79f
+
+    fun gearToSlot(g: Int, base: Int): Pair<Float, Float> = when {
+        g < 0 -> colXs[0] to topY
+        g == 0 -> colXs[1] to midY
+        else -> {
+            val local = ((g - 1) % 6) + 1
+            val _unused = base
+            when (local) {
+                1 -> colXs[1] to topY
+                2 -> colXs[1] to botY
+                3 -> colXs[2] to topY
+                4 -> colXs[2] to botY
+                5 -> colXs[3] to topY
+                else -> colXs[3] to botY
+            }
+        }
+    }
+
+    LaunchedEffect(currentGear, rangeIndex, isDragging) {
+        if (!isDragging) {
+            val (sx, sy) = gearToSlot(currentGear, rangeBase)
+            knobNormX = sx
+            knobNormY = sy
+        }
+    }
+
+    fun nearestGear(nx: Float, ny: Float, base: Int, maxG: Int): Int {
+        // Middle horizontal band is Neutral (except far left R if pushed slightly high)
+        if (ny in 0.38f..0.62f) {
+            return if (nx < 0.24f && ny < 0.44f) -1 else 0
+        }
+        val isTop = ny < 0.50f
+        if (nx < 0.26f) {
+            return if (isTop) -1 else 0
+        }
+        val col = when {
+            nx < 0.50f -> 0
+            nx < 0.74f -> 1
+            else -> 2
+        }
+        val local = col * 2 + if (isTop) 1 else 2
+        return (base + local).coerceIn(1, maxG.coerceAtLeast(1))
+    }
+
+    val rangeLabel = when {
+        totalRanges <= 1 -> "1–$maxGears"
+        totalRanges == 2 -> if (rangeIndex == 0) "BAJA 1–6" else "ALTA 7–$maxGears"
+        else -> when (rangeIndex) {
+            0 -> "BAJA 1–6"
+            1 -> "MEDIA 7–12"
+            else -> "ALTA 13–$maxGears"
+        }
+    }
+    val rangeColor = when (rangeIndex) {
+        0 -> DieselAmber
+        1 -> Color(0xFF4FC3F7)
+        else -> HighwayGreen
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.End,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (totalRanges > 1) {
+            Surface(
+                onClick = {
+                    val nextRange = (rangeIndex + 1) % totalRanges
+                    rangeIndex = nextRange
+                },
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xCC131B26),
+                border = BorderStroke(1.2.dp, rangeColor.copy(alpha = 0.8f)),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("btn_shifter_range")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "RANGO",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 8.sp,
+                        color = ChromeSilver.copy(alpha = 0.78f)
+                    )
+                    Text(
+                        text = rangeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = rangeColor
+                    )
+                }
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .size(width = 166.dp, height = 116.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xDC1C2533), Color(0xEC0D131D))
+                    )
+                )
+                .border(1.5.dp, ChromeSilver.copy(alpha = 0.42f), RoundedCornerShape(16.dp))
+                .testTag("manual_h_shifter")
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        isDragging = true
+                        var lastAttemptedGear = latestCurrentGear
+                        fun handlePos(pos: Offset) {
+                            val nx = (pos.x / size.width.toFloat()).coerceIn(0.08f, 0.92f)
+                            val ny = (pos.y / size.height.toFloat()).coerceIn(0.14f, 0.86f)
+                            // Visually snap smoothly inside H channels
+                            val snappedY = if (nx < 0.25f && ny > midY) midY else ny
+                            knobNormX = nx
+                            knobNormY = snappedY
+                            val target = nearestGear(nx, ny, latestRangeIndex * 6, latestMaxGears)
+                            if (target != lastAttemptedGear) {
+                                lastAttemptedGear = target
+                                latestOnSetGear(target)
+                            }
+                        }
+                        handlePos(down.position)
+                        down.consume()
+                        do {
+                            val ev = awaitPointerEvent()
+                            val active = ev.changes.firstOrNull { it.pressed }
+                            if (active != null) {
+                                handlePos(active.position)
+                                active.consume()
+                            }
+                        } while (ev.changes.any { it.pressed })
+                        isDragging = false
+                        val (sx, sy) = gearToSlot(latestCurrentGear, latestRangeIndex * 6)
+                        knobNormX = sx
+                        knobNormY = sy
+                    }
+                }
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val slotStroke = 15f
+                val grooveBg = Color(0xFF06090F)
+                val grooveRim = ChromeSilver.copy(alpha = 0.24f)
+
+                // Horizontal neutral crossbar
+                drawLine(
+                    color = grooveRim,
+                    start = Offset(w * colXs[0], h * midY),
+                    end = Offset(w * colXs[3], h * midY),
+                    strokeWidth = slotStroke + 3f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = grooveBg,
+                    start = Offset(w * colXs[0], h * midY),
+                    end = Offset(w * colXs[3], h * midY),
+                    strokeWidth = slotStroke,
+                    cap = StrokeCap.Round
+                )
+
+                // Vertical leg for R (top half down to neutral crossbar)
+                drawLine(
+                    color = grooveRim,
+                    start = Offset(w * colXs[0], h * topY),
+                    end = Offset(w * colXs[0], h * midY),
+                    strokeWidth = slotStroke + 3f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = grooveBg,
+                    start = Offset(w * colXs[0], h * topY),
+                    end = Offset(w * colXs[0], h * midY),
+                    strokeWidth = slotStroke,
+                    cap = StrokeCap.Round
+                )
+
+                // Three full vertical legs for 1-2, 3-4, 5-6
+                for (c in 1..3) {
+                    val x = w * colXs[c]
+                    drawLine(
+                        color = grooveRim,
+                        start = Offset(x, h * topY),
+                        end = Offset(x, h * botY),
+                        strokeWidth = slotStroke + 3f,
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = grooveBg,
+                        start = Offset(x, h * topY),
+                        end = Offset(x, h * botY),
+                        strokeWidth = slotStroke,
+                        cap = StrokeCap.Round
+                    )
+                }
+
+                // Metallic center rubber boot + shaft toward knob
+                val baseX = w * 0.50f
+                val baseY = h * 0.50f
+                val kx = w * knobNormX
+                val ky = h * knobNormY
+
+                // Subtle dark shadow under knob
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.45f),
+                    radius = 22f,
+                    center = Offset(kx + 2f, ky + 4f)
+                )
+                // Chrome lever shaft
+                drawLine(
+                    color = Color(0xFFB8C4D4),
+                    start = Offset(baseX, baseY),
+                    end = Offset(kx, ky),
+                    strokeWidth = 9f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White.copy(alpha = 0.65f),
+                    start = Offset(baseX, baseY),
+                    end = Offset(kx, ky),
+                    strokeWidth = 2.5f,
+                    cap = StrokeCap.Round
+                )
+
+                // Glossy truck shift knob
+                val knobColor = when {
+                    currentGear < 0 -> AirAlertRed
+                    currentGear == 0 -> DieselAmber
+                    else -> HighwayGreen
+                }
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(Color(0xFF3E4A5C), Color(0xFF141820)),
+                        center = Offset(kx - 5f, ky - 5f),
+                        radius = 24f
+                    ),
+                    radius = 21f,
+                    center = Offset(kx, ky)
+                )
+                drawCircle(
+                    color = knobColor,
+                    radius = 21f,
+                    center = Offset(kx, ky),
+                    style = Stroke(width = 3.2f)
+                )
+            }
+
+            // Crisp gear labels sitting directly above/below slots
+            val labels = listOf(
+                Triple("R", colXs[0], 0.03f) to (currentGear < 0),
+                Triple("${rangeBase + 1}", colXs[1], 0.03f) to (currentGear == rangeBase + 1),
+                Triple("${rangeBase + 2}", colXs[1], 0.84f) to (currentGear == rangeBase + 2),
+                Triple("${rangeBase + 3}", colXs[2], 0.03f) to (currentGear == rangeBase + 3),
+                Triple("${rangeBase + 4}", colXs[2], 0.84f) to (currentGear == rangeBase + 4),
+                Triple("${rangeBase + 5}", colXs[3], 0.03f) to (currentGear == rangeBase + 5),
+                Triple("${rangeBase + 6}", colXs[3], 0.84f) to (currentGear == rangeBase + 6)
+            )
+            for ((spec, active) in labels) {
+                val (txt, fx, fy) = spec
+                val xDp = (166f * fx - 10f).dp
+                val yDp = (116f * fy).dp
+                Text(
+                    text = txt,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = when {
+                        active && txt == "R" -> AirAlertRed
+                        active -> HighwayGreen
+                        txt == "R" -> AirAlertRed.copy(alpha = 0.72f)
+                        else -> ChromeSilver.copy(alpha = 0.78f)
+                    },
+                    modifier = Modifier
+                        .offset(x = xDp, y = yDp)
+                        .width(20.dp)
+                )
+            }
+
+            // Current gear badge centered on the knob
+            val knobText = when {
+                currentGear < 0 -> "R"
+                currentGear == 0 -> "N"
+                else -> "$currentGear"
+            }
+            Text(
+                text = knobText,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = if (knobText.length > 1) 10.sp else 11.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color.White,
+                modifier = Modifier.offset(
+                    x = (166f * knobNormX - if (knobText.length > 1) 7f else 4f).dp,
+                    y = (116f * knobNormY - 7f).dp
+                )
+            )
+        }
+    }
+}
+

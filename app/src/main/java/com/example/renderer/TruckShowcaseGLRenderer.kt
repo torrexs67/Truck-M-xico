@@ -72,6 +72,10 @@ class TruckShowcaseGLRenderer(
     private var landingGearMesh: MeshData? = null
     private var cabDoorMesh: MeshData? = null
     private var exteriorMirrorsMesh: MeshData? = null
+    private var driverBodyMesh: MeshData? = null
+    private var driverHeadMesh: MeshData? = null
+    private var cabPedalMesh: MeshData? = null
+    private var cabGasPedalMesh: MeshData? = null
 
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
@@ -179,9 +183,24 @@ class TruckShowcaseGLRenderer(
         cabInteriorMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, 0.48f, 2.04f, 3.3f + 0.60f)
-        Matrix.rotateM(modelMatrix, 0, 46f, 1f, 0f, 0f)
+        Matrix.translateM(modelMatrix, 0, 0.48f, 2.00f, 3.3f + 0.58f)
+        Matrix.rotateM(modelMatrix, 0, 58f, 1f, 0f, 0f)
         steeringWheelMesh?.let { drawMesh(it) }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0f, 0f, 3.3f)
+        driverBodyMesh?.let { drawMesh(it) }
+        driverHeadMesh?.let { drawMesh(it) }
+
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0.62f, 1.66f, 3.3f + 0.84f)
+        cabPedalMesh?.let { drawMesh(it) }
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0.48f, 1.66f, 3.3f + 0.84f)
+        cabPedalMesh?.let { drawMesh(it) }
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.translateM(modelMatrix, 0, 0.34f, 1.66f, 3.3f + 0.84f)
+        cabGasPedalMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
         Matrix.translateM(modelMatrix, 0, 0.04f, 1.56f, 3.3f + 0.45f)
@@ -220,6 +239,10 @@ class TruckShowcaseGLRenderer(
         landingGearMesh?.let { deleteVbo(it) }
         cabDoorMesh?.let { deleteVbo(it) }
         exteriorMirrorsMesh?.let { deleteVbo(it) }
+        driverBodyMesh?.let { deleteVbo(it) }
+        driverHeadMesh?.let { deleteVbo(it) }
+        cabPedalMesh?.let { deleteVbo(it) }
+        cabGasPedalMesh?.let { deleteVbo(it) }
 
         val spec = pendingTruck
         val livery = pendingLivery
@@ -232,6 +255,10 @@ class TruckShowcaseGLRenderer(
         landingGearMesh = LowPolyMeshBuilder.buildTrailerLandingGearMesh()
         cabDoorMesh = LowPolyMeshBuilder.buildCabDoorMesh(livery)
         exteriorMirrorsMesh = LowPolyMeshBuilder.buildExteriorMirrorsMesh(spec)
+        driverBodyMesh = LowPolyMeshBuilder.buildDriverBodyMesh()
+        driverHeadMesh = LowPolyMeshBuilder.buildDriverHeadMesh()
+        cabPedalMesh = LowPolyMeshBuilder.buildCabPedalMesh(isWideGas = false)
+        cabGasPedalMesh = LowPolyMeshBuilder.buildCabPedalMesh(isWideGas = true)
     }
 
     private fun ensureVbo(mesh: MeshData) {

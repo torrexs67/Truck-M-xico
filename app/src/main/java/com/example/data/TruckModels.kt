@@ -248,8 +248,7 @@ enum class SteeringControlMode(val label: String, val description: String) {
 
 enum class PedalControlMode(val label: String, val description: String) {
     SLIDING_PEDALS("Pedales Deslizantes", "Desliza verticalmente acelerador y freno de aire"),
-    COMBINED_SLIDER("Pedal Único Deslizante", "Un solo deslizador: arriba acelera, abajo frena"),
-    CLASSIC_BUTTONS("Pedales Big Rigs", "Pedales metálicos clásicos de presión progresiva")
+    COMBINED_SLIDER("Pedal Único Deslizante", "Un solo deslizador: arriba acelera, abajo frena")
 }
 
 enum class TransmissionMode(val label: String, val description: String) {

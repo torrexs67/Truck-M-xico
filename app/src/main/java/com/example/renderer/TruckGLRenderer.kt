@@ -78,6 +78,31 @@ class TruckGLRenderer(
     @Volatile
     var wiperPivotsScreen: FloatArray? = null
 
+    @Volatile
+    var sunScreenX: Float = 0.5f
+
+    @Volatile
+    var sunScreenY: Float = 0.25f
+
+    @Volatile
+    var sunGlareStrength: Float = 0f
+
+    private var sunDirX = 0.45f
+    private var sunDirY = 0.78f
+    private var sunDirZ = 0.42f
+    private val sunClipPt = FloatArray(4)
+    private val headSides = floatArrayOf(-1f, 1f)
+    private val roofXsEuro = floatArrayOf(-0.88f, -0.44f, 0f, 0.44f, 0.88f)
+    private val roofXsUs = floatArrayOf(-0.74f, -0.37f, 0f, 0.37f, 0.74f)
+    private val tailSides = floatArrayOf(-0.92f, 0.92f)
+    private val trailerSideBlinkZs = floatArrayOf(-2.8f, -6.2f, -9.6f)
+    private val trailerSideMarkerZs = floatArrayOf(-1.6f, -5.6f, -10.0f)
+    private val trailerSideMarkerXs = floatArrayOf(-1.26f, 1.26f)
+    private val parkedDockZs = floatArrayOf(-38.5f, -27.5f, -16.5f, 16.5f, 27.5f, 38.5f)
+    private val yardSampleScratch = MutableRoadSample()
+    private val yardMatScratch = FloatArray(16)
+    private val yardSubMatScratch = FloatArray(16)
+
     private val wsLocalPts = FloatArray(16)
     private val wsClipPt = FloatArray(4)
     private val wsMvpScratch = FloatArray(16)
@@ -108,6 +133,7 @@ class TruckGLRenderer(
     private var uFogLightsHandle = 0
     private var uIsCabInteriorHandle = 0
     private var uCabDomeLightHandle = 0
+    private var uEmissiveHandle = 0
     private var uTruckPosHandle = 0
     private var uTruckFwdHandle = 0
     private var aPosHandle = 0
@@ -194,6 +220,14 @@ class TruckGLRenderer(
     private lateinit var waterQuadMesh: MeshData
     private lateinit var fuelNozzleMesh: MeshData
     private lateinit var driverArmMesh: MeshData
+    private lateinit var driverRightArmMesh: MeshData
+    private lateinit var driverBodyMesh: MeshData
+    private lateinit var driverHeadMesh: MeshData
+    private lateinit var cabPedalMesh: MeshData
+    private lateinit var cabGasPedalMesh: MeshData
+    private lateinit var forkliftMesh: MeshData
+    private lateinit var cargoPalletMesh: MeshData
+    private lateinit var dockDoorMesh: MeshData
     private lateinit var redStrobeMesh: MeshData
     private lateinit var blueStrobeMesh: MeshData
     private var propMeshes: Map<PropKind, MeshData> = emptyMap()
@@ -287,6 +321,7 @@ class TruckGLRenderer(
         uFogLightsHandle = GLES20.glGetUniformLocation(program, "uFogLights")
         uIsCabInteriorHandle = GLES20.glGetUniformLocation(program, "uIsCabInterior")
         uCabDomeLightHandle = GLES20.glGetUniformLocation(program, "uCabDomeLight")
+        uEmissiveHandle = GLES20.glGetUniformLocation(program, "uEmissive")
         uTruckPosHandle = GLES20.glGetUniformLocation(program, "uTruckPos")
         uTruckFwdHandle = GLES20.glGetUniformLocation(program, "uTruckFwd")
         aPosHandle = GLES20.glGetAttribLocation(program, "aPos")
@@ -364,7 +399,15 @@ class TruckGLRenderer(
         blueStrobeMesh = LowPolyMeshBuilder.buildLightQuadMesh(0.08f, 0.42f, 1.0f)
         waterQuadMesh = LowPolyMeshBuilder.buildWaterQuadMesh()
         fuelNozzleMesh = LowPolyMeshBuilder.buildFuelNozzleMesh()
-        driverArmMesh = LowPolyMeshBuilder.buildDriverArmMesh()
+        driverArmMesh = LowPolyMeshBuilder.buildDriverArmMesh(isLeft = true)
+        driverRightArmMesh = LowPolyMeshBuilder.buildDriverArmMesh(isLeft = false)
+        driverBodyMesh = LowPolyMeshBuilder.buildDriverBodyMesh()
+        driverHeadMesh = LowPolyMeshBuilder.buildDriverHeadMesh()
+        cabPedalMesh = LowPolyMeshBuilder.buildCabPedalMesh(isWideGas = false)
+        cabGasPedalMesh = LowPolyMeshBuilder.buildCabPedalMesh(isWideGas = true)
+        forkliftMesh = LowPolyMeshBuilder.buildForkliftMesh()
+        cargoPalletMesh = LowPolyMeshBuilder.buildCargoPalletMesh()
+        dockDoorMesh = LowPolyMeshBuilder.buildDockRollUpDoorMesh()
         propMeshes = LowPolyMeshBuilder.buildPropMeshes()
 
         val palette = listOf(
@@ -737,8 +780,11 @@ class TruckGLRenderer(
             drawCompanyBayMarker(state)
         }
 
-        // 3d. Grounded soft contact shadows under player rig and nearby AI vehicles
-        drawContactShadows(state, truckS, rain)
+        // 3c2. Living Mexican factory yards: parked trailers, parked tractors, animated dock door, forklift loading/unloading & spaced AI yard trucks!
+        drawFactoryYardActivity(state, truckS, drawDist)
+
+        // 3d. Lightweight sun-projected soft shadows under player rig, nearby traffic, parked rigs & trees/buildings
+        drawContactShadows(state, truckS, rain, drawDist)
 
         // 4. Traffic AI with exact velocity heading, suspension bounce, lights & articulated swaying trailers
         drawTrafficVehicles(state, drawDist, truckS)
@@ -787,11 +833,20 @@ class TruckGLRenderer(
             drawMesh(cabInteriorMesh)
 
             val extWheelRotDeg = state.steeringAngleNorm * 380f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.04f, 0.60f)
-            Matrix.rotateM(childMatrixScratch, 0, 46f, 1f, 0f, 0f)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.09f, 0.64f)
+            Matrix.rotateM(childMatrixScratch, 0, 58f, 1f, 0f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, extWheelRotDeg, 0f, 0f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(steeringWheelMesh)
+
+            // Visible 3D driver sitting in cab (body + head) & resting cab pedals when viewed from outside/open door
+            if (!isWalkMode) {
+                System.arraycopy(cabParentMatrix, 0, modelMatrix, 0, 16)
+                drawMesh(driverBodyMesh)
+                drawMesh(driverHeadMesh)
+                drawCabDriverHands(cabParentMatrix, state, extWheelRotDeg)
+            }
+            drawCabPedals(cabParentMatrix, state)
 
             Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.04f, 1.56f, 0.45f)
             Matrix.rotateM(childMatrixScratch, 0, state.shifterPitchDeg, 1f, 0f, 0f)
@@ -870,16 +925,26 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(cabDoorMesh)
 
-            // Sculpted 3D Steering Wheel tilted forward flatter like a real semi-truck (+46 deg)
+            // Enlarged sculpted 3D Steering Wheel tilted forward (+58 deg) & clear of seated driver body
             val wheelRotDeg = state.steeringAngleNorm * 380f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.04f, 0.60f)
-            Matrix.rotateM(childMatrixScratch, 0, 46f, 1f, 0f, 0f)
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.09f, 0.64f)
+            Matrix.rotateM(childMatrixScratch, 0, 58f, 1f, 0f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, wheelRotDeg, 0f, 0f, 1f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(steeringWheelMesh)
 
-            // Functional 3D driver hands & forearms gripping the wheel & reaching to shift gears!
+            // 3D seated driver body (hide head only in first-person CAB_DRIVER so camera view is unobstructed)
+            System.arraycopy(cabParentMatrix, 0, modelMatrix, 0, 16)
+            drawMesh(driverBodyMesh)
+            if (cameraMode == CameraMode.CAB_SLEEPER) {
+                drawMesh(driverHeadMesh)
+            }
+
+            // Functional 3D driver hands & forearms gripping the enlarged wheel & shifting gears!
             drawCabDriverHands(cabParentMatrix, state, wheelRotDeg)
+
+            // Live pivoting 3D clutch, brake & throttle pedals in the footwell
+            drawCabPedals(cabParentMatrix, state)
 
             // Live multi-gauge Digital Cockpit Screen + flanking analog 3D gauge needles
             updateModernDashTextureIfNeeded(state)
@@ -1096,14 +1161,22 @@ class TruckGLRenderer(
         val traffic = roadWorld.traffic
         for (i in traffic.indices) {
             val car = traffic[i]
-            if (abs(car.s - state.distanceMeters) <= 115f) {
-                roadWorld.sampleInto(car.s, carSampleScratch)
-                val rx = -cos(carSampleScratch.headingRad)
-                val rz = sin(carSampleScratch.headingRad)
-                val cx = carSampleScratch.x + rx * car.laneOffset
-                val cz = carSampleScratch.z + rz * car.laneOffset
+            if (car.yardState != 0 || abs(car.s - state.distanceMeters) <= 115f) {
+                val cx: Float
+                val cy: Float
+                val cz: Float
+                if (car.yardState != 0) {
+                    cx = car.yardX; cy = car.yardY; cz = car.yardZ
+                } else {
+                    roadWorld.sampleInto(car.s, carSampleScratch)
+                    val rx = -cos(carSampleScratch.headingRad)
+                    val rz = sin(carSampleScratch.headingRad)
+                    cx = carSampleScratch.x + rx * car.laneOffset
+                    cy = carSampleScratch.y + 0.04f
+                    cz = carSampleScratch.z + rz * car.laneOffset
+                }
                 val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
-                setModelTransform(modelMatrix, cx, carSampleScratch.y + 0.04f, cz, car.headingRad, car.pitchRad, car.rollRad)
+                setModelTransform(modelMatrix, cx, cy, cz, car.headingRad, car.pitchRad, car.rollRad)
                 drawMesh(mesh)
             }
         }
@@ -1434,7 +1507,8 @@ class TruckGLRenderer(
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 70 * 3)
         }
 
-        // 2. Orbiting Sun with warm golden corona halo
+        // 2. Orbiting Sun with warm golden corona halo + screen-space glare ray projection
+        var computedGlare = 0f
         if (sunElev > -0.10f) {
             val sx = camEyeX + sunHoriz * dist * 0.72f
             val sy = camEyeY + sunElev * dist * 0.78f + 16f
@@ -1442,6 +1516,24 @@ class TruckGLRenderer(
             val billYaw = atan2(camEyeX - sx, camEyeZ - sz)
             val lowWarm = (1f - sunElev.coerceIn(0f, 1f))
             val alpha = ((sunElev + 0.10f) / 0.22f).coerceIn(0f, 1f) * cloudFade
+
+            // Project sun disc position to screen space [0..1] for blinding glare rays when driving toward it
+            sunClipPt[0] = sx; sunClipPt[1] = sy; sunClipPt[2] = sz; sunClipPt[3] = 1f
+            Matrix.multiplyMV(wsClipPt, 0, vpMatrix, 0, sunClipPt, 0)
+            if (wsClipPt[3] > 0.1f && sunElev > 0.02f) {
+                val ndcX = wsClipPt[0] / wsClipPt[3]
+                val ndcY = wsClipPt[1] / wsClipPt[3]
+                val dirToSunX = sx - camEyeX; val dirToSunY = sy - camEyeY; val dirToSunZ = sz - camEyeZ
+                val dLen = kotlin.math.sqrt(dirToSunX * dirToSunX + dirToSunY * dirToSunY + dirToSunZ * dirToSunZ).coerceAtLeast(0.01f)
+                val camFwdX = -viewMatrix[2]; val camFwdY = -viewMatrix[6]; val camFwdZ = -viewMatrix[10]
+                val alignDot = ((dirToSunX * camFwdX + dirToSunY * camFwdY + dirToSunZ * camFwdZ) / dLen).coerceIn(0f, 1f)
+                if (alignDot > 0.50f && kotlin.math.abs(ndcX) < 1.35f && kotlin.math.abs(ndcY) < 1.35f) {
+                    sunScreenX = (ndcX * 0.5f + 0.5f).coerceIn(-0.15f, 1.15f)
+                    sunScreenY = (0.5f - ndcY * 0.5f).coerceIn(-0.15f, 1.15f)
+                    val alignPow = ((alignDot - 0.50f) / 0.50f)
+                    computedGlare = (alignPow * alignPow * (0.45f + 0.55f * lowWarm) * alpha).coerceIn(0f, 1f)
+                }
+            }
 
             // Outer corona glow
             setModelTransform(modelMatrix, sx, sy, sz, billYaw, scale = 34f)
@@ -1461,6 +1553,7 @@ class TruckGLRenderer(
             GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, discBuf)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 24 * 3)
         }
+        sunGlareStrength = computedGlare
 
         // 3. Orbiting Moon opposite the sun with cool silver halo & subtle crescent shadow
         val moonElev = -sunElev
@@ -1581,7 +1674,7 @@ class TruckGLRenderer(
             HeadlightMode.HIGH -> 1.18f
         }
         GLES20.glUseProgram(program)
-        GLES20.glUniform3f(uLightDirHandle, 0.45f, 0.78f, 0.42f)
+        GLES20.glUniform3f(uLightDirHandle, sunDirX, sunDirY, sunDirZ)
         GLES20.glUniform3f(uSkyColorHandle, skyR * 0.48f, skyG * 0.48f, skyB * 0.56f)
         GLES20.glUniform3f(uFogColorHandle, skyR, skyG, skyB)
         GLES20.glUniform1f(uFogDensityHandle, state.fogDensity * (290f / drawDist.coerceAtLeast(220f)))
@@ -1594,6 +1687,7 @@ class TruckGLRenderer(
         GLES20.glUniform1f(uFogLightsHandle, if (state.fogLightsOn) 1.0f else 0.0f)
         GLES20.glUniform1f(uIsCabInteriorHandle, 0.0f)
         GLES20.glUniform1f(uCabDomeLightHandle, 0.0f)
+        GLES20.glUniform1f(uEmissiveHandle, 0.0f)
         GLES20.glUniform3f(uTruckPosHandle, state.worldX, state.worldY, state.worldZ)
         GLES20.glUniform3f(uTruckFwdHandle, sin(state.truckHeadingRad), 0f, cos(state.truckHeadingRad))
     }
@@ -1717,18 +1811,19 @@ class TruckGLRenderer(
         val leftBlink = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
         val rightBlink = state.blinkerLit && (state.blinkerState == BlinkerState.RIGHT || state.blinkerState == BlinkerState.HAZARDS)
 
+        GLES20.glUniform1f(uEmissiveHandle, 1.0f)
         if (headLit) {
             val s = if (state.headlightMode == HeadlightMode.HIGH) 1.35f else 1.0f
-            for (lx in floatArrayOf(-headX, headX)) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, headY, headZ)
+            for (side in headSides) {
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side * headX, headY, headZ)
                 Matrix.scaleM(childMatrixScratch, 0, s, s, 1f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(whiteLightMesh)
             }
         }
         if (state.fogLightsOn) {
-            for (lx in floatArrayOf(-fogX, fogX)) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, fogY, fogZ)
+            for (side in headSides) {
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side * fogX, fogY, fogZ)
                 Matrix.scaleM(childMatrixScratch, 0, 0.85f, 0.85f, 1f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
@@ -1742,11 +1837,7 @@ class TruckGLRenderer(
                 else -> 3.00f
             }
             val roofZ = if (isEuroCoe) cabFrontZ - 0.10f else 1.08f
-            val roofXs = if (isEuroCoe) {
-                floatArrayOf(-0.88f, -0.44f, 0f, 0.44f, 0.88f)
-            } else {
-                floatArrayOf(-0.74f, -0.37f, 0f, 0.37f, 0.74f)
-            }
+            val roofXs = if (isEuroCoe) roofXsEuro else roofXsUs
             for (lx in roofXs) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, roofY, roofZ)
                 Matrix.scaleM(childMatrixScratch, 0, 0.38f, 0.42f, 1f)
@@ -1776,6 +1867,7 @@ class TruckGLRenderer(
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
         }
+        GLES20.glUniform1f(uEmissiveHandle, 0.0f)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
     }
 
@@ -1822,10 +1914,10 @@ class TruckGLRenderer(
         val fwdX = sinH; val fwdZ = cosH
         val baseY = state.worldY
 
-        // Build camera-facing billboard basis once so halos look smooth from EVERY 360-degree angle!
-        val fx = camEyeX - state.worldX; val fz = camEyeZ - state.worldZ
-        val fl = kotlin.math.hypot(fx.toDouble(), fz.toDouble()).toFloat().coerceAtLeast(0.01f)
-        val bx = -fz / fl; val bz = fx / fl
+        // Full 3D camera-facing billboard basis from viewMatrix so light halos NEVER shear or clip from any angle!
+        val crx = viewMatrix[0]; val cry = viewMatrix[4]; val crz = viewMatrix[8]
+        val cux = viewMatrix[1]; val cuy = viewMatrix[5]; val cuz = viewMatrix[9]
+        val cfx = viewMatrix[2]; val cfy = viewMatrix[6]; val cfz = viewMatrix[10]
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aPosHandle)
@@ -1842,28 +1934,41 @@ class TruckGLRenderer(
         GLES20.glDisable(GLES20.GL_CULL_FACE)
 
         fun emitHalo(wx: Float, wy: Float, wz: Float, size: Float, r: Float, g: Float, b: Float, a: Float) {
-            Matrix.setIdentityM(tempMat, 0)
-            tempMat[0] = bx * size; tempMat[1] = 0f; tempMat[2] = bz * size
-            tempMat[4] = 0f; tempMat[5] = size; tempMat[6] = 0f
-            tempMat[8] = fx / fl; tempMat[9] = 0f; tempMat[10] = fz / fl
-            tempMat[12] = wx; tempMat[13] = wy; tempMat[14] = wz
+            tempMat[0] = crx * size; tempMat[1] = cry * size; tempMat[2] = crz * size; tempMat[3] = 0f
+            tempMat[4] = cux * size; tempMat[5] = cuy * size; tempMat[6] = cuz * size; tempMat[7] = 0f
+            tempMat[8] = cfx; tempMat[9] = cfy; tempMat[10] = cfz; tempMat[11] = 0f
+            tempMat[12] = wx; tempMat[13] = wy; tempMat[14] = wz; tempMat[15] = 1f
             Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, tempMat, 0)
             GLES20.glUniformMatrix4fv(uSmokeMvpHandle, 1, false, mvpMatrix, 0)
             GLES20.glUniform4f(uSmokeColorHandle, r, g, b, a)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
 
-        val glowMult = if (state.timeOfDay > 0.72f || state.timeOfDay < 0.22f) 1.0f else 0.55f
+        val glowMult = if (state.timeOfDay > 0.72f || state.timeOfDay < 0.22f) 1.0f else 0.58f
+        val sinP = sin(state.pitchRad)
+        val rollTilt = sin(state.rollRad)
         if (headLit) {
-            val hSize = if (state.headlightMode == HeadlightMode.HIGH) 2.2f else 1.55f
-            val hAlpha = (if (state.headlightMode == HeadlightMode.HIGH) 0.42f else 0.30f) * glowMult
-            for (lx in floatArrayOf(-headX, headX)) {
-                emitHalo(state.worldX - rightX * lx + fwdX * headZ, baseY + headY, state.worldZ - rightZ * lx + fwdZ * headZ, hSize, 1.0f, 0.95f, 0.80f, hAlpha)
+            val hSize = if (state.headlightMode == HeadlightMode.HIGH) 2.25f else 1.60f
+            val hAlpha = (if (state.headlightMode == HeadlightMode.HIGH) 0.44f else 0.32f) * glowMult
+            for (side in headSides) {
+                val lx = side * headX
+                emitHalo(
+                    state.worldX - rightX * lx + fwdX * headZ,
+                    baseY + headY - sinP * headZ + rollTilt * lx,
+                    state.worldZ - rightZ * lx + fwdZ * headZ,
+                    hSize, 1.0f, 0.95f, 0.80f, hAlpha
+                )
             }
         }
         if (state.fogLightsOn) {
-            for (lx in floatArrayOf(-fogX, fogX)) {
-                emitHalo(state.worldX - rightX * lx + fwdX * fogZ, baseY + fogY, state.worldZ - rightZ * lx + fwdZ * fogZ, 1.35f, 1.0f, 0.82f, 0.34f, 0.30f * glowMult)
+            for (side in headSides) {
+                val lx = side * fogX
+                emitHalo(
+                    state.worldX - rightX * lx + fwdX * fogZ,
+                    baseY + fogY - sinP * fogZ + rollTilt * lx,
+                    state.worldZ - rightZ * lx + fwdZ * fogZ,
+                    1.38f, 1.0f, 0.82f, 0.34f, 0.32f * glowMult
+                )
             }
         }
         if (state.beaconLightsOn) {
@@ -1871,7 +1976,7 @@ class TruckGLRenderer(
             val lx = if (flash) 0.88f else -0.88f
             val by = if (isEuroCoe) 3.92f else 3.24f
             val bzOff = if (isEuroCoe) 1.68f else 0.72f
-            emitHalo(state.worldX - rightX * lx + fwdX * bzOff, baseY + by, state.worldZ - rightZ * lx + fwdZ * bzOff, 1.85f, 1.0f, 0.64f, 0.08f, 0.45f)
+            emitHalo(state.worldX - rightX * lx + fwdX * bzOff, baseY + by - sinP * bzOff, state.worldZ - rightZ * lx + fwdZ * bzOff, 1.90f, 1.0f, 0.64f, 0.08f, 0.48f)
         }
         if (state.hosesConnected && (runningOn || braking || leftBlink || rightBlink)) {
             val tSin = sin(trHeading); val tCos = cos(trHeading)
@@ -1880,19 +1985,20 @@ class TruckGLRenderer(
             val tailY = if (trailerType == TrailerType.LOWBOY) 1.08f else 1.32f
             val rxBase = trX + tSin * rearZ
             val rzBase = trZ + tCos * rearZ
-            val ryBase = trY + sin(trPitch) * rearZ + tailY + (if (trRoll > 0f) 0f else 0f)
+            val ryBase = trY - sin(trPitch) * rearZ + tailY
+            val trRollTilt = sin(trRoll)
             if (runningOn || braking) {
-                val sz = if (braking) 1.6f else 0.95f
-                val al = (if (braking) 0.42f else 0.24f) * glowMult
-                for (lx in floatArrayOf(-0.92f, 0.92f)) {
-                    emitHalo(rxBase - tRx * lx, ryBase, rzBase - tRz * lx, sz, 1.0f, 0.12f, 0.08f, al)
+                val sz = if (braking) 1.65f else 1.0f
+                val al = (if (braking) 0.46f else 0.28f) * glowMult
+                for (lx in tailSides) {
+                    emitHalo(rxBase - tRx * lx, ryBase + trRollTilt * lx, rzBase - tRz * lx, sz, 1.0f, 0.12f, 0.08f, al)
                 }
             }
             if (leftBlink) {
-                emitHalo(rxBase - tRx * 1.04f, ryBase + 0.20f, rzBase - tRz * 1.04f, 1.15f, 1.0f, 0.65f, 0.06f, 0.36f * glowMult)
+                emitHalo(rxBase - tRx * 1.04f, ryBase + 0.20f + trRollTilt * 1.04f, rzBase - tRz * 1.04f, 1.20f, 1.0f, 0.65f, 0.06f, 0.40f * glowMult)
             }
             if (rightBlink) {
-                emitHalo(rxBase + tRx * 1.04f, ryBase + 0.20f, rzBase + tRz * 1.04f, 1.15f, 1.0f, 0.65f, 0.06f, 0.36f * glowMult)
+                emitHalo(rxBase + tRx * 1.04f, ryBase + 0.20f - trRollTilt * 1.04f, rzBase + tRz * 1.04f, 1.20f, 1.0f, 0.65f, 0.06f, 0.40f * glowMult)
             }
         }
 
@@ -1913,16 +2019,17 @@ class TruckGLRenderer(
         val leftBlink = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
         val rightBlink = state.blinkerLit && (state.blinkerState == BlinkerState.RIGHT || state.blinkerState == BlinkerState.HAZARDS)
 
+        GLES20.glUniform1f(uEmissiveHandle, 1.0f)
         // Running red taillights / bright brake lights on player's trailer!
         if (runningOn || braking) {
             val scale = if (braking) 1.28f else 0.92f
-            for (lx in floatArrayOf(-0.92f, 0.92f)) {
+            for (lx in tailSides) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, tailY, rearZ)
                 Matrix.scaleM(childMatrixScratch, 0, scale, scale, 1.2f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(brakeLightMesh)
             }
-        if (braking && trailerType != TrailerType.FLATBED && trailerType != TrailerType.FLATBED_MACHINERY &&
+            if (braking && trailerType != TrailerType.FLATBED && trailerType != TrailerType.FLATBED_MACHINERY &&
                 trailerType != TrailerType.LOWBOY && trailerType != TrailerType.CAR_HAULER
             ) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 0f, 3.74f, rearZ + 0.04f)
@@ -1937,7 +2044,7 @@ class TruckGLRenderer(
             Matrix.scaleM(childMatrixScratch, 0, 1.05f, 1.05f, 1.3f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
-            for (sz in floatArrayOf(-2.8f, -6.2f, -9.6f)) {
+            for (sz in trailerSideBlinkZs) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.28f, tailY + 0.04f, sz)
                 Matrix.scaleM(childMatrixScratch, 0, 0.45f, 0.55f, 1.8f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
@@ -1949,7 +2056,7 @@ class TruckGLRenderer(
             Matrix.scaleM(childMatrixScratch, 0, 1.05f, 1.05f, 1.3f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
-            for (sz in floatArrayOf(-2.8f, -6.2f, -9.6f)) {
+            for (sz in trailerSideBlinkZs) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -1.28f, tailY + 0.04f, sz)
                 Matrix.scaleM(childMatrixScratch, 0, 0.45f, 0.55f, 1.8f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
@@ -1958,8 +2065,8 @@ class TruckGLRenderer(
         }
         // Subtle amber side clearance markers when running lights are turned on
         if (runningOn) {
-            for (sz in floatArrayOf(-1.6f, -5.6f, -10.0f)) {
-                for (side in floatArrayOf(-1.26f, 1.26f)) {
+            for (sz in trailerSideMarkerZs) {
+                for (side in trailerSideMarkerXs) {
                     Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, tailY + 0.02f, sz)
                     Matrix.scaleM(childMatrixScratch, 0, 0.22f, 0.36f, 0.8f)
                     System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
@@ -1967,11 +2074,112 @@ class TruckGLRenderer(
                 }
             }
         }
+        GLES20.glUniform1f(uEmissiveHandle, 0.0f)
     }
 
-    private fun drawContactShadows(state: TruckSimulationState, truckS: Float, rain: Float) {
+    /**
+     * Renders living origin & destination Mexican factory yards:
+     * - Parked standalone semi-trailers backed flush into adjacent loading docks
+     * - Parked tractors staged neatly on the concrete apron
+     * - Animated roll-up dock door #5 + yellow 3D forklift carrying pallets IN (start/load) or OUT (arrival/unload)
+     * - Coordinated AI tractor-trailers entering/exiting through the 28m open gate with strict headway spacing (no pile-ups!)
+     */
+    private fun drawFactoryYardActivity(state: TruckSimulationState, truckS: Float, drawDist: Float) {
+        val showRange = (drawDist + 140f)
+        val origins = booleanArrayOf(true, false)
+        for (isOrigin in origins) {
+            val bayS = if (isOrigin) roadWorld.originBaySVal else roadWorld.destBaySVal
+            if (abs(bayS - truckS) > showRange) continue
+            roadWorld.sampleInto(bayS, yardSampleScratch)
+            val h = yardSampleScratch.headingRad
+            val rx = -cos(h)
+            val rz = sin(h)
+            val whX = yardSampleScratch.x + rx * 48.0f
+            val whY = yardSampleScratch.y + 0.06f
+            val whZ = yardSampleScratch.z + rz * 48.0f
+            setModelTransform(yardMatScratch, whX, whY, whZ, h)
+
+            // 1. Parked standalone semi-trailers backed neatly into adjacent loading docks (leaving dock #5 open for player!)
+            val trMeshes = trafficTrailerMeshes
+            if (trMeshes.isNotEmpty()) {
+                for (di in parkedDockZs.indices) {
+                    val dz = parkedDockZs[di]
+                    // Leave dock dz = -16.5f occasionally pulsing for arriving AI truck
+                    if (di == 2) continue
+                    Matrix.translateM(yardSubMatScratch, 0, yardMatScratch, 0, 1.55f, 0f, dz)
+                    Matrix.rotateM(yardSubMatScratch, 0, 90f, 0f, 1f, 0f)
+                    System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+                    drawMesh(trMeshes[(di + if (isOrigin) 0 else 2) % trMeshes.size])
+                }
+            }
+
+            // 2. Parked tractors neatly staged on the far side of the concrete yard apron (never blocking player dock #5!)
+            val truckMeshes = trafficMeshes[TrafficVehicleType.TRAILER_TRUCK]
+            if (!truckMeshes.isNullOrEmpty()) {
+                Matrix.translateM(yardSubMatScratch, 0, yardMatScratch, 0, 16.5f, 0f, 27.5f)
+                Matrix.rotateM(yardSubMatScratch, 0, 90f, 0f, 1f, 0f)
+                System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+                drawMesh(truckMeshes[if (isOrigin) 1 else 3])
+
+                Matrix.translateM(yardSubMatScratch, 0, yardMatScratch, 0, 16.5f, 0f, -27.5f)
+                Matrix.rotateM(yardSubMatScratch, 0, 90f, 0f, 1f, 0f)
+                System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+                drawMesh(truckMeshes[if (isOrigin) 2 else 0])
+                // Note: Entering/maneuvering/exiting semi-trucks are now REAL TrafficVehicles in TruckPhysicsEngine
+                // that peel off the live highway, reverse-dock with full fifth-wheel physics, and merge back onto the road!
+            }
+
+            // 4. Animated roll-up dock door #5 + yellow 3D forklift carrying cargo pallets IN (long 32s load) or OUT (28s unload)!
+            val doorFrac = if (isOrigin) state.originDockDoorFrac else state.destDockDoorFrac
+            val forkProg = if (isOrigin) state.originForkliftProgress else state.destForkliftProgress
+            val jobProg = if (isOrigin) state.loadingProgress else state.unloadingProgress
+            Matrix.translateM(yardSubMatScratch, 0, yardMatScratch, 0, -10.18f, 1.05f + doorFrac * 3.85f, 5.5f)
+            System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+            drawMesh(dockDoorMesh)
+
+            if (doorFrac > 0.30f) {
+                val loadCycle = if (forkProg < 0.5f) forkProg * 2f else (1f - forkProg) * 2f
+                val smoothMove = loadCycle * loadCycle * (3f - 2f * loadCycle)
+                // Forklift drives along localX between inside warehouse (-12.8m) and rear of docked trailer (-7.2m)
+                val fx = -12.8f + smoothMove * 5.6f
+                val carryingPallet = if (isOrigin) forkProg < 0.5f else forkProg >= 0.5f
+                Matrix.translateM(yardSubMatScratch, 0, yardMatScratch, 0, fx, 1.06f, 5.5f)
+                Matrix.rotateM(yardSubMatScratch, 0, 90f, 0f, 1f, 0f)
+                System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+                drawMesh(forkliftMesh)
+                if (carryingPallet) {
+                    val liftY = 0.24f + smoothMove * 0.14f
+                    Matrix.translateM(yardSubMatScratch, 0, yardSubMatScratch, 0, 0f, liftY, 1.56f)
+                    System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+                    drawMesh(cargoPalletMesh)
+                }
+
+                // Multi-pallet growing stack (loading) or shrinking stack (unloading) visible inside the dock mouth!
+                val palletCount = if (isOrigin) {
+                    (jobProg * 4.5f).toInt().coerceIn(0, 4)
+                } else {
+                    ((1f - jobProg) * 4.5f).toInt().coerceIn(0, 4)
+                }
+                for (p in 0 until palletCount) {
+                    val stackX = if (isOrigin) -6.95f else -12.55f
+                    val stackZ = 5.5f + (if (p % 2 == 0) -0.46f else 0.46f)
+                    val stackY = 1.12f + (p / 2) * 0.68f
+                    Matrix.translateM(yardSubMatScratch, 0, yardMatScratch, 0, stackX, stackY, stackZ)
+                    System.arraycopy(yardSubMatScratch, 0, modelMatrix, 0, 16)
+                    drawMesh(cargoPalletMesh)
+                }
+            }
+        }
+    }
+
+    private fun drawContactShadows(state: TruckSimulationState, truckS: Float, rain: Float, drawDist: Float) {
         val buf = shadowQuadBuf ?: return
-        val alphaBase = (0.48f - rain * 0.14f).coerceIn(0.24f, 0.50f)
+        val dayStrength = (sunDirY * 1.45f).coerceIn(0.28f, 1.0f)
+        val alphaBase = ((0.50f - rain * 0.16f) * dayStrength).coerceIn(0.18f, 0.52f)
+        val shadowSlope = (1f / sunDirY.coerceAtLeast(0.28f)).coerceIn(0.45f, 2.35f)
+        val offX = -sunDirX * shadowSlope * 1.15f
+        val offZ = -sunDirZ * shadowSlope * 1.15f
+        val stretch = (1.0f + (shadowSlope - 0.7f) * 0.22f).coerceIn(1.0f, 1.55f)
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aPosHandle)
@@ -1993,47 +2201,98 @@ class TruckGLRenderer(
         GLES20.glEnableVertexAttribArray(aShadowUvHandle)
         GLES20.glVertexAttribPointer(aShadowUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
 
-        // Player tractor contact shadow
+        // Player tractor sun-projected soft shadow
         drawSingleContactShadow(
-            state.worldX, state.worldY + 0.055f, state.worldZ,
+            state.worldX + offX, state.worldY + 0.055f, state.worldZ + offZ,
             state.truckHeadingRad, state.pitchRad,
-            localZOffset = 1.6f, width = 3.6f, length = 9.8f
+            localZOffset = 1.6f, width = 3.8f * stretch, length = 10.2f * stretch
         )
 
-        // Player trailer contact shadow (attached or parked)
+        // Player trailer sun-projected soft shadow (attached or parked)
         val shTrX = if (state.trailerAttached) state.worldX - sin(state.truckHeadingRad) * 2.5f * cos(state.pitchRad) else state.trailerWorldX
         val shTrY = if (state.trailerAttached) state.worldY + 2.5f * sin(state.pitchRad) else state.trailerWorldY
         val shTrZ = if (state.trailerAttached) state.worldZ - cos(state.truckHeadingRad) * 2.5f * cos(state.pitchRad) else state.trailerWorldZ
         drawSingleContactShadow(
-            shTrX, shTrY + 0.055f, shTrZ,
+            shTrX + offX, shTrY + 0.055f, shTrZ + offZ,
             state.trailerHeadingRad, state.trailerPitchRad,
-            localZOffset = -6.7f, width = 3.7f, length = 15.6f
+            localZOffset = -6.7f, width = 3.9f * stretch, length = 16.0f * stretch
         )
 
-        // Nearby AI traffic contact shadows
+        // Nearby AI traffic sun-projected soft shadows
         val traffic = roadWorld.traffic
         for (i in traffic.indices) {
             val car = traffic[i]
-            if (abs(car.s - truckS) <= 95f) {
-                roadWorld.sampleInto(car.s, carSampleScratch)
-                val rx = -cos(carSampleScratch.headingRad)
-                val rz = sin(carSampleScratch.headingRad)
-                val cx = carSampleScratch.x + rx * car.laneOffset
-                val cz = carSampleScratch.z + rz * car.laneOffset
+            val near = if (car.yardState != 0) {
+                val dx = car.yardX - state.worldX
+                val dz = car.yardZ - state.worldZ
+                dx * dx + dz * dz <= 105f * 105f
+            } else abs(car.s - truckS) <= 95f
+            if (near) {
+                val cx: Float
+                val cy: Float
+                val cz: Float
+                val slope: Float
+                if (car.yardState != 0) {
+                    cx = car.yardX; cy = car.yardY; cz = car.yardZ; slope = 0f
+                } else {
+                    roadWorld.sampleInto(car.s, carSampleScratch)
+                    val rx = -cos(carSampleScratch.headingRad)
+                    val rz = sin(carSampleScratch.headingRad)
+                    cx = carSampleScratch.x + rx * car.laneOffset
+                    cy = carSampleScratch.y
+                    cz = carSampleScratch.z + rz * car.laneOffset
+                    slope = -carSampleScratch.slopeRad
+                }
                 val w: Float
                 val len: Float
                 when (car.type) {
-                    TrafficVehicleType.SEDAN -> { w = 2.6f; len = 5.6f }
-                    TrafficVehicleType.PICKUP -> { w = 2.9f; len = 6.4f }
-                    TrafficVehicleType.COACH_BUS -> { w = 3.6f; len = 12.6f }
-                    TrafficVehicleType.TRAILER_TRUCK -> { w = 3.8f; len = 16.8f }
+                    TrafficVehicleType.SEDAN -> { w = 2.7f; len = 5.8f }
+                    TrafficVehicleType.PICKUP -> { w = 3.0f; len = 6.6f }
+                    TrafficVehicleType.COACH_BUS -> { w = 3.8f; len = 12.8f }
+                    TrafficVehicleType.TRAILER_TRUCK -> { w = 4.0f; len = 7.4f }
                 }
                 drawSingleContactShadow(
-                    cx, carSampleScratch.y + 0.055f, cz,
-                    car.headingRad, -carSampleScratch.slopeRad,
-                    localZOffset = 0f, width = w, length = len
+                    cx + offX * 0.7f, cy + 0.055f, cz + offZ * 0.7f,
+                    car.headingRad, slope,
+                    localZOffset = 0f, width = w * stretch, length = len * stretch
                 )
+                // Separate articulated shadow under every AI semi-trailer
+                if (car.type == TrafficVehicleType.TRAILER_TRUCK) {
+                    val trYaw = car.headingRad + car.trailerYawOffsetRad
+                    val tx = cx - sin(car.headingRad) * 1.45f - sin(trYaw) * 4.5f
+                    val tz = cz - cos(car.headingRad) * 1.45f - cos(trYaw) * 4.5f
+                    drawSingleContactShadow(
+                        tx + offX * 0.7f, cy + 0.052f, tz + offZ * 0.7f,
+                        trYaw, slope,
+                        localZOffset = 0f, width = 3.6f * stretch, length = 11.4f * stretch
+                    )
+                }
             }
+        }
+
+        // Ultra-cheap soft ground shadows under nearby trees, houses, storefronts & buildings (capped at 22 closest!)
+        val maxPropShadowDistSq = minOf(drawDist * 0.42f, 92f).let { it * it }
+        var propShadowCount = 0
+        for (i in cachedProps.indices) {
+            if (propShadowCount >= 22) break
+            val prop = cachedProps[i]
+            val dx = prop.x - state.worldX
+            val dz = prop.z - state.worldZ
+            if (dx * dx + dz * dz > maxPropShadowDistSq) continue
+            val szW: Float
+            val szL: Float
+            when (prop.kind) {
+                PropKind.PINE_TREE, PropKind.OAK_TREE, PropKind.PALM_TREE -> { szW = 4.8f * prop.scale; szL = 5.6f * prop.scale }
+                PropKind.MEXICAN_HOUSE, PropKind.RANCH_BARN, PropKind.CITY_STOREFRONT -> { szW = 9.5f * prop.scale; szL = 11.0f * prop.scale }
+                PropKind.CITY_BUILDING, PropKind.PUEBLO_CHURCH -> { szW = 13.0f * prop.scale; szL = 13.5f * prop.scale }
+                else -> continue
+            }
+            drawSingleContactShadow(
+                prop.x + offX * 1.4f, prop.y + 0.06f, prop.z + offZ * 1.4f,
+                prop.yawRad, 0f,
+                localZOffset = 0f, width = szW * stretch, length = szL * stretch
+            )
+            propShadowCount++
         }
 
         GLES20.glDisableVertexAttribArray(aShadowPosHandle)
@@ -2285,6 +2544,24 @@ class TruckGLRenderer(
         GLES20.glUseProgram(program)
     }
 
+    private fun drawCabPedals(cabBase: FloatArray, state: TruckSimulationState) {
+        // Negative rotation around +X pushes the bottom of each hanging pedal forward (+Z) toward the firewall
+        Matrix.translateM(childMatrixScratch, 0, cabBase, 0, 0.62f, 1.66f, 0.84f)
+        Matrix.rotateM(childMatrixScratch, 0, -state.clutchInput * 26f, 1f, 0f, 0f)
+        System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+        drawMesh(cabPedalMesh)
+
+        Matrix.translateM(childMatrixScratch, 0, cabBase, 0, 0.48f, 1.66f, 0.84f)
+        Matrix.rotateM(childMatrixScratch, 0, -state.brakeInput * 26f, 1f, 0f, 0f)
+        System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+        drawMesh(cabPedalMesh)
+
+        Matrix.translateM(childMatrixScratch, 0, cabBase, 0, 0.34f, 1.66f, 0.84f)
+        Matrix.rotateM(childMatrixScratch, 0, -state.throttleInput * 26f, 1f, 0f, 0f)
+        System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+        drawMesh(cabGasPedalMesh)
+    }
+
     private fun drawCabDriverHands(cabBase: FloatArray, state: TruckSimulationState, wheelRotDeg: Float) {
         val nowNs = System.nanoTime()
         val dt = ((nowNs - lastHandAnimNs) / 1_000_000_000f).coerceIn(0.004f, 0.06f)
@@ -2293,16 +2570,16 @@ class TruckGLRenderer(
 
         val rotRad = Math.toRadians(wheelRotDeg.toDouble()).toFloat()
         val wheelX = 0.48f
-        val wheelY = 2.04f
-        val wheelZ = 0.60f
-        val rimR = 0.195f
+        val wheelY = 2.09f
+        val wheelZ = 0.64f
+        val rimR = 0.228f
 
-        // Left hand target: steering wheel rim (+46 deg forward tilt: cos=0.695, sin=0.719), turn signal/wiper stalk, air horn cord, or driver door handle
+        // Left hand target: enlarged steering wheel rim (+58 deg forward tilt: cos=0.530, sin=0.848)
         val leftAngle = rotRad + 0.15f
         var tgtLhX = wheelX + cos(leftAngle) * rimR
-        var tgtLhY = wheelY + sin(leftAngle) * rimR * 0.695f
-        var tgtLhZ = wheelZ + sin(leftAngle) * rimR * 0.719f
-        var tgtLhPitch = -22f
+        var tgtLhY = wheelY + sin(leftAngle) * rimR * 0.530f
+        var tgtLhZ = wheelZ + sin(leftAngle) * rimR * 0.848f
+        var tgtLhPitch = -28f
         var tgtLhYaw = -16f
 
         val doorBlend = (state.doorHandTimer / 0.36f).coerceIn(0f, 1f)
@@ -2318,8 +2595,8 @@ class TruckGLRenderer(
                 tgtLhPitch = 28f; tgtLhYaw = -22f
             }
             stalkBlend > 0.04f -> {
-                tgtLhX = 0.72f; tgtLhY = 2.06f; tgtLhZ = 0.76f
-                tgtLhPitch = -6f; tgtLhYaw = -26f
+                tgtLhX = 0.68f; tgtLhY = 1.99f; tgtLhZ = 0.69f
+                tgtLhPitch = -10f; tgtLhYaw = -24f
             }
         }
 
@@ -2335,12 +2612,12 @@ class TruckGLRenderer(
         System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
         drawMesh(driverArmMesh)
 
-        // Right hand target: steering wheel rim, H-pattern gear shifter, or right dash switches
+        // Right hand target: enlarged steering wheel rim, H-pattern gear shifter, or right dash switches
         val rightAngle = rotRad + PI.toFloat() - 0.15f
         var tgtRhX = wheelX + cos(rightAngle) * rimR
-        var tgtRhY = wheelY + sin(rightAngle) * rimR * 0.695f
-        var tgtRhZ = wheelZ + sin(rightAngle) * rimR * 0.719f
-        var tgtRhPitch = -22f
+        var tgtRhY = wheelY + sin(rightAngle) * rimR * 0.530f
+        var tgtRhZ = wheelZ + sin(rightAngle) * rimR * 0.848f
+        var tgtRhPitch = -28f
         var tgtRhYaw = 18f
 
         // 3-stage right-hand shift animation matched strictly to physics shifter gating (0.90->0.68 reach, 0.68->0.30 grip & slide lever, 0.30->0.00 return)
@@ -2352,6 +2629,7 @@ class TruckGLRenderer(
             else -> 0f
         }
         val switchBlend = (state.rightSwitchHandTimer / 0.26f).coerceIn(0f, 1f)
+        val radioBlend = (state.radioHandTimer / 0.26f).coerceIn(0f, 1f)
         when {
             shiftBlend > 0.04f -> {
                 val shiftX = 0.04f + state.shifterRollDeg * 0.0045f
@@ -2362,6 +2640,11 @@ class TruckGLRenderer(
                 tgtRhZ += (shiftZ - tgtRhZ) * shiftBlend
                 tgtRhPitch = -18f - shiftBlend * 12f
                 tgtRhYaw = 18f + shiftBlend * 24f
+            }
+            radioBlend > 0.04f -> {
+                // Reach smoothly directly to the cab stereo / CB radio controls (-0.22, 2.18, 0.82)
+                tgtRhX = -0.20f; tgtRhY = 2.17f; tgtRhZ = 0.79f
+                tgtRhPitch = -2f; tgtRhYaw = 36f
             }
             switchBlend > 0.04f -> {
                 tgtRhX = 0.14f; tgtRhY = 2.19f; tgtRhZ = 0.80f
@@ -2379,7 +2662,7 @@ class TruckGLRenderer(
         Matrix.rotateM(childMatrixScratch, 0, smoothRhPitch, 1f, 0f, 0f)
         Matrix.rotateM(childMatrixScratch, 0, smoothRhYaw, 0f, 1f, 0f)
         System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-        drawMesh(driverArmMesh)
+        drawMesh(driverRightArmMesh)
     }
 
     private fun drawExhaustSmoke() {
@@ -2439,37 +2722,56 @@ class TruckGLRenderer(
         val isNightOrDusk = state.timeOfDay > 0.66f || state.timeOfDay < 0.24f || state.rainIntensity > 0.35f
         for (i in traffic.indices) {
             val car = traffic[i]
-            if (abs(car.s - truckS) <= drawDist) {
-                roadWorld.sampleInto(car.s, carSampleScratch)
-                val rx = -cos(carSampleScratch.headingRad)
-                val rz = sin(carSampleScratch.headingRad)
-                val cx = carSampleScratch.x + rx * car.laneOffset
-                val cz = carSampleScratch.z + rz * car.laneOffset
-                val cy = carSampleScratch.y + 0.04f + car.suspensionY
+            val visible = if (car.yardState != 0) {
+                val dx = car.yardX - state.worldX
+                val dz = car.yardZ - state.worldZ
+                dx * dx + dz * dz <= (drawDist + 60f) * (drawDist + 60f)
+            } else {
+                abs(car.s - truckS) <= drawDist
+            }
+            if (visible) {
+                val cx: Float
+                val baseY: Float
+                val cz: Float
+                if (car.yardState != 0) {
+                    cx = car.yardX
+                    baseY = car.yardY
+                    cz = car.yardZ
+                } else {
+                    roadWorld.sampleInto(car.s, carSampleScratch)
+                    val rx = -cos(carSampleScratch.headingRad)
+                    val rz = sin(carSampleScratch.headingRad)
+                    cx = carSampleScratch.x + rx * car.laneOffset
+                    baseY = carSampleScratch.y
+                    cz = carSampleScratch.z + rz * car.laneOffset
+                }
+                val cy = baseY + 0.04f + car.suspensionY
                 val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
                 setModelTransform(modelMatrix, cx, cy, cz, car.headingRad, car.pitchRad, car.rollRad)
                 drawMesh(mesh)
                 System.arraycopy(modelMatrix, 0, carParentMatrix, 0, 16)
 
-                // Separate articulated swaying semi-trailer behind AI TRAILER_TRUCK
+                // Separate physically articulated, swaying & bouncing semi-trailer behind every AI TRAILER_TRUCK
                 if (car.type == TrafficVehicleType.TRAILER_TRUCK) {
                     val trMesh = trafficTrailerMeshes.getOrNull(car.colorIndex)
                     if (trMesh != null) {
-                        val hitchX = cx + sin(car.headingRad) * 0.2f
-                        val hitchZ = cz + cos(car.headingRad) * 0.2f
+                        val hitchX = cx - sin(car.headingRad) * 1.45f
+                        val hitchZ = cz - cos(car.headingRad) * 1.45f
+                        val hitchY = baseY + 0.04f + car.suspensionY * 0.35f + car.trailerBounceY
                         setModelTransform(
                             modelMatrix,
-                            hitchX, cy + car.suspensionY * 0.4f, hitchZ,
+                            hitchX, hitchY, hitchZ,
                             car.headingRad + car.trailerYawOffsetRad,
-                            car.pitchRad * 0.7f,
+                            car.trailerPitchRad,
                             car.trailerRollOffsetRad
                         )
                         drawMesh(trMesh)
+                        // Trailer's own matrix becomes parent for rear taillights, brake lights, reverse lights & blinkers
                         System.arraycopy(modelMatrix, 0, carParentMatrix, 0, 16)
                     }
                 }
 
-                // Every AI vehicle displays its own headlights, taillights, brake lights & blinkers!
+                // Every AI vehicle displays its own headlights, taillights, brake lights, reverse lights & blinkers!
                 val frontZ = when (car.type) {
                     TrafficVehicleType.SEDAN -> 2.12f
                     TrafficVehicleType.PICKUP -> 2.34f
@@ -2489,18 +2791,25 @@ class TruckGLRenderer(
                 if (isNightOrDusk) {
                     setModelTransform(modelMatrix, cx, cy, cz, car.headingRad, car.pitchRad, car.rollRad)
                     System.arraycopy(modelMatrix, 0, tempMat, 0, 16)
-                    for (side in floatArrayOf(-headX, headX)) {
-                        Matrix.translateM(modelMatrix, 0, tempMat, 0, side, headY, frontZ)
+                    for (side in headSides) {
+                        Matrix.translateM(modelMatrix, 0, tempMat, 0, side * headX, headY, frontZ)
                         Matrix.scaleM(modelMatrix, 0, 0.85f, 0.75f, 1f)
                         drawMesh(whiteLightMesh)
                     }
                 }
                 if (isNightOrDusk || car.isBraking) {
                     val bScale = if (car.isBraking) 1.25f else 0.72f
-                    for (side in floatArrayOf(-0.72f, 0.72f)) {
-                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side, lightY, rearZ)
+                    for (side in tailSides) {
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.72f, lightY, rearZ)
                         Matrix.scaleM(modelMatrix, 0, bScale, bScale, 1f)
                         drawMesh(brakeLightMesh)
+                    }
+                }
+                if (car.isReversing) {
+                    for (side in tailSides) {
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.42f, lightY - 0.14f, rearZ)
+                        Matrix.scaleM(modelMatrix, 0, 0.95f, 0.90f, 1f)
+                        drawMesh(whiteLightMesh)
                     }
                 }
                 if (car.blinkerLeft && state.blinkerLit) {
@@ -3203,6 +3512,18 @@ class TruckGLRenderer(
         skyG = g * stormDark + gray * 1.02f
         skyB = b * stormDark + gray * 1.14f
         skySunBoost = sun * (1.0f - overcast * 0.34f)
+        // Compute true orbiting light direction matching the visible sun/moon disc so shadows & specular align!
+        val orbitRad = (tod - 0.14f) / 0.66f * PI.toFloat()
+        val rawElev = sin(orbitRad)
+        val rawHoriz = cos(orbitRad)
+        val isNight = rawElev < 0.05f
+        val lx = if (isNight) -rawHoriz * 0.68f else rawHoriz * 0.72f
+        val ly = if (isNight) (-rawElev).coerceAtLeast(0.32f) else rawElev.coerceAtLeast(0.24f)
+        val lz = 0.68f
+        val invL = 1f / kotlin.math.sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(0.01f)
+        sunDirX = lx * invL
+        sunDirY = ly * invL
+        sunDirZ = lz * invL
     }
 
     private fun compileProgram(vsSrc: String, fsSrc: String): Int {
@@ -3259,6 +3580,7 @@ class TruckGLRenderer(
             uniform float uFogLights;
             uniform float uIsCabInterior;
             uniform float uCabDomeLight;
+            uniform float uEmissive;
             uniform vec3 uTruckPos;
             uniform vec3 uTruckFwd;
             varying vec3 vNormal;
@@ -3275,9 +3597,24 @@ class TruckGLRenderer(
             }
 
             void main() {
+                // Self-illuminated vehicle lights (headlights, brake lights, blinkers, markers & strobes) never darken at night!
+                if (uEmissive > 0.5) {
+                    gl_FragColor = vec4(clamp(vColor * 1.18, 0.0, 1.0), 1.0);
+                    return;
+                }
                 if (uFogDensity <= 0.0001) {
-                    vec3 skyLit = vColor * (0.86 + 0.24 * uSunTint);
-                    gl_FragColor = vec4(clamp(skyLit, 0.0, 1.0), 1.0);
+                    // Atmospheric sky-dome vertical gradient shader with directional sun halo & rain overcast blend
+                    vec3 rayDir = normalize(vWorldPos - uCamPos);
+                    float elev = clamp(rayDir.y, 0.0, 1.0);
+                    float horizonGlow = exp(-elev * 4.4);
+                    vec3 zenithCol = mix(uSkyColor * 0.82, vec3(0.24, 0.28, 0.34), uRain * 0.65);
+                    vec3 horizonCol = mix(uFogColor * 1.12, uSunTint * 0.72 + uFogColor * 0.42, (1.0 - uRain * 0.75) * 0.55);
+                    vec3 gradSky = mix(zenithCol, horizonCol, horizonGlow);
+                    vec3 domeTint = mix(gradSky, vColor * (0.86 + 0.24 * uSunTint), 0.38);
+                    float sunDot = max(dot(rayDir, normalize(uLightDir)), 0.0001);
+                    float sunHalo = (pow(sunDot, 10.0) * 0.22 + pow(sunDot, 64.0) * 0.36) * (1.0 - uRain * 0.88);
+                    domeTint += uSunTint * sunHalo;
+                    gl_FragColor = vec4(acesFilmic(domeTint * 1.08), 1.0);
                     return;
                 }
 
@@ -3302,13 +3639,20 @@ class TruckGLRenderer(
                 float isChrome = (sat < 0.10 && luma > 0.70) ? 1.0 : 0.0;
                 float isGlass = (baseColor.b > baseColor.r + 0.04 && luma < 0.24 && sat > 0.04) ? 1.0 : 0.0;
 
+                float puddleMask = 0.0;
                 if (uIsCabInterior < 0.5 && detailFade > 0.02) {
                     float macroVar = procNoise(vWorldPos.xz * 0.14);
                     float fineGrain = procNoise(vWorldPos.xz * 2.15);
                     if (isAsphalt > 0.5) {
                         float microGrit = procNoise(vWorldPos.xz * 6.5);
+                        float bumpX = procNoise(vWorldPos.xz * 5.2 + vec2(0.08, 0.0)) - procNoise(vWorldPos.xz * 5.2 - vec2(0.08, 0.0));
+                        float bumpZ = procNoise(vWorldPos.xz * 5.2 + vec2(0.0, 0.08)) - procNoise(vWorldPos.xz * 5.2 - vec2(0.0, 0.08));
+                        float rainSmooth = 1.0 - smoothstep(0.15, 0.65, uRain) * 0.55;
+                        n = normalize(n + vec3(bumpX, 0.0, bumpZ) * (0.045 * detailFade * rainSmooth));
+                        float rawPuddle = smoothstep(0.20, 0.68, procNoise(vWorldPos.xz * 0.22 + vec2(4.2, -1.7)) * 0.5 + 0.5);
+                        puddleMask = rawPuddle * uRain * detailFade;
                         baseColor *= (1.0 + (fineGrain * 0.055 + microGrit * 0.03 + macroVar * 0.035) * detailFade);
-                        baseColor *= (1.0 - uRain * 0.30);
+                        baseColor *= (1.0 - uRain * 0.28 - puddleMask * 0.14);
                     } else if (n.y > 0.65 && isChrome < 0.5) {
                         // Subtle meadow, soil & hillside color breakup so terrain feels alive
                         float ridgeVar = procNoise(vWorldPos.xz * 0.045 + vec2(1.7, 3.1));
@@ -3354,22 +3698,28 @@ class TruckGLRenderer(
                         lit = mix(lit, envRefl * 0.92, 0.34 + fresnel * 0.46);
                         lit += uSunTint * glassSpec * (0.45 + 0.55 * diff);
                     } else {
-                        // Clearcoat automotive paint + wet rain sheen on asphalt!
-                        float wetAsphaltBoost = isAsphalt * (uRain * 0.34);
-                        float paintShininess = (uQualityTier >= 2) ? (52.0 + uRain * 30.0) : (32.0 + uRain * 18.0);
+                        // Clearcoat automotive paint + wet rain puddle sheen on asphalt!
+                        float wetAsphaltBoost = isAsphalt * (uRain * 0.30 + puddleMask * 0.42);
+                        float paintShininess = (uQualityTier >= 2) ? (54.0 + uRain * 30.0 + puddleMask * 38.0) : (34.0 + uRain * 18.0 + puddleMask * 22.0);
                         float tierSpecBoost = (uQualityTier >= 1) ? 0.14 : 0.04;
                         float specBroad = pow(ndoth, 14.0) * (0.06 + fresnel * 0.10);
                         float specTight = pow(ndoth, paintShininess) * (0.20 + tierSpecBoost + wetAsphaltBoost);
                         float sheenStrength = isAsphalt > 0.5
-                            ? (0.05 + uRain * 0.34)
-                            : (sat > 0.12 ? ((uQualityTier >= 2) ? 0.24 : 0.16) : 0.09);
+                            ? (0.05 + uRain * 0.28 + puddleMask * 0.36)
+                            : (sat > 0.12 ? ((uQualityTier >= 2) ? 0.25 : 0.17) : 0.09);
 
                         lit += uSunTint * (specBroad + specTight) * (0.46 + 0.54 * diff);
-                        lit = mix(lit, envRefl, clamp(fresnel * sheenStrength, 0.0, 0.38));
+                        lit = mix(lit, envRefl, clamp(fresnel * sheenStrength + puddleMask * 0.18, 0.0, 0.46));
 
                         // Crisp subtle rim highlight on vertical painted truck flanks
                         float rim = pow(max(1.0 - ndotv, 0.0001), 4.0) * (1.0 - abs(n.y)) * (0.10 + 0.12 * sat);
                         lit += (uSkyColor * 0.65 + uSunTint * 0.35) * rim;
+                    }
+
+                    // Soft dusk/night emissive warm lift on bright yellow, amber, red & white marker/lamp surfaces
+                    float nightMask = smoothstep(0.68, 0.32, uSunTint.r);
+                    if (nightMask > 0.02 && sat > 0.42 && luma > 0.58) {
+                        lit += baseColor * (nightMask * 0.55);
                     }
 
                     // Feathered smoothstep headlight & foglight beams (zero hard cutoffs from any angle!)

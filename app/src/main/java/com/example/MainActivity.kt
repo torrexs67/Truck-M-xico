@@ -229,10 +229,17 @@ class MainActivity : ComponentActivity() {
                                         vm.setGearDirect(if (sim.gear < 0) 1 else -1)
                                     },
                                     onSetNeutral = { vm.setGearDirect(0) },
+                                    onSetGearDirect = { vm.setGearDirect(it) },
                                     onUpdateControls = { vm.updateControlSettings(it) },
                                     onUpdateGraphics = { vm.updateGraphicsSettings(it) },
-                                    onToggleMusic = { vm.musicRepo.togglePlayPause() },
-                                    onNextMusic = { vm.musicRepo.nextTrack() },
+                                    onToggleMusic = {
+                                        vm.musicRepo.togglePlayPause()
+                                        vm.triggerRadioHand()
+                                    },
+                                    onNextMusic = {
+                                        vm.musicRepo.nextTrack()
+                                        vm.triggerRadioHand()
+                                    },
                                     onPauseChanged = { vm.setPaused(it) },
                                     onOpenQuickSettings = { vm.navigateTo(AppScreen.SETTINGS) },
                                     onExitToMenu = { vm.navigateTo(AppScreen.MAIN_MENU) }

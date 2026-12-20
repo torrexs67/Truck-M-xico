@@ -583,6 +583,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun shiftUp() = physicsEngine?.shiftUp(_controlSettings.value.transmissionMode, clutchInput, audioEngine)
     fun shiftDown() = physicsEngine?.shiftDown(_controlSettings.value.transmissionMode, clutchInput, audioEngine)
     fun setGearDirect(gear: Int) = physicsEngine?.setGearDirect(gear, _controlSettings.value.transmissionMode, clutchInput, audioEngine)
+    fun triggerRadioHand() = physicsEngine?.triggerRadioHand()
     fun setWeatherMode(mode: WeatherMode) = physicsEngine?.setWeatherMode(mode)
 
     // Settings & Garage mutators

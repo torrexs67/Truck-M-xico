@@ -800,9 +800,9 @@ private fun BigRigsGpsMiniRadar(
                     modifier = Modifier.align(Alignment.TopEnd)
                 ) {
                     Text(
-                        text = "MAPA",
+                        text = "AMPLIAR",
                         style = MaterialTheme.typography.labelSmall,
-                        fontSize = 6.5.sp,
+                        fontSize = 6.2.sp,
                         fontWeight = FontWeight.Bold,
                         color = SkyCyan,
                         modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
@@ -1012,10 +1012,12 @@ fun BigRigsLeftCabSwitches(
 fun BigRigsRightGearAndAirCluster(
     sim: TruckSimulationState,
     showNeutralButton: Boolean,
+    isManualClutch: Boolean = false,
     onToggleParkingBrake: () -> Unit,
     onHornChanged: (Boolean) -> Unit,
     onSetReverse: () -> Unit,
     onSetNeutral: () -> Unit,
+    onSetGearDirect: (Int) -> Unit = {},
     onShiftDown: () -> Unit,
     onShiftUp: () -> Unit,
     modifier: Modifier = Modifier
@@ -1035,37 +1037,45 @@ fun BigRigsRightGearAndAirCluster(
                 onClick = onToggleParkingBrake
             )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            BigRigsSwitchButton(
-                label = "R",
-                active = sim.gear < 0,
-                activeColor = AirAlertRed,
-                testTag = "btn_reverse_gear",
-                onClick = onSetReverse
+        if (isManualClutch) {
+            ManualHPatternShifter(
+                currentGear = sim.gear,
+                maxGears = sim.maxGears,
+                onSetGearDirect = onSetGearDirect
             )
-            if (showNeutralButton) {
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 BigRigsSwitchButton(
-                    label = "N",
-                    active = sim.gear == 0,
-                    activeColor = DieselAmber,
-                    testTag = "btn_neutral_gear",
-                    onClick = onSetNeutral
+                    label = "R",
+                    active = sim.gear < 0,
+                    activeColor = AirAlertRed,
+                    testTag = "btn_reverse_gear",
+                    onClick = onSetReverse
+                )
+                if (showNeutralButton) {
+                    BigRigsSwitchButton(
+                        label = "N",
+                        active = sim.gear == 0,
+                        activeColor = DieselAmber,
+                        testTag = "btn_neutral_gear",
+                        onClick = onSetNeutral
+                    )
+                }
+                BigRigsSwitchButton(
+                    label = "−",
+                    active = false,
+                    activeColor = SkyCyan,
+                    testTag = "btn_shift_down",
+                    onClick = onShiftDown
+                )
+                BigRigsSwitchButton(
+                    label = "+",
+                    active = false,
+                    activeColor = HighwayGreen,
+                    testTag = "btn_shift_up",
+                    onClick = onShiftUp
                 )
             }
-            BigRigsSwitchButton(
-                label = "−",
-                active = false,
-                activeColor = SkyCyan,
-                testTag = "btn_shift_down",
-                onClick = onShiftDown
-            )
-            BigRigsSwitchButton(
-                label = "+",
-                active = false,
-                activeColor = HighwayGreen,
-                testTag = "btn_shift_up",
-                onClick = onShiftUp
-            )
         }
     }
 }

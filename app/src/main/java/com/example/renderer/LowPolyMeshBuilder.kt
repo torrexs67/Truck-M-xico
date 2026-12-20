@@ -180,17 +180,18 @@ object LowPolyMeshBuilder {
             val lsx1 = n1.x + lxDir1 * shoulderW; val lsz1 = n1.z + lzDir1 * shoulderW
             val rsx1 = n1.x - lxDir1 * shoulderW; val rsz1 = n1.z - lzDir1 * shoulderW
 
+            // Realistic sloped gravel shoulder drop-off matching physics embankment profile (-0.34m at 10.2m!)
             b.addSmoothQuad(
-                lx0, n0.y + 0.02f, lz0, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f,
-                lx1, n1.y + 0.02f, lz1, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f,
-                lsx1, n1.y - 0.05f, lsz1, 0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
-                lsx0, n0.y - 0.05f, lsz0, 0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f
+                lx0, n0.y + 0.02f, lz0, 0f, 1f, 0f, 0.44f, 0.36f, 0.28f,
+                lx1, n1.y + 0.02f, lz1, 0f, 1f, 0f, 0.44f, 0.36f, 0.28f,
+                lsx1, n1.y - 0.34f, lsz1, lxDir1 * 0.24f, 0.97f, lzDir1 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f,
+                lsx0, n0.y - 0.34f, lsz0, lxDir0 * 0.24f, 0.97f, lzDir0 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f
             )
             b.addSmoothQuad(
-                rsx0, n0.y - 0.05f, rsz0, -0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
-                rsx1, n1.y - 0.05f, rsz1, -0.14f, 0.99f, 0f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
-                rx1, n1.y + 0.02f, rz1, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f,
-                rx0, n0.y + 0.02f, rz0, 0f, 1f, 0f, 0.44f, 0.38f, 0.32f
+                rsx0, n0.y - 0.34f, rsz0, -lxDir0 * 0.24f, 0.97f, -lzDir0 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f,
+                rsx1, n1.y - 0.34f, rsz1, -lxDir1 * 0.24f, 0.97f, -lzDir1 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f,
+                rx1, n1.y + 0.02f, rz1, 0f, 1f, 0f, 0.44f, 0.36f, 0.28f,
+                rx0, n0.y + 0.02f, rz0, 0f, 1f, 0f, 0.44f, 0.36f, 0.28f
             )
 
             val eW = 6.85f
@@ -208,13 +209,79 @@ object LowPolyMeshBuilder {
                 n0.x - lxDir0 * eIn, n0.y + 0.06f, n0.z - lzDir0 * eIn, 0f, 1f, 0f, 0.95f, 0.95f, 0.97f
             )
 
-            if (i % 2 == 0) {
+            // Authentic Mexican highway markings:
+            // - Double solid yellow on sharp curves, bridges & toll plazas
+            // - Solid + dashed yellow on moderate transition curves
+            // - Dashed yellow passing line on clear straight highway stretches
+            // - Crisp solid white edge lines + rumble marks + stop bar/zebra crosswalk at toll plazas
+            val absCurv = kotlin.math.abs(n0.curvature)
+            val isNoPassZone = n0.isBridge || n0.isTollPlaza || absCurv > 0.00105f
+            val isMixedZone = !isNoPassZone && absCurv > 0.00050f
+            val yR = 0.99f; val yG = 0.78f; val yB = 0.12f
+            if (isNoPassZone) {
+                for (offset in floatArrayOf(-0.22f, 0.22f)) {
+                    val oIn = offset - 0.09f
+                    val oOut = offset + 0.09f
+                    b.addSmoothQuad(
+                        n0.x + lxDir0 * oIn, n0.y + 0.07f, n0.z + lzDir0 * oIn, 0f, 1f, 0f, yR, yG, yB,
+                        n1.x + lxDir1 * oIn, n1.y + 0.07f, n1.z + lzDir1 * oIn, 0f, 1f, 0f, yR, yG, yB,
+                        n1.x + lxDir1 * oOut, n1.y + 0.07f, n1.z + lzDir1 * oOut, 0f, 1f, 0f, yR, yG, yB,
+                        n0.x + lxDir0 * oOut, n0.y + 0.07f, n0.z + lzDir0 * oOut, 0f, 1f, 0f, yR, yG, yB
+                    )
+                }
+            } else if (isMixedZone) {
+                // Solid on inside curve + dashed on outside curve
+                val solidSign = if (n0.curvature >= 0f) 1f else -1f
+                val sIn = solidSign * 0.12f
+                val sOut = solidSign * 0.30f
                 b.addSmoothQuad(
-                    n0.x - lxDir0 * 0.16f, n0.y + 0.07f, n0.z - lzDir0 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f,
-                    n1.x - lxDir1 * 0.16f, n1.y + 0.07f, n1.z - lzDir1 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f,
-                    n1.x + lxDir1 * 0.16f, n1.y + 0.07f, n1.z + lzDir1 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f,
-                    n0.x + lxDir0 * 0.16f, n0.y + 0.07f, n0.z + lzDir0 * 0.16f, 0f, 1f, 0f, 0.99f, 0.78f, 0.12f
+                    n0.x + lxDir0 * minOf(sIn, sOut), n0.y + 0.07f, n0.z + lzDir0 * minOf(sIn, sOut), 0f, 1f, 0f, yR, yG, yB,
+                    n1.x + lxDir1 * minOf(sIn, sOut), n1.y + 0.07f, n1.z + lzDir1 * minOf(sIn, sOut), 0f, 1f, 0f, yR, yG, yB,
+                    n1.x + lxDir1 * maxOf(sIn, sOut), n1.y + 0.07f, n1.z + lzDir1 * maxOf(sIn, sOut), 0f, 1f, 0f, yR, yG, yB,
+                    n0.x + lxDir0 * maxOf(sIn, sOut), n0.y + 0.07f, n0.z + lzDir0 * maxOf(sIn, sOut), 0f, 1f, 0f, yR, yG, yB
                 )
+                if (i % 2 == 0) {
+                    val dIn = -solidSign * 0.12f
+                    val dOut = -solidSign * 0.30f
+                    b.addSmoothQuad(
+                        n0.x + lxDir0 * minOf(dIn, dOut), n0.y + 0.07f, n0.z + lzDir0 * minOf(dIn, dOut), 0f, 1f, 0f, yR, yG, yB,
+                        n1.x + lxDir1 * minOf(dIn, dOut), n1.y + 0.07f, n1.z + lzDir1 * minOf(dIn, dOut), 0f, 1f, 0f, yR, yG, yB,
+                        n1.x + lxDir1 * maxOf(dIn, dOut), n1.y + 0.07f, n1.z + lzDir1 * maxOf(dIn, dOut), 0f, 1f, 0f, yR, yG, yB,
+                        n0.x + lxDir0 * maxOf(dIn, dOut), n0.y + 0.07f, n0.z + lzDir0 * maxOf(dIn, dOut), 0f, 1f, 0f, yR, yG, yB
+                    )
+                }
+            } else if (i % 2 == 0) {
+                b.addSmoothQuad(
+                    n0.x - lxDir0 * 0.15f, n0.y + 0.07f, n0.z - lzDir0 * 0.15f, 0f, 1f, 0f, yR, yG, yB,
+                    n1.x - lxDir1 * 0.15f, n1.y + 0.07f, n1.z - lzDir1 * 0.15f, 0f, 1f, 0f, yR, yG, yB,
+                    n1.x + lxDir1 * 0.15f, n1.y + 0.07f, n1.z + lzDir1 * 0.15f, 0f, 1f, 0f, yR, yG, yB,
+                    n0.x + lxDir0 * 0.15f, n0.y + 0.07f, n0.z + lzDir0 * 0.15f, 0f, 1f, 0f, yR, yG, yB
+                )
+            }
+            // Subtle dashed white lane-shoulder rumble markings on sharper curves & stop bar/zebra near toll plazas
+            if (absCurv > 0.0012f && i % 2 == 0) {
+                for (side in floatArrayOf(-1f, 1f)) {
+                    val rIn = side * 7.05f
+                    val rOut = side * 7.30f
+                    b.addSmoothQuad(
+                        n0.x + lxDir0 * minOf(rIn, rOut), n0.y + 0.062f, n0.z + lzDir0 * minOf(rIn, rOut), 0f, 1f, 0f, 0.85f, 0.85f, 0.88f,
+                        n1.x + lxDir1 * minOf(rIn, rOut), n1.y + 0.062f, n1.z + lzDir1 * minOf(rIn, rOut), 0f, 1f, 0f, 0.85f, 0.85f, 0.88f,
+                        n1.x + lxDir1 * maxOf(rIn, rOut), n1.y + 0.062f, n1.z + lzDir1 * maxOf(rIn, rOut), 0f, 1f, 0f, 0.85f, 0.85f, 0.88f,
+                        n0.x + lxDir0 * maxOf(rIn, rOut), n0.y + 0.062f, n0.z + lzDir0 * maxOf(rIn, rOut), 0f, 1f, 0f, 0.85f, 0.85f, 0.88f
+                    )
+                }
+            }
+            if (n0.isTollPlaza && i % 4 == 0) {
+                for (zl in -5..5) {
+                    val a = zl * 1.1f - 0.34f
+                    val c = zl * 1.1f + 0.34f
+                    b.addSmoothQuad(
+                        n0.x + lxDir0 * a, n0.y + 0.066f, n0.z + lzDir0 * a, 0f, 1f, 0f, 0.96f, 0.96f, 0.98f,
+                        n0.x + lxDir0 * a + (n1.x - n0.x) * 0.24f, n0.y + 0.066f, n0.z + lzDir0 * a + (n1.z - n0.z) * 0.24f, 0f, 1f, 0f, 0.96f, 0.96f, 0.98f,
+                        n0.x + lxDir0 * c + (n1.x - n0.x) * 0.24f, n0.y + 0.066f, n0.z + lzDir0 * c + (n1.z - n0.z) * 0.24f, 0f, 1f, 0f, 0.96f, 0.96f, 0.98f,
+                        n0.x + lxDir0 * c, n0.y + 0.066f, n0.z + lzDir0 * c, 0f, 1f, 0f, 0.96f, 0.96f, 0.98f
+                    )
+                }
             }
 
             // Roadside Mexican highway delineator posts every 4th segment
@@ -241,10 +308,10 @@ object LowPolyMeshBuilder {
             } else {
                 val undul0 = sin(n0.s * 0.024f) * 1.4f
                 val undul1 = sin(n1.s * 0.024f) * 1.4f
-                val midDrop0 = -1.15f
-                val midDrop1 = -1.15f
-                val outerDrop0 = -1.8f + undul0
-                val outerDrop1 = -1.8f + undul1
+                val midDrop0 = -1.48f
+                val midDrop1 = -1.48f
+                val outerDrop0 = -1.84f + undul0
+                val outerDrop1 = -1.84f + undul1
 
                 val lmx0 = n0.x + lxDir0 * midTerrW; val lmz0 = n0.z + lzDir0 * midTerrW
                 val rmx0 = n0.x - lxDir0 * midTerrW; val rmz0 = n0.z - lzDir0 * midTerrW
@@ -263,16 +330,16 @@ object LowPolyMeshBuilder {
                 val o1 = 0.90f + 0.08f * cos(n1.s * 0.011f)
 
                 b.addSmoothQuad(
-                    lsx0, n0.y - 0.05f, lsz0, lxDir0 * 0.14f, 0.99f, lzDir0 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
-                    lsx1, n1.y - 0.05f, lsz1, lxDir1 * 0.14f, 0.99f, lzDir1 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
-                    lmx1, n1.y + midDrop1, lmz1, lxDir1 * 0.08f, 0.996f, lzDir1 * 0.08f, groundR * w1, groundG * w1, groundB * w1,
-                    lmx0, n0.y + midDrop0, lmz0, lxDir0 * 0.08f, 0.996f, lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0
+                    lsx0, n0.y - 0.34f, lsz0, lxDir0 * 0.24f, 0.97f, lzDir0 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f,
+                    lsx1, n1.y - 0.34f, lsz1, lxDir1 * 0.24f, 0.97f, lzDir1 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f,
+                    lmx1, n1.y + midDrop1, lmz1, lxDir1 * 0.10f, 0.995f, lzDir1 * 0.10f, groundR * w1, groundG * w1, groundB * w1,
+                    lmx0, n0.y + midDrop0, lmz0, lxDir0 * 0.10f, 0.995f, lzDir0 * 0.10f, groundR * w0, groundG * w0, groundB * w0
                 )
                 b.addSmoothQuad(
-                    rmx0, n0.y + midDrop0, rmz0, -lxDir0 * 0.08f, 0.996f, -lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0,
-                    rmx1, n1.y + midDrop1, rmz1, -lxDir1 * 0.08f, 0.996f, -lzDir1 * 0.08f, groundR * w1, groundG * w1, groundB * w1,
-                    rsx1, n1.y - 0.05f, rsz1, -lxDir1 * 0.14f, 0.99f, -lzDir1 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f,
-                    rsx0, n0.y - 0.05f, rsz0, -lxDir0 * 0.14f, 0.99f, -lzDir0 * 0.14f, groundR * 0.92f, groundG * 0.90f, groundB * 0.88f
+                    rmx0, n0.y + midDrop0, rmz0, -lxDir0 * 0.10f, 0.995f, -lzDir0 * 0.10f, groundR * w0, groundG * w0, groundB * w0,
+                    rmx1, n1.y + midDrop1, rmz1, -lxDir1 * 0.10f, 0.995f, -lzDir1 * 0.10f, groundR * w1, groundG * w1, groundB * w1,
+                    rsx1, n1.y - 0.34f, rsz1, -lxDir1 * 0.24f, 0.97f, -lzDir1 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f,
+                    rsx0, n0.y - 0.34f, rsz0, -lxDir0 * 0.24f, 0.97f, -lzDir0 * 0.24f, groundR * 0.88f, groundG * 0.86f, groundB * 0.82f
                 )
                 b.addSmoothQuad(
                     lmx0, n0.y + midDrop0, lmz0, lxDir0 * 0.08f, 0.996f, lzDir0 * 0.08f, groundR * w0, groundG * w0, groundB * w0,
@@ -1555,9 +1622,9 @@ object LowPolyMeshBuilder {
             b.addBox(-0.62f, 2.12f, 0.89f, 0.56f, 0.014f, 0.014f, trimR, trimG, trimB)
         }
 
-        // Turn signal & wiper steering column stalks (aligned with tilted semi column!)
-        b.addBox(0.66f, 2.02f, 0.69f, 0.16f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
-        b.addBox(0.30f, 2.02f, 0.69f, 0.16f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
+        // Turn signal & wiper steering column stalks (aligned with steeper enlarged semi column!)
+        b.addBox(0.68f, 1.98f, 0.67f, 0.18f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
+        b.addBox(0.28f, 1.98f, 0.67f, 0.18f, 0.022f, 0.022f, 0.14f, 0.15f, 0.18f)
         // Overhead air horn pull lanyard on left A-pillar/roof
         b.addCylinderY(0.92f, 2.48f, 0.72f, 0.009f, 0.009f, 0.34f, 6, trimR * 0.9f, trimG * 0.75f, trimB * 0.35f)
 
@@ -1565,6 +1632,14 @@ object LowPolyMeshBuilder {
         b.addBox(-0.10f, 2.02f, 0.90f, 0.34f, 0.18f, 0.08f, 0.09f, 0.10f, 0.13f)
         b.addBox(-0.02f, 2.04f, 0.855f, 0.052f, 0.052f, 0.05f, 0.96f, 0.80f, 0.10f)
         b.addBox(-0.15f, 2.04f, 0.855f, 0.052f, 0.052f, 0.05f, 0.92f, 0.18f, 0.18f)
+        // Prominent ergonomic 3D Cab Stereo / CB Radio mounted cleanly within driver's right-hand reach!
+        b.addBox(-0.22f, 2.18f, 0.858f, 0.24f, 0.095f, 0.055f, 0.08f, 0.09f, 0.11f)
+        b.addBox(-0.22f, 2.18f, 0.828f, 0.14f, 0.048f, 0.012f, 0.08f, 0.56f, 0.82f) // Glowing frequency LCD
+        b.addCylinderZ(-0.13f, 2.18f, 0.822f, 0.840f, 0.016f, 10, 0.82f, 0.85f, 0.90f) // Rotary volume knob
+        b.addCylinderZ(-0.31f, 2.18f, 0.822f, 0.840f, 0.014f, 10, 0.82f, 0.85f, 0.90f) // Tune knob
+        b.addBox(-0.26f, 2.14f, 0.826f, 0.022f, 0.016f, 0.012f, 0.96f, 0.68f, 0.16f) // Preset/Power button
+        b.addBox(-0.22f, 2.14f, 0.826f, 0.022f, 0.016f, 0.012f, 0.24f, 0.86f, 0.42f) // Play/Pause button
+        b.addBox(-0.18f, 2.14f, 0.826f, 0.022f, 0.016f, 0.012f, 0.78f, 0.82f, 0.88f) // Skip button
         // Accent trim strip across passenger dash
         b.addBox(-0.56f, 2.25f, 0.915f, 0.88f, 0.036f, 0.025f, dashR * 1.25f, dashG * 1.25f, dashB * 1.25f)
         b.addBox(-0.56f, 2.275f, 0.912f, 0.88f, 0.010f, 0.026f, trimR, trimG, trimB)
@@ -1572,8 +1647,10 @@ object LowPolyMeshBuilder {
         b.addBox(0f, 2.885f, 0.48f, 0.28f, 0.025f, 0.14f, 0.96f, 0.86f, 0.64f)
         b.addCylinderY(0.18f, 2.38f, 0.86f, 0.016f, 0.012f, 0.38f, 6, 0.10f, 0.11f, 0.13f)
 
-        // Aligned Steep Semi-Truck Steering Column sloping cleanly down-forward from hub (0.48, 2.04, 0.60) into dash
-        b.addTaperedBox(0.48f, 1.82f, 0.78f, 0.105f, 0.28f, 0.08f, 0.22f, 0.24f, topDz = -0.17f, r = 0.14f, g = 0.15f, b = 0.18f)
+        // Steep Classic Semi-Truck Steering Column sloping down from hub (0.48, 2.00, 0.58) into lower floor/firewall
+        b.addTaperedBox(0.48f, 1.72f, 0.78f, 0.115f, 0.28f, 0.088f, 0.20f, 0.30f, topDz = -0.20f, r = 0.14f, g = 0.15f, b = 0.18f)
+        // Footwell rubber pedal mat backdrop so animated 3D pedals read sharply
+        b.addBox(0.48f, 1.44f, 0.86f, 0.56f, 0.025f, 0.38f, 0.07f, 0.08f, 0.09f)
 
         // Compact Center Transmission Tunnel, Dual Cupholders & Shifter Boot at z = 0.45
         b.addTaperedBox(0.04f, 1.46f, 0.45f, 0.30f, 0.56f, 0.26f, 0.48f, 0.08f, r = dashR * 0.72f, g = dashG * 0.72f, b = dashB * 0.72f)
@@ -1721,9 +1798,10 @@ object LowPolyMeshBuilder {
     fun buildSteeringWheelMesh(spec: AmericanTruckSpec? = null): MeshData {
         val b = LowPolyBuilder()
         val style = spec?.hoodStyle ?: HoodStyle.CLASSIC_SQUARE
-        val majorR = 0.185f
-        val minorR = 0.021f
-        val ringSides = 32
+        // Authentic enlarged 20-inch semi-truck steering wheel rim
+        val majorR = 0.228f
+        val minorR = 0.024f
+        val ringSides = 36
         val tubeSides = 12
         val rStep = (2.0 * Math.PI / ringSides).toFloat()
         val tStep = (2.0 * Math.PI / tubeSides).toFloat()
@@ -2316,17 +2394,134 @@ object LowPolyMeshBuilder {
     }
 
     /**
-     * Articulated 3D driver forearm + cuff + gloved hand oriented along local -Z->+Z reaching to grip point (0,0,0).
+     * Pivoting 3D hanging cab pedal (origin at top hinge bar; swings forward around +X when depressed).
      */
-    fun buildDriverArmMesh(): MeshData {
+    fun buildCabPedalMesh(isWideGas: Boolean = false): MeshData {
         val b = LowPolyBuilder()
-        // Shirt/jacket sleeve forearm reaching back toward shoulder (-Z)
-        b.addCylinderZ(0f, 0f, -0.44f, -0.11f, 0.052f, 10, 0.16f, 0.24f, 0.36f)
-        // Exposed wrist skin tone
-        b.addCylinderZ(0f, 0f, -0.11f, -0.055f, 0.036f, 8, 0.78f, 0.58f, 0.44f)
-        // Palm & fingers wrapped around wheel rim / shift knob at origin
-        b.addBox(0f, 0.0f, -0.015f, 0.088f, 0.052f, 0.088f, 0.76f, 0.55f, 0.42f)
-        b.addBox(0f, 0.018f, 0.036f, 0.082f, 0.038f, 0.042f, 0.72f, 0.52f, 0.39f)
+        // Steel hanging arm dropping down from firewall bracket
+        b.addBox(0f, -0.11f, 0.0f, 0.018f, 0.22f, 0.020f, 0.56f, 0.60f, 0.66f)
+        val padW = if (isWideGas) 0.068f else 0.082f
+        val padH = if (isWideGas) 0.155f else 0.105f
+        val padY = if (isWideGas) -0.22f else -0.21f
+        // Brushed aluminum backing plate
+        b.addBox(0f, padY, -0.016f, padW + 0.012f, padH + 0.010f, 0.014f, 0.78f, 0.82f, 0.88f)
+        // Ribbed non-slip rubber tread face facing driver (-Z)
+        b.addBox(0f, padY, -0.026f, padW, padH, 0.012f, 0.09f, 0.10f, 0.12f)
+        val ribCount = if (isWideGas) 5 else 3
+        for (i in 0 until ribCount) {
+            val ry = padY - padH * 0.34f + (i.toFloat() / (ribCount - 1f)) * padH * 0.68f
+            b.addBox(0f, ry, -0.034f, padW * 0.86f, 0.010f, 0.008f, 0.28f, 0.31f, 0.36f)
+        }
+        return b.build()
+    }
+
+    /**
+     * Seated 3D trucker torso, jacket, belt, jeans legs & leather boots (positioned at cab driver seat x=0.48).
+     */
+    fun buildDriverBodyMesh(): MeshData {
+        val b = LowPolyBuilder()
+        // Jacket colors: classic Mexican trucker indigo denim/slate jacket over warm heather shirt
+        val jR = 0.17f; val jG = 0.27f; val jB = 0.42f
+        val jeanR = 0.16f; val jeanG = 0.24f; val jeanB = 0.38f
+        val bootR = 0.28f; val bootG = 0.16f; val bootB = 0.09f
+        val shirtR = 0.78f; val shirtG = 0.22f; val shirtB = 0.18f // Red flannel shirt peeking at chest
+
+        // Pelvis & seat cushion base (shifted slightly aft for generous steering wheel clearance)
+        b.addTaperedBox(0.50f, 1.72f, 0.13f, 0.36f, 0.28f, 0.34f, 0.24f, 0.16f, r = jeanR, g = jeanG, b = jeanB)
+        // Leather belt + brass buckle
+        b.addBox(0.50f, 1.87f, 0.14f, 0.35f, 0.045f, 0.25f, 0.18f, 0.11f, 0.07f)
+        b.addBox(0.50f, 1.87f, 0.27f, 0.07f, 0.052f, 0.025f, 0.90f, 0.72f, 0.24f)
+        // Torso & shoulders (red flannel chest + open denim jacket panels)
+        b.addTaperedBox(0.50f, 1.89f, 0.12f, 0.34f, 0.22f, 0.44f, 0.23f, 0.46f, topDz = -0.02f, r = jR, g = jG, b = jB)
+        b.addBox(0.50f, 2.13f, 0.235f, 0.13f, 0.40f, 0.035f, shirtR, shirtG, shirtB)
+        // Shoulders rounding nicely into shortened sleeves (dynamic arms/hands reach cleanly to the rim)
+        for (side in floatArrayOf(-1f, 1f)) {
+            b.addSmoothEllipsoid(0.50f + side * 0.23f, 2.26f, 0.13f, 0.095f, 0.095f, 0.10f, 8, 5, jR, jG, jB)
+            b.addCylinderZ(0.50f + side * 0.24f, 2.15f, 0.14f, 0.24f, 0.064f, 8, jR * 0.96f, jG * 0.96f, jB * 0.96f)
+        }
+        // Shirt collar
+        b.addTaperedBox(0.50f, 2.34f, 0.11f, 0.18f, 0.16f, 0.15f, 0.13f, 0.055f, r = jR * 1.12f, g = jG * 1.12f, b = jB * 1.12f)
+        // Seated jeans thighs lowered slightly beneath the enlarged steering wheel rim
+        for (side in floatArrayOf(-1f, 1f)) {
+            val lx = 0.50f + side * 0.12f
+            b.addCylinderZ(lx, 1.72f, 0.16f, 0.56f, 0.082f, 9, jeanR, jeanG, jeanB, domedCaps = true)
+            // Lower legs (calves) sloping down toward the pedals
+            b.addTaperedBox(lx, 1.48f, 0.60f, 0.13f, 0.14f, 0.14f, 0.14f, 0.28f, topDz = -0.05f, r = jeanR * 0.92f, g = jeanG * 0.92f, b = jeanB * 0.92f)
+            // Rugged leather work boots hovering right behind brake/throttle pedals
+            b.addTaperedBox(lx, 1.45f, 0.66f, 0.10f, 0.20f, 0.09f, 0.14f, 0.085f, r = bootR, g = bootG, b = bootB)
+        }
+        return b.build()
+    }
+
+    /**
+     * Detailed 3D trucker head, aviator sunglasses, beard & curved mesh-back trucker cap (exterior/showroom/open-door only).
+     */
+    fun buildDriverHeadMesh(): MeshData {
+        val b = LowPolyBuilder()
+        val skinR = 0.78f; val skinG = 0.56f; val skinB = 0.42f
+        val hairR = 0.12f; val hairG = 0.10f; val hairB = 0.09f
+        val capR = 0.86f; val capG = 0.18f; val capB = 0.14f // Classic red highway trucker cap
+        // Neck
+        b.addCylinderY(0.50f, 2.36f, 0.12f, 0.062f, 0.060f, 0.11f, 8, skinR * 0.94f, skinG * 0.94f, skinB * 0.94f)
+        // Smooth head ellipsoid
+        b.addSmoothEllipsoid(0.50f, 2.53f, 0.13f, 0.105f, 0.125f, 0.115f, 12, 7, skinR, skinG, skinB)
+        // Beard/jaw stubble + ears + nose
+        b.addTaperedBox(0.50f, 2.42f, 0.17f, 0.145f, 0.10f, 0.16f, 0.11f, 0.085f, r = hairR, g = hairG, b = hairB)
+        b.addBox(0.50f, 2.52f, 0.245f, 0.032f, 0.048f, 0.040f, skinR * 0.95f, skinG * 0.95f, skinB * 0.95f)
+        for (side in floatArrayOf(-1f, 1f)) {
+            b.addBox(0.50f + side * 0.11f, 2.52f, 0.13f, 0.024f, 0.052f, 0.038f, skinR * 0.92f, skinG * 0.92f, skinB * 0.92f)
+        }
+        // Dark aviator sunglasses
+        b.addBox(0.50f, 2.56f, 0.232f, 0.165f, 0.016f, 0.020f, 0.88f, 0.90f, 0.94f)
+        for (side in floatArrayOf(-1f, 1f)) {
+            b.addBox(0.50f + side * 0.045f, 2.548f, 0.236f, 0.068f, 0.044f, 0.018f, 0.06f, 0.08f, 0.12f)
+        }
+        // Classic curved red & white trucker cap
+        b.addSmoothEllipsoid(0.50f, 2.595f, 0.12f, 0.116f, 0.088f, 0.122f, 12, 6, capR, capG, capB)
+        b.addBox(0.50f, 2.618f, 0.21f, 0.115f, 0.062f, 0.042f, 0.95f, 0.96f, 0.98f) // White front patch
+        b.addTaperedBox(0.50f, 2.585f, 0.27f, 0.175f, 0.14f, 0.155f, 0.12f, 0.018f, r = capR * 0.90f, g = capG * 0.90f, b = capB * 0.90f) // Brim
+        return b.build()
+    }
+
+    /**
+     * Detailed articulated 3D driver forearm, denim cuff, wristwatch (left), sculpted palm, opposable thumb,
+     * and 4 individually curled fingers gripping the wheel rim/shifter cleanly at origin (0,0,0).
+     */
+    fun buildDriverArmMesh(isLeft: Boolean = true): MeshData {
+        val b = LowPolyBuilder()
+        val thumbSide = if (isLeft) -1f else 1f
+        val skinR = 0.80f; val skinG = 0.58f; val skinB = 0.44f
+        val skinDarkR = 0.72f; val skinDarkG = 0.50f; val skinDarkB = 0.38f
+        val jR = 0.17f; val jG = 0.27f; val jB = 0.42f
+
+        // Tapered denim jacket sleeve forearm reaching back toward shoulder (-Z)
+        b.addCylinderZ(0f, -0.008f, -0.44f, -0.14f, 0.056f, 12, jR, jG, jB, domedCaps = true)
+        // Rolled jacket cuff + red flannel trim peek + brass cuff button
+        b.addCylinderZ(0f, -0.006f, -0.155f, -0.120f, 0.060f, 12, jR * 1.16f, jG * 1.16f, jB * 1.16f)
+        b.addCylinderZ(0f, -0.005f, -0.125f, -0.112f, 0.049f, 10, 0.80f, 0.22f, 0.18f)
+        b.addBox(thumbSide * -0.058f, 0.0f, -0.138f, 0.014f, 0.018f, 0.018f, 0.92f, 0.76f, 0.26f)
+        // Sculpted forearm wrist skin + wristwatch on left hand
+        b.addCylinderZ(0f, -0.002f, -0.115f, -0.048f, 0.036f, 10, skinR, skinG, skinB)
+        if (isLeft) {
+            b.addCylinderZ(0f, -0.002f, -0.095f, -0.072f, 0.040f, 10, 0.16f, 0.17f, 0.20f)
+            b.addBox(0f, 0.036f, -0.083f, 0.032f, 0.012f, 0.028f, 0.88f, 0.90f, 0.94f) // Watch dial bezel
+        }
+        // Sculpted anatomical palm pad + knuckle ridge
+        b.addTaperedBox(0f, -0.014f, -0.015f, 0.078f, 0.074f, 0.088f, 0.068f, 0.038f, r = skinR, g = skinG, b = skinB)
+        b.addBox(0f, 0.012f, 0.016f, 0.084f, 0.022f, 0.022f, skinDarkR, skinDarkG, skinDarkB) // Knuckle ridge
+        // 4 individually sculpted curled fingers wrapping smoothly over the wheel rim (+Z -> -Y)
+        val fingerX = floatArrayOf(-0.030f, -0.010f, 0.010f, 0.030f)
+        val fingerLen = floatArrayOf(0.042f, 0.048f, 0.045f, 0.037f)
+        for (fi in 0 until 4) {
+            val fx = fingerX[fi]
+            val fl = fingerLen[fi]
+            // Proximal segment reaching slightly forward & over rim
+            b.addBox(fx, 0.008f, 0.036f, 0.015f, 0.018f, fl * 0.65f, skinR, skinG, skinB)
+            // Distal curled fingertip wrapping down front of rim
+            b.addBox(fx, -0.016f, 0.048f, 0.014f, fl * 0.72f, 0.016f, skinDarkR, skinDarkG, skinDarkB)
+        }
+        // Opposable thumb wrapping snugly underneath the inner rim
+        b.addTaperedBox(thumbSide * 0.048f, -0.008f, -0.012f, 0.024f, 0.038f, 0.019f, 0.024f, 0.032f, topDx = -thumbSide * 0.012f, topDz = 0.022f, r = skinDarkR, g = skinDarkG, b = skinDarkB)
         return b.build()
     }
 
@@ -2449,6 +2644,64 @@ object LowPolyMeshBuilder {
                 b.addWheelX(-1.04f, 0.48f, -0.25f, 0.36f, 0.48f)
                 b.addWheelX(1.04f, 0.48f, -0.25f, 0.36f, 0.48f)
             }
+        }
+        return b.build()
+    }
+
+    /**
+     * Animated yellow industrial warehouse forklift (origin at ground center facing +Z with forks projecting forward).
+     */
+    fun buildForkliftMesh(): MeshData {
+        val b = LowPolyBuilder()
+        val yR = 0.96f; val yG = 0.72f; val yB = 0.10f
+        val dR = 0.14f; val dG = 0.15f; val dB = 0.18f
+        b.addTaperedBox(0f, 0.38f, -0.18f, 1.22f, 2.08f, 1.16f, 1.92f, 0.86f, r = yR, g = yG, b = yB)
+        b.addBox(0f, 0.72f, -1.16f, 1.18f, 0.72f, 0.36f, dR, dG, dB)
+        for (px in floatArrayOf(-0.50f, 0.50f)) {
+            b.addBox(px, 1.56f, -0.78f, 0.07f, 1.22f, 0.07f, dR, dG, dB)
+            b.addBox(px, 1.56f, 0.42f, 0.07f, 1.22f, 0.07f, dR, dG, dB)
+        }
+        b.addBox(0f, 2.18f, -0.18f, 1.10f, 0.08f, 1.32f, dR, dG, dB)
+        b.addCylinderY(0f, 2.22f, -0.58f, 0.08f, 0.08f, 0.16f, 8, 1.0f, 0.56f, 0.08f)
+        b.addBox(0f, 1.30f, -0.22f, 0.44f, 0.14f, 0.44f, 0.10f, 0.11f, 0.13f)
+        b.addBox(0f, 1.58f, -0.24f, 0.40f, 0.48f, 0.24f, 0.18f, 0.48f, 0.78f)
+        b.addSmoothEllipsoid(0f, 1.94f, -0.20f, 0.13f, 0.14f, 0.13f, 8, 5, 0.96f, 0.80f, 0.12f)
+        b.addBox(-0.34f, 1.38f, 0.88f, 0.12f, 2.38f, 0.14f, dR, dG, dB)
+        b.addBox(0.34f, 1.38f, 0.88f, 0.12f, 2.38f, 0.14f, dR, dG, dB)
+        b.addBox(0f, 0.62f, 0.94f, 0.92f, 0.56f, 0.08f, 0.24f, 0.26f, 0.30f)
+        b.addBox(-0.28f, 0.18f, 1.50f, 0.12f, 0.055f, 1.15f, 0.42f, 0.45f, 0.50f)
+        b.addBox(0.28f, 0.18f, 1.50f, 0.12f, 0.055f, 1.15f, 0.42f, 0.45f, 0.50f)
+        b.addWheelX(-0.62f, 0.34f, 0.56f, 0.22f, 0.34f)
+        b.addWheelX(0.62f, 0.34f, 0.56f, 0.22f, 0.34f)
+        b.addWheelX(-0.56f, 0.26f, -0.78f, 0.18f, 0.26f)
+        b.addWheelX(0.56f, 0.26f, -0.78f, 0.18f, 0.26f)
+        return b.build()
+    }
+
+    /**
+     * Wooden shipping pallet with stacked corrugated cargo cartons & stretch strapping.
+     */
+    fun buildCargoPalletMesh(): MeshData {
+        val b = LowPolyBuilder()
+        b.addBox(0f, 0.07f, 0f, 1.18f, 0.14f, 1.18f, 0.68f, 0.50f, 0.30f)
+        b.addBox(-0.24f, 0.46f, -0.22f, 0.56f, 0.64f, 0.58f, 0.78f, 0.62f, 0.40f)
+        b.addBox(0.28f, 0.42f, -0.20f, 0.48f, 0.56f, 0.56f, 0.72f, 0.56f, 0.36f)
+        b.addBox(-0.20f, 0.44f, 0.28f, 0.58f, 0.60f, 0.48f, 0.82f, 0.66f, 0.44f)
+        b.addBox(0.26f, 0.48f, 0.26f, 0.46f, 0.68f, 0.50f, 0.75f, 0.59f, 0.38f)
+        b.addBox(0f, 0.96f, 0f, 0.96f, 0.46f, 0.92f, 0.84f, 0.69f, 0.46f)
+        b.addBox(0f, 0.96f, 0f, 0.98f, 0.06f, 0.94f, 0.14f, 0.46f, 0.84f)
+        return b.build()
+    }
+
+    /**
+     * Animated corrugated sectional roll-up dock door for loading/unloading bay #5.
+     */
+    fun buildDockRollUpDoorMesh(): MeshData {
+        val b = LowPolyBuilder()
+        b.addBox(0f, 2.0f, 0f, 0.18f, 4.0f, 3.35f, 0.84f, 0.86f, 0.90f)
+        for (i in 0..5) {
+            val sy = 0.42f + i * 0.64f
+            b.addBox(0.08f, sy, 0f, 0.08f, 0.08f, 3.30f, 0.52f, 0.56f, 0.62f)
         }
         return b.build()
     }

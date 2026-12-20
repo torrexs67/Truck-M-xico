@@ -183,7 +183,21 @@ data class TrafficVehicle(
     var suspensionVelY: Float = 0f,
     var trailerYawOffsetRad: Float = 0f,
     var trailerRollOffsetRad: Float = 0f,
-    var slowedByEmergency: Boolean = false
+    var trailerHeadingRad: Float = 0f,
+    var trailerInitialized: Boolean = false,
+    var trailerRollVelRad: Float = 0f,
+    var trailerPitchRad: Float = 0f,
+    var trailerBounceY: Float = 0f,
+    var trailerBounceVelY: Float = 0f,
+    var slowedByEmergency: Boolean = false,
+    var yardState: Int = 0, // 0=highway, 1=entering gate, 2=pull-up turn, 3=stop/shift R, 4=reverse dock, 5=loading, 6=pulling out, 7=merging onto road
+    var yardIsOrigin: Boolean = true,
+    var yardTimer: Float = 0f,
+    var yardCooldown: Float = 0f,
+    var yardX: Float = 0f,
+    var yardY: Float = 0f,
+    var yardZ: Float = 0f,
+    var isReversing: Boolean = false
 )
 
 /**
@@ -227,21 +241,29 @@ class MexicoRoadWorld(
     }
 
     val gasStationDistances: List<Float> by lazy {
-        if (route.realGasStations.isNotEmpty()) {
+        val minClearS = originBaySVal + 360f
+        val maxClearS = destBaySVal - 360f
+        if (maxClearS <= minClearS) {
+            emptyList()
+        } else if (route.realGasStations.isNotEmpty()) {
             val scale = totalLength / route.realWorldKm.coerceAtLeast(1).toFloat() / 1000f
             buildList {
                 for (st in route.realGasStations) {
-                    val sMeters = (st.kmFromStart * 1000f * scale).coerceIn(360f, totalLength - 420f)
-                    add(sMeters)
+                    val sMeters = st.kmFromStart * 1000f * scale
+                    if (sMeters in minClearS..maxClearS) {
+                        add(sMeters)
+                    }
                 }
-            }.distinctBy { (it / 200f).toInt() }.sorted()
+            }.distinctBy { (it / 260f).toInt() }.sorted()
         } else {
             buildList {
-                add(420f.coerceAtMost(totalLength * 0.25f))
-                var s = 8200f
-                while (s < totalLength - 550f) {
+                var s = maxOf(minClearS, 1400f)
+                while (s <= maxClearS) {
                     add(s)
                     s += 11000f
+                }
+                if (isEmpty() && maxClearS - minClearS > 240f) {
+                    add((minClearS + maxClearS) * 0.5f)
                 }
             }
         }

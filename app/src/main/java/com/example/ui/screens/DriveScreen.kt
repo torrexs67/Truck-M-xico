@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -194,6 +197,7 @@ fun DriveScreen(
     onShiftUp: () -> Unit,
     onSetReverse: () -> Unit,
     onSetNeutral: () -> Unit,
+    onSetGearDirect: (Int) -> Unit = {},
     onUpdateControls: (ControlSettings) -> Unit,
     onUpdateGraphics: (GraphicsSettings) -> Unit,
     onToggleMusic: () -> Unit,
@@ -302,6 +306,15 @@ fun DriveScreen(
                             }
                         }
                     }
+            )
+        }
+
+        // Blinding sun glare burst, volumetric shafts & subtle lens flare ghosts when facing the sun
+        if (renderer != null && !isSleeping && !isEditingControls) {
+            SunGlareOverlay(
+                renderer = renderer,
+                isPaused = isPaused,
+                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -765,10 +778,12 @@ fun DriveScreen(
                             BigRigsRightGearAndAirCluster(
                                 sim = sim,
                                 showNeutralButton = controls.transmissionMode != TransmissionMode.AUTOMATIC,
+                                isManualClutch = showClutch,
                                 onToggleParkingBrake = onToggleParkingBrake,
                                 onHornChanged = onHornChanged,
                                 onSetReverse = onSetReverse,
                                 onSetNeutral = onSetNeutral,
+                                onSetGearDirect = onSetGearDirect,
                                 onShiftDown = onShiftDown,
                                 onShiftUp = onShiftUp
                             )
@@ -812,10 +827,12 @@ fun DriveScreen(
                             BigRigsRightGearAndAirCluster(
                                 sim = sim,
                                 showNeutralButton = controls.transmissionMode != TransmissionMode.AUTOMATIC,
+                                isManualClutch = showClutch,
                                 onToggleParkingBrake = onToggleParkingBrake,
                                 onHornChanged = onHornChanged,
                                 onSetReverse = onSetReverse,
                                 onSetNeutral = onSetNeutral,
+                                onSetGearDirect = onSetGearDirect,
                                 onShiftDown = onShiftDown,
                                 onShiftUp = onShiftUp
                             )
@@ -944,6 +961,61 @@ fun DriveScreen(
                     }
                 }
 
+                // Live loading / unloading progress banner with hard departure lock message
+                if (sim.isLoadingActive) {
+                    val loadPct = (sim.loadingProgress * 100f).roundToInt().coerceIn(0, 99)
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, DieselAmber),
+                        modifier = Modifier.widthIn(max = 360.dp).testTag("loading_progress_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Cargando remolque en rampa: $loadPct% • Espera para salir",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = DieselAmber
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { sim.loadingProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                                color = DieselAmber,
+                                trackColor = Color(0xFF1D2938)
+                            )
+                        }
+                    }
+                } else if (sim.isUnloadingActive) {
+                    val unloadPct = (sim.unloadingProgress * 100f).roundToInt().coerceIn(0, 99)
+                    Surface(
+                        color = CabSlate.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.5.dp, SkyCyan),
+                        modifier = Modifier.widthIn(max = 360.dp).testTag("unloading_progress_banner")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Descargando remolque en rampa: $unloadPct% • Espera para desenganchar",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = SkyCyan
+                            )
+                            androidx.compose.material3.LinearProgressIndicator(
+                                progress = { sim.unloadingProgress.coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp),
+                                color = SkyCyan,
+                                trackColor = Color(0xFF1D2938)
+                            )
+                        }
+                    }
+                }
+
                 if (!isWalkingMode) {
                     when (sim.trailerCouplingPhase) {
                         TrailerCouplingPhase.DETACHED_AT_ORIGIN -> {
@@ -953,7 +1025,11 @@ fun DriveScreen(
                                 border = BorderStroke(1.2.dp, DieselAmber.copy(alpha = 0.85f))
                             ) {
                                 Text(
-                                    text = "Reversa al remolque (${sim.tractorToKingpinMeters.roundToInt()} m • ${sim.alignHeadingDiffDeg.roundToInt()}°) para enganchar",
+                                    text = if (sim.isLoadingActive) {
+                                        "Puedes alinear en reversa (${sim.tractorToKingpinMeters.roundToInt()} m) mientras termina la carga"
+                                    } else {
+                                        "¡Carga lista! Reversa al remolque (${sim.tractorToKingpinMeters.roundToInt()} m • ${sim.alignHeadingDiffDeg.roundToInt()}°) para enganchar"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = DieselAmber,
@@ -962,27 +1038,31 @@ fun DriveScreen(
                             }
                         }
                         TrailerCouplingPhase.ALIGNED_FOR_COUPLING -> {
-                            Button(
-                                onClick = onPerformCargoAction,
-                                colors = ButtonDefaults.buttonColors(containerColor = HighwayGreen, contentColor = Color(0xFF002013)),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("btn_exit_to_couple")
-                            ) {
-                                Text("Bajar para enganchar mangueras", fontWeight = FontWeight.Bold)
+                            if (sim.loadingCompleted) {
+                                Button(
+                                    onClick = onPerformCargoAction,
+                                    colors = ButtonDefaults.buttonColors(containerColor = HighwayGreen, contentColor = Color(0xFF002013)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("btn_exit_to_couple")
+                                ) {
+                                    Text("Bajar para enganchar mangueras", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                         TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN -> {
-                            Button(
-                                onClick = onPerformCargoAction,
-                                colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("btn_exit_to_raise_legs")
-                            ) {
-                                Text("Bajar para subir patas", fontWeight = FontWeight.Bold)
+                            if (sim.loadingCompleted) {
+                                Button(
+                                    onClick = onPerformCargoAction,
+                                    colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("btn_exit_to_raise_legs")
+                                ) {
+                                    Text("Bajar para subir patas", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                         TrailerCouplingPhase.COUPLED_IN_TRANSIT -> {
@@ -1015,15 +1095,17 @@ fun DriveScreen(
                             }
                         }
                         TrailerCouplingPhase.GEAR_DOWN_NEEDS_UNCOUPLE -> {
-                            Button(
-                                onClick = onPerformCargoAction,
-                                colors = ButtonDefaults.buttonColors(containerColor = AirAlertRed, contentColor = Color.White),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("btn_exit_to_uncouple")
-                            ) {
-                                Text("Bajar para desenganchar", fontWeight = FontWeight.Bold)
+                            if (sim.unloadingCompleted) {
+                                Button(
+                                    onClick = onPerformCargoAction,
+                                    colors = ButtonDefaults.buttonColors(containerColor = AirAlertRed, contentColor = Color.White),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .height(48.dp)
+                                        .testTag("btn_exit_to_uncouple")
+                                ) {
+                                    Text("Bajar para desenganchar", fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                         TrailerCouplingPhase.DELIVERED -> Unit
@@ -1152,7 +1234,6 @@ fun DriveScreen(
                                         text = when (p) {
                                             PedalControlMode.SLIDING_PEDALS -> "Deslizantes"
                                             PedalControlMode.COMBINED_SLIDER -> "Único"
-                                            PedalControlMode.CLASSIC_BUTTONS -> "Big Rigs"
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (sel) HighwayGreen else ChromeSilver
@@ -1387,163 +1468,165 @@ private fun WalkAroundInspectionOverlay(
                 }
             }
 
-            // Contextual Manual Fifth-Wheel Coupling, Air Hoses & Landing Gear Crank Controls
-            when (sim.trailerCouplingPhase) {
-                TrailerCouplingPhase.ALIGNED_FOR_COUPLING -> {
-                    Surface(
-                        onClick = onConnectHoses,
-                        shape = RoundedCornerShape(12.dp),
-                        color = HighwayGreen.copy(alpha = 0.94f),
-                        border = BorderStroke(1.5.dp, Color(0xFFB7FFD6)),
-                        modifier = Modifier.height(48.dp).testTag("btn_couple_hoses")
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                            Text(
-                                text = "Conectar mangueras y enganchar",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF002013)
-                            )
+            // Contextual Manual Fifth-Wheel Coupling, Air Hoses & Landing Gear Crank Controls (strictly when standing near the fifth wheel!)
+            if (sim.nearCouplingZone) {
+                when (sim.trailerCouplingPhase) {
+                    TrailerCouplingPhase.ALIGNED_FOR_COUPLING -> {
+                        if (sim.loadingCompleted) {
+                            Surface(
+                                onClick = onConnectHoses,
+                                shape = RoundedCornerShape(12.dp),
+                                color = HighwayGreen.copy(alpha = 0.94f),
+                                border = BorderStroke(1.5.dp, Color(0xFFB7FFD6)),
+                                modifier = Modifier.height(48.dp).testTag("btn_couple_hoses")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Text(
+                                        text = "Conectar mangueras y enganchar",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF002013)
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-                TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN -> {
-                    Surface(
-                        onClick = onRaiseLandingGear,
-                        shape = RoundedCornerShape(12.dp),
-                        color = DieselAmber.copy(alpha = 0.94f),
-                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
-                        modifier = Modifier.height(48.dp).testTag("btn_raise_legs")
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                            Text(
-                                text = "Subir patas del remolque",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1A1100)
-                            )
+                    TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN -> {
+                        if (sim.loadingCompleted) {
+                            Surface(
+                                onClick = onRaiseLandingGear,
+                                shape = RoundedCornerShape(12.dp),
+                                color = DieselAmber.copy(alpha = 0.94f),
+                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                                modifier = Modifier.height(48.dp).testTag("btn_raise_legs")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Text(
+                                        text = "Subir patas del remolque",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1A1100)
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-                TrailerCouplingPhase.PARKED_IN_DROP_BAY -> {
-                    Surface(
-                        onClick = onLowerLandingGear,
-                        shape = RoundedCornerShape(12.dp),
-                        color = DieselAmber.copy(alpha = 0.94f),
-                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
-                        modifier = Modifier.height(48.dp).testTag("btn_lower_legs")
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                            Text(
-                                text = "Bajar patas del remolque",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1A1100)
-                            )
+                    TrailerCouplingPhase.PARKED_IN_DROP_BAY -> {
+                        Surface(
+                            onClick = onLowerLandingGear,
+                            shape = RoundedCornerShape(12.dp),
+                            color = DieselAmber.copy(alpha = 0.94f),
+                            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                            modifier = Modifier.height(48.dp).testTag("btn_lower_legs")
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                Text(
+                                    text = "Bajar patas del remolque",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF1A1100)
+                                )
+                            }
                         }
                     }
-                }
-                TrailerCouplingPhase.GEAR_DOWN_NEEDS_UNCOUPLE -> {
-                    Surface(
-                        onClick = onDisconnectHoses,
-                        shape = RoundedCornerShape(12.dp),
-                        color = AirAlertRed.copy(alpha = 0.94f),
-                        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
-                        modifier = Modifier.height(48.dp).testTag("btn_uncouple_hoses")
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
-                            Text(
-                                text = "Desconectar y desenganchar",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White
-                            )
+                    TrailerCouplingPhase.GEAR_DOWN_NEEDS_UNCOUPLE -> {
+                        if (sim.unloadingCompleted) {
+                            Surface(
+                                onClick = onDisconnectHoses,
+                                shape = RoundedCornerShape(12.dp),
+                                color = AirAlertRed.copy(alpha = 0.94f),
+                                border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.8f)),
+                                modifier = Modifier.height(48.dp).testTag("btn_uncouple_hoses")
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    Text(
+                                        text = "Desconectar y desenganchar",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
+                    else -> Unit
                 }
-                else -> Unit
             }
 
+            // Strictly proximity-based interactive buttons — hidden until walking next to each component!
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (sim.nearGasStation) {
-                    InspectChip("Bomba") { onJumpToFuelPump() }
-                    InspectChip("Tanque") {
-                        onJumpInspectZone(2.15f, -0.35f, -88f, "Tanque de diésel • Mantén 'Llenar diésel'")
-                    }
-                }
-                InspectChip("Quinta Rueda") { onJumpToFifthWheel() }
-                InspectChip("Motor") {
-                    onJumpInspectZone(2.3f, 2.7f, 128f, "Inspección de motor y radiador")
-                }
-                InspectChip("Ejes") {
-                    onJumpInspectZone(2.5f, -2.5f, 92f, "Revisión de ejes y quinta rueda")
-                }
-                InspectChip("Remolque") {
-                    onJumpInspectZone(-2.6f, -9.8f, -68f, "Revisión de llantas y carga trasera")
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Surface(
-                    onClick = onToggleIgnition,
-                    shape = RoundedCornerShape(12.dp),
-                    color = CabSlate.copy(alpha = 0.88f),
-                    border = BorderStroke(1.2.dp, if (sim.engineRunning) HighwayGreen else AirAlertRed),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = if (sim.engineRunning) "Motor ON" else "Motor OFF",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (sim.engineRunning) HighwayGreen else AirAlertRed
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onToggleHood,
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (sim.hoodOpen) DieselAmber.copy(alpha = 0.28f) else CabSlate.copy(alpha = 0.88f),
-                    border = BorderStroke(1.2.dp, if (sim.hoodOpen) DieselAmber else SkyCyan.copy(alpha = 0.65f)),
-                    modifier = Modifier.height(48.dp).testTag("btn_toggle_hood_walk")
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
-                        Text(
-                            text = if (sim.hoodOpen) "Cerrar Cofre" else "Abrir Cofre",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = if (sim.hoodOpen) DieselAmber else SkyCyan
-                        )
-                    }
-                }
-                Surface(
-                    onClick = onInspectService,
-                    shape = RoundedCornerShape(12.dp),
-                    color = DieselAmber.copy(alpha = 0.25f),
-                    border = BorderStroke(1.3.dp, DieselAmber),
-                    modifier = Modifier.height(48.dp).testTag("btn_inspect_service")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (sim.nearHood) {
+                    Surface(
+                        onClick = onToggleHood,
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (sim.hoodOpen) DieselAmber.copy(alpha = 0.28f) else CabSlate.copy(alpha = 0.90f),
+                        border = BorderStroke(1.3.dp, if (sim.hoodOpen) DieselAmber else SkyCyan.copy(alpha = 0.75f)),
+                        modifier = Modifier.height(48.dp).testTag("btn_toggle_hood_walk")
                     ) {
-                        Icon(Icons.Default.Build, contentDescription = "Revisar", tint = DieselAmber, modifier = Modifier.size(16.dp))
-                        Text("Revisar y Reparar", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = DieselAmber)
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text(
+                                text = if (sim.hoodOpen) "Cerrar Cofre" else "Abrir Cofre",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (sim.hoodOpen) DieselAmber else SkyCyan
+                            )
+                        }
                     }
                 }
-                Surface(
-                    onClick = onEnterTruck,
-                    shape = RoundedCornerShape(12.dp),
-                    color = HighwayGreen.copy(alpha = 0.28f),
-                    border = BorderStroke(1.4.dp, HighwayGreen),
-                    modifier = Modifier.height(48.dp).testTag("btn_enter_truck")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (sim.nearServiceZone) {
+                    Surface(
+                        onClick = onInspectService,
+                        shape = RoundedCornerShape(12.dp),
+                        color = DieselAmber.copy(alpha = 0.28f),
+                        border = BorderStroke(1.3.dp, DieselAmber),
+                        modifier = Modifier.height(48.dp).testTag("btn_inspect_service")
                     ) {
-                        Icon(Icons.Default.DirectionsCar, contentDescription = "Subir", tint = HighwayGreen, modifier = Modifier.size(16.dp))
-                        Text("Subir", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = HighwayGreen)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.Build, contentDescription = "Revisar", tint = DieselAmber, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = if (sim.nearHood) "Revisar Motor" else "Revisar Llantas",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = DieselAmber
+                            )
+                        }
+                    }
+                }
+                if (sim.nearCabDoor) {
+                    Surface(
+                        onClick = onToggleIgnition,
+                        shape = RoundedCornerShape(12.dp),
+                        color = CabSlate.copy(alpha = 0.90f),
+                        border = BorderStroke(1.2.dp, if (sim.engineRunning) HighwayGreen else AirAlertRed),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 10.dp)) {
+                            Text(
+                                text = if (sim.engineRunning) "Apagar Motor" else "Encender",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (sim.engineRunning) HighwayGreen else AirAlertRed
+                            )
+                        }
+                    }
+                    Surface(
+                        onClick = onEnterTruck,
+                        shape = RoundedCornerShape(12.dp),
+                        color = HighwayGreen.copy(alpha = 0.30f),
+                        border = BorderStroke(1.4.dp, HighwayGreen),
+                        modifier = Modifier.height(48.dp).testTag("btn_enter_truck")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Default.DirectionsCar, contentDescription = "Subir", tint = HighwayGreen, modifier = Modifier.size(16.dp))
+                            Text("Subir", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = HighwayGreen)
+                        }
                     }
                 }
             }
@@ -1934,6 +2017,147 @@ private fun WindshieldRainOverlay(
 }
 
 @Composable
+private fun SunGlareOverlay(
+    renderer: TruckGLRenderer,
+    isPaused: Boolean,
+    modifier: Modifier = Modifier
+) {
+    var sunX by remember { mutableFloatStateOf(0.5f) }
+    var sunY by remember { mutableFloatStateOf(0.2f) }
+    var glare by remember { mutableFloatStateOf(0f) }
+
+    LaunchedEffect(renderer, isPaused) {
+        if (isPaused) return@LaunchedEffect
+        while (true) {
+            withFrameNanos {
+                val target = renderer.sunGlareStrength
+                glare += (target - glare) * 0.25f
+                if (glare > 0.015f) {
+                    sunX = renderer.sunScreenX
+                    sunY = renderer.sunScreenY
+                }
+            }
+        }
+    }
+
+    if (glare <= 0.025f) return
+
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            compositingStrategy = CompositingStrategy.Offscreen
+        }
+    ) {
+        val g = glare.coerceIn(0f, 1f)
+        val sx = sunX * size.width
+        val sy = sunY * size.height
+        val maxDim = maxOf(size.width, size.height)
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
+
+        // Warm blinding atmospheric haze washing across the windshield toward the sun
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFF6DC).copy(alpha = g * 0.42f),
+                    Color(0xFFFFC978).copy(alpha = g * 0.20f),
+                    Color.Transparent
+                ),
+                center = Offset(sx, sy),
+                radius = maxDim * (0.55f + g * 0.35f)
+            ),
+            blendMode = BlendMode.Screen
+        )
+
+        // Bright solar corona burst
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = (g * 0.85f).coerceAtMost(0.92f)),
+                    Color(0xFFFFE59E).copy(alpha = g * 0.48f),
+                    Color(0xFFFF9E44).copy(alpha = g * 0.14f),
+                    Color.Transparent
+                ),
+                center = Offset(sx, sy),
+                radius = maxDim * 0.28f
+            ),
+            radius = maxDim * 0.28f,
+            center = Offset(sx, sy),
+            blendMode = BlendMode.Screen
+        )
+
+        // Diagonal volumetric sunbeam rays radiating outward
+        val rayCount = 8
+        for (i in 0 until rayCount) {
+            val deg = i * (360f / rayCount) + 14f
+            val rayLen = maxDim * (if (i % 2 == 0) 0.52f else 0.34f)
+            val rayWidth = if (i % 2 == 0) 26f + g * 18f else 14f + g * 10f
+            rotate(degrees = deg, pivot = Offset(sx, sy)) {
+                drawLine(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(
+                            Color(0xFFFFF3C4).copy(alpha = g * (if (i % 2 == 0) 0.24f else 0.15f)),
+                            Color.Transparent
+                        ),
+                        startX = sx,
+                        endX = sx + rayLen
+                    ),
+                    start = Offset(sx, sy),
+                    end = Offset(sx + rayLen, sy),
+                    strokeWidth = rayWidth,
+                    cap = StrokeCap.Round,
+                    blendMode = BlendMode.Screen
+                )
+            }
+        }
+
+        // Subtle horizontal anamorphic streak
+        drawRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(
+                    Color.Transparent,
+                    Color(0xFFFFE0A3).copy(alpha = g * 0.26f),
+                    Color.White.copy(alpha = g * 0.42f),
+                    Color(0xFFFFE0A3).copy(alpha = g * 0.26f),
+                    Color.Transparent
+                ),
+                startX = (sx - maxDim * 0.42f),
+                endX = (sx + maxDim * 0.42f)
+            ),
+            topLeft = Offset(sx - maxDim * 0.42f, sy - 10f),
+            size = androidx.compose.ui.geometry.Size(maxDim * 0.84f, 20f),
+            blendMode = BlendMode.Screen
+        )
+
+        // Chromatic lens flare ghosts along the optical axis through screen center
+        val dx = cx - sx
+        val dy = cy - sy
+        val ghosts = listOf(
+            Triple(0.45f, 32f, Color(0xFFFFD180)),
+            Triple(0.88f, 18f, Color(0xFF80E5FF)),
+            Triple(1.32f, 46f, Color(0xFFFFB27D)),
+            Triple(1.75f, 24f, Color(0xFFC5F6FA))
+        )
+        for ((factor, radius, col) in ghosts) {
+            val gx = sx + dx * factor
+            val gy = sy + dy * factor
+            drawCircle(
+                color = col.copy(alpha = g * 0.16f),
+                radius = radius,
+                center = Offset(gx, gy),
+                blendMode = BlendMode.Screen
+            )
+            drawCircle(
+                color = col.copy(alpha = g * 0.22f),
+                radius = radius,
+                center = Offset(gx, gy),
+                style = Stroke(width = 1.6f),
+                blendMode = BlendMode.Screen
+            )
+        }
+    }
+}
+
+@Composable
 private fun FullGpsMapOverlay(
     route: MexicoRoute,
     roadWorld: MexicoRoadWorld?,
@@ -1941,6 +2165,12 @@ private fun FullGpsMapOverlay(
     onDismiss: () -> Unit
 ) {
     val roadSample = remember { MutableRoadSample() }
+    var isExpanded by remember { mutableStateOf(false) }
+    var zoom by remember { mutableFloatStateOf(1.0f) }
+    var panX by remember { mutableFloatStateOf(0f) }
+    var panY by remember { mutableFloatStateOf(0f) }
+    var followTruck by remember { mutableStateOf(true) }
+
     val drivenKm = (sim.distanceMeters / 1000f).roundToInt().coerceAtMost(route.realWorldKm)
     val remainingKm = (route.realWorldKm - drivenKm).coerceAtLeast(0)
     val progressPct = (sim.progressFraction * 100f).roundToInt().coerceIn(0, 100)
@@ -1957,20 +2187,26 @@ private fun FullGpsMapOverlay(
             .background(Color(0xE0050A12))
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(14.dp),
+            .padding(if (isExpanded) 6.dp else 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(if (isExpanded) 14.dp else 22.dp),
             color = Color(0xFF0E1622),
             border = BorderStroke(1.5.dp, SkyCyan.copy(alpha = 0.65f)),
-            modifier = Modifier
-                .widthIn(max = 760.dp)
-                .fillMaxWidth()
-                .height(370.dp)
-                .testTag("full_gps_map_overlay")
+            modifier = (if (isExpanded) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxWidth()
+                    .height(350.dp)
+            }).testTag("full_gps_map_overlay")
         ) {
-            Column(modifier = Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.fillMaxSize().padding(if (isExpanded) 10.dp else 14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -2005,15 +2241,29 @@ private fun FullGpsMapOverlay(
                         Text(
                             text = "$drivenKm km recorridos • Faltan $remainingKm km ($progressPct%) • $gasText",
                             style = MaterialTheme.typography.labelSmall,
-                            color = HighwayGreen
+                            color = HighwayGreen,
+                            maxLines = 1
                         )
                     }
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
-                        modifier = Modifier.height(48.dp).testTag("btn_close_full_gps_map")
-                    ) {
-                        Text("Cerrar", fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(
+                            onClick = { isExpanded = !isExpanded },
+                            border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.7f)),
+                            modifier = Modifier.height(48.dp).testTag("btn_toggle_expand_gps_map")
+                        ) {
+                            Text(
+                                text = if (isExpanded) "Reducir" else "Extender",
+                                color = SkyCyan,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Button(
+                            onClick = onDismiss,
+                            colors = ButtonDefaults.buttonColors(containerColor = DieselAmber, contentColor = Color(0xFF1A1100)),
+                            modifier = Modifier.height(48.dp).testTag("btn_close_full_gps_map")
+                        ) {
+                            Text("Cerrar", fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
 
@@ -2031,9 +2281,22 @@ private fun FullGpsMapOverlay(
                         .fillMaxWidth()
                         .background(Color(0xFF070F18), RoundedCornerShape(14.dp))
                         .border(1.dp, Color(0xFF20384E), RoundedCornerShape(14.dp))
-                        .padding(10.dp)
+                        .clipToBounds()
+                        .pointerInput(Unit) {
+                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                                val newZoom = (zoom * gestureZoom).coerceIn(1.0f, 5.0f)
+                                if (gestureZoom != 1.0f) {
+                                    zoom = newZoom
+                                }
+                                if (pan.x != 0f || pan.y != 0f) {
+                                    followTruck = false
+                                    panX = (panX + pan.x).coerceIn(-1200f, 1200f)
+                                    panY = (panY + pan.y).coerceIn(-1200f, 1200f)
+                                }
+                            }
+                        }
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
+                    Canvas(modifier = Modifier.fillMaxSize().padding(10.dp)) {
                         val pts = roadWorld?.mapPoints
                         if (pts.isNullOrEmpty()) return@Canvas
 
@@ -2050,12 +2313,17 @@ private fun FullGpsMapOverlay(
                         val spanX = (maxX - minX).coerceAtLeast(100f)
                         val spanZ = (maxZ - minZ).coerceAtLeast(100f)
                         val pad = 22f
-                        val scale = minOf((size.width - pad * 2f) / spanX, (size.height - pad * 2f) / spanZ)
-                        val offX = (size.width - spanX * scale) * 0.5f
-                        val offY = (size.height - spanZ * scale) * 0.5f
+                        val baseScale = minOf((size.width - pad * 2f) / spanX, (size.height - pad * 2f) / spanZ)
+                        val scale = baseScale * zoom
+                        val centerScreenX = size.width * 0.5f
+                        val centerScreenY = size.height * 0.5f
+                        val anchorWX = if (followTruck && zoom > 1.05f) sim.worldX else (minX + maxX) * 0.5f
+                        val anchorWZ = if (followTruck && zoom > 1.05f) sim.worldZ else (minZ + maxZ) * 0.5f
 
-                        fun toScreen(wx: Float, wz: Float): Offset =
-                            Offset(offX + (wx - minX) * scale, size.height - (offY + (wz - minZ) * scale))
+                        fun toScreen(wx: Float, wz: Float): Offset = Offset(
+                            centerScreenX + (wx - anchorWX) * scale + panX,
+                            centerScreenY - (wz - anchorWZ) * scale + panY
+                        )
 
                         // Subtle navigation radar grid
                         for (g in 1..6) {
@@ -2105,7 +2373,7 @@ private fun FullGpsMapOverlay(
                         for (car in roadWorld.traffic) {
                             roadWorld.sampleInto(car.s, roadSample)
                             val cp = toScreen(roadSample.x, roadSample.z)
-                            drawCircle(color = Color(0xFFFF6B6B).copy(alpha = 0.82f), radius = 3.2f, center = cp)
+                            drawCircle(color = Color(0xFFFF6B6B).copy(alpha = 0.82f), radius = 3.6f, center = cp)
                         }
 
                         // Origin (white) & Destination (green target) markers
@@ -2131,6 +2399,84 @@ private fun FullGpsMapOverlay(
                         }
                         drawPath(arrow, color = DieselAmber)
                         drawPath(arrow, color = Color.White, style = Stroke(width = 1.8f))
+                    }
+
+                    // Zoom & Re-center floating toolbar (48.dp touch targets)
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        Surface(
+                            onClick = { zoom = (zoom + 0.6f).coerceAtMost(5.0f) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xDC0E1826),
+                            border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.6f)),
+                            modifier = Modifier.size(48.dp).testTag("btn_map_zoom_in")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Add, contentDescription = "Acercar mapa", tint = ChromeSilver)
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                zoom = (zoom - 0.6f).coerceAtLeast(1.0f)
+                                if (zoom <= 1.05f) {
+                                    panX = 0f
+                                    panY = 0f
+                                }
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xDC0E1826),
+                            border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.6f)),
+                            modifier = Modifier.size(48.dp).testTag("btn_map_zoom_out")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.Remove, contentDescription = "Alejar mapa", tint = ChromeSilver)
+                            }
+                        }
+                        Surface(
+                            onClick = {
+                                followTruck = true
+                                panX = 0f
+                                panY = 0f
+                                zoom = if (zoom < 1.8f) 2.2f else 1.0f
+                            },
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color(0xDC0E1826),
+                            border = BorderStroke(1.dp, DieselAmber.copy(alpha = 0.7f)),
+                            modifier = Modifier.height(48.dp).testTag("btn_map_center")
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (zoom < 1.8f) "Seguir" else "Ver todo",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = DieselAmber
+                                )
+                            }
+                        }
+                    }
+
+                    // Zoom indicator pill
+                    Surface(
+                        color = Color(0xC80A1520),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(0.8.dp, ChromeSilver.copy(alpha = 0.3f)),
+                        modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                    ) {
+                        Text(
+                            text = "Zoom ${String.format(java.util.Locale.US, "%.1f", zoom)}x • Arrastra para mover",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            color = ChromeSilver.copy(alpha = 0.85f),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
                     }
                 }
 
