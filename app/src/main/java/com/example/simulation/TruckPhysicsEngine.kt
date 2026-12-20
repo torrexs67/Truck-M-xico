@@ -243,6 +243,13 @@ class TruckPhysicsEngine(
     private var smoothGroundY = 0f
     private var smoothRearGroundY = 0f
     private var lastBumpS = -999f
+    private var lastTrailerBumpS = -999f
+    private var potholeRollOffset = 0f
+    private var potholeRollVel = 0f
+    private var trailerPotholeRollOffset = 0f
+    private var trailerPotholeRollVel = 0f
+    private var walkVelLeft = 0f
+    private var walkVelFwd = 0f
     private var shiftHandTimer = 0f
     private var shiftFromPitch = 0f
     private var shiftFromRoll = 0f
@@ -1210,29 +1217,88 @@ class TruckPhysicsEngine(
         val rearGroundY = rawRearGroundY
         smoothRearGroundY = rearGroundY
 
-        // Road imperfections trigger subtle audio feedback only (no vertical chassis or tire jumping!)
+        // Side-specific road pothole feel: ONLY the wheel side (left or right) that hits the pothole dips & thuds!
         val absNowMs = abs(nextSpeedMs)
-        var bumpImpulse = 0f
-        if (!onPad && absNowMs > 2.2f && abs(updatedSample.s - lastBumpS) > 4.5f) {
+        val wheelTrackHalf = 1.12f
+        val leftTrackLat = clampedLat - wheelTrackHalf * headingAlign
+        val rightTrackLat = clampedLat + wheelTrackHalf * headingAlign
+        if (!onPad && absNowMs > 1.8f && abs(updatedSample.s - lastBumpS) > 3.6f) {
             for (k in roadWorld.roadImperfections.indices) {
                 val imp = roadWorld.roadImperfections[k]
-                if (abs(imp.s - updatedSample.s) < imp.radius + 1.4f && abs(imp.laneOffset - clampedLat) < imp.radius + 1.3f) {
-                    bumpImpulse = when (imp.kind) {
-                        RoadImperfectionKind.POTHOLE -> 0.55f * (absNowMs / 24f).coerceIn(0.3f, 1.0f)
-                        RoadImperfectionKind.SAND_SPILL -> 0.25f * (absNowMs / 24f).coerceIn(0.25f, 0.8f)
-                        RoadImperfectionKind.ASPHALT_PATCH -> 0f
-                        RoadImperfectionKind.OIL_STREAK -> 0f
-                    }
-                    if (bumpImpulse > 0.1f) {
-                        lastBumpS = updatedSample.s
-                        if (imp.kind == RoadImperfectionKind.POTHOLE) {
-                            callbacks?.onRoadBump(bumpImpulse)
+                if (abs(imp.s - updatedSample.s) < imp.radius + 1.15f) {
+                    val hitRadius = imp.radius * 0.78f + 0.28f
+                    val dLeft = abs(imp.laneOffset - leftTrackLat)
+                    val dRight = abs(imp.laneOffset - rightTrackLat)
+                    val leftHit = dLeft <= hitRadius
+                    val rightHit = dRight <= hitRadius
+                    if (leftHit || rightHit) {
+                        val speedScale = (absNowMs / 22f).coerceIn(0.32f, 1.0f)
+                        val intensity = when (imp.kind) {
+                            RoadImperfectionKind.POTHOLE -> 0.85f * speedScale
+                            RoadImperfectionKind.SAND_SPILL -> 0.24f * speedScale
+                            RoadImperfectionKind.ASPHALT_PATCH -> 0.16f * speedScale
+                            RoadImperfectionKind.OIL_STREAK -> 0f
                         }
+                        if (intensity > 0.08f) {
+                            lastBumpS = updatedSample.s
+                            // Positive rollRad tips RIGHT down; negative rollRad tips LEFT down!
+                            when {
+                                leftHit && !rightHit -> potholeRollVel -= intensity * 0.62f
+                                rightHit && !leftHit -> potholeRollVel += intensity * 0.62f
+                                abs(dLeft - dRight) > 0.18f -> {
+                                    if (dLeft < dRight) potholeRollVel -= intensity * 0.56f
+                                    else potholeRollVel += intensity * 0.56f
+                                }
+                            }
+                            if (imp.kind == RoadImperfectionKind.POTHOLE) {
+                                callbacks?.onRoadBump(intensity)
+                            }
+                        }
+                        break
                     }
-                    break
                 }
             }
         }
+        if (trailerAttached && !rearOnPad && absNowMs > 1.8f && abs(rearSample.s - lastTrailerBumpS) > 3.6f) {
+            val trLeftLat = rearLat - wheelTrackHalf * headingAlign
+            val trRightLat = rearLat + wheelTrackHalf * headingAlign
+            for (k in roadWorld.roadImperfections.indices) {
+                val imp = roadWorld.roadImperfections[k]
+                if (abs(imp.s - rearSample.s) < imp.radius + 1.25f) {
+                    val hitRadius = imp.radius * 0.78f + 0.28f
+                    val dLeft = abs(imp.laneOffset - trLeftLat)
+                    val dRight = abs(imp.laneOffset - trRightLat)
+                    val leftHit = dLeft <= hitRadius
+                    val rightHit = dRight <= hitRadius
+                    if (leftHit || rightHit) {
+                        val speedScale = (absNowMs / 22f).coerceIn(0.32f, 1.0f)
+                        val intensity = when (imp.kind) {
+                            RoadImperfectionKind.POTHOLE -> 0.68f * speedScale
+                            RoadImperfectionKind.SAND_SPILL -> 0.18f * speedScale
+                            else -> 0f
+                        }
+                        if (intensity > 0.08f) {
+                            lastTrailerBumpS = rearSample.s
+                            when {
+                                leftHit && !rightHit -> trailerPotholeRollVel -= intensity * 0.48f
+                                rightHit && !leftHit -> trailerPotholeRollVel += intensity * 0.48f
+                                abs(dLeft - dRight) > 0.18f -> {
+                                    if (dLeft < dRight) trailerPotholeRollVel -= intensity * 0.42f
+                                    else trailerPotholeRollVel += intensity * 0.42f
+                                }
+                            }
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        // Fast critically-damped lateral roll springs strictly for single-side pothole dips (zero vertical jump!)
+        potholeRollVel += (-potholeRollOffset * 92f - potholeRollVel * 12.5f) * dt
+        potholeRollOffset = (potholeRollOffset + potholeRollVel * dt).coerceIn(-0.048f, 0.048f)
+        trailerPotholeRollVel += (-trailerPotholeRollOffset * 72f - trailerPotholeRollVel * 10.5f) * dt
+        trailerPotholeRollOffset = (trailerPotholeRollOffset + trailerPotholeRollVel * dt).coerceIn(-0.042f, 0.042f)
+
         val isEuroRig = truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_SCANYO ||
             truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_FH16 ||
             truckSpec.hoodStyle == com.example.data.HoodStyle.EURO_COE_ACTROS ||
@@ -1814,7 +1880,8 @@ class TruckPhysicsEngine(
         val cornerRoll = (-nextSpeedMs * yawVel * rollCompliance) + (-newSteer * (nextSpeedMs / 28f) * rollCompliance * 0.65f)
         val targetRoll = cornerRoll.coerceIn(-0.0075f, 0.0075f)
         val pitchRad = s.pitchRad + (targetPitch - s.pitchRad) * min(1f, dt * 16f)
-        val rollRad = s.rollRad + (targetRoll - s.rollRad) * min(1f, dt * 6.5f)
+        val baseRollRad = (s.rollRad - potholeRollOffset) + (targetRoll - (s.rollRad - potholeRollOffset)) * min(1f, dt * 6.5f)
+        val rollRad = (baseRollRad + potholeRollOffset).coerceIn(-0.056f, 0.056f)
 
         val hitchWorldY = groundY + 2.5f * sin(pitchRad)
         val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f)
@@ -1824,7 +1891,7 @@ class TruckPhysicsEngine(
             parkedTrailerPitch
         }
 
-        // Subtle damped trailer roll in turns with zero jitter
+        // Subtle damped trailer roll in turns plus side-specific pothole dip
         val cargoRollMult = when (trailerType) {
             TrailerType.TANKER, TrailerType.REEFER, TrailerType.CAR_HAULER -> 1.30f
             TrailerType.DRY_VAN, TrailerType.GRAIN_HOPPER -> 1.15f
@@ -1834,9 +1901,12 @@ class TruckPhysicsEngine(
         val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 28f) * 0.024f
         val targetTrailerRoll = (
             ((-nextSpeedMs * trailerYawRate * 0.0024f) + fifthWheelSway * 0.12f) * cargoRollMult +
-                rollRad * 0.22f
+                baseRollRad * 0.22f
         ).coerceIn(-0.0085f, 0.0085f)
-        val trailerRollRad = if (trailerAttached) s.trailerRollRad + (targetTrailerRoll - s.trailerRollRad) * min(1f, dt * 5.0f) else 0f
+        val baseTrailerRoll = if (trailerAttached) {
+            (s.trailerRollRad - trailerPotholeRollOffset) + (targetTrailerRoll - (s.trailerRollRad - trailerPotholeRollOffset)) * min(1f, dt * 5.0f)
+        } else 0f
+        val trailerRollRad = if (trailerAttached) (baseTrailerRoll + trailerPotholeRollOffset).coerceIn(-0.052f, 0.052f) else 0f
 
         // 3-stage hand-gated gear shifter: lever ONLY moves while right hand grips knob (shiftHandTimer in 0.68..0.30)!
         val (gearRestPitch, gearRestRoll) = shifterAnglesForGear(gear)
@@ -2248,24 +2318,46 @@ class TruckPhysicsEngine(
                 val strafeLeftX = cos(yawRad)
                 val strafeLeftZ = sin(yawRad)
 
-                val walkSpeed = 3.6f
-                val dLeft = (lookFwdX * walkForwardInput + strafeLeftX * walkStrafeLeftInput) * walkSpeed * dt
-                val dFwd = (lookFwdZ * walkForwardInput + strafeLeftZ * walkStrafeLeftInput) * walkSpeed * dt
-                val maxLatWalk = if (s.nearGasStation) 32f else 10f
-                val maxFwdWalk = if (s.nearGasStation) 26f else 6.5f
-                var candLeft = (offLeft + dLeft).coerceIn(-maxLatWalk, maxLatWalk)
-                var candFwd = (offFwd + dFwd).coerceIn(-16.5f, maxFwdWalk)
+                val walkSpeed = 4.6f
+                val targetVelLeft = (lookFwdX * walkForwardInput + strafeLeftX * walkStrafeLeftInput) * walkSpeed
+                val targetVelFwd = (lookFwdZ * walkForwardInput + strafeLeftZ * walkStrafeLeftInput) * walkSpeed
+                val accelBlend = min(1f, dt * 14f)
+                walkVelLeft += (targetVelLeft - walkVelLeft) * accelBlend
+                walkVelFwd += (targetVelFwd - walkVelFwd) * accelBlend
 
-                // Keep walker outside the truck & trailer hitbox!
-                if (abs(candLeft) < 1.55f && candFwd in -14.2f..3.4f) {
-                    if (abs(offLeft) >= 1.55f) candLeft = offLeft else candFwd = offFwd
+                val maxLatWalk = if (s.nearGasStation) 34f else 18f
+                val maxFwdWalk = if (s.nearGasStation) 28f else 12f
+                val minFwdWalk = if (trailerAttached) -20f else -14f
+                var candLeft = (offLeft + walkVelLeft * dt).coerceIn(-maxLatWalk, maxLatWalk)
+                var candFwd = (offFwd + walkVelFwd * dt).coerceIn(minFwdWalk, maxFwdWalk)
+
+                // Separate tractor & attached-trailer hitboxes with smooth sliding push-out (walk cleanly around fifth-wheel & tires!)
+                fun slideOutOfBox(halfX: Float, minZ: Float, maxZ: Float) {
+                    if (abs(candLeft) < halfX && candFwd > minZ && candFwd < maxZ) {
+                        val penLeft = halfX - candLeft
+                        val penRight = halfX + candLeft
+                        val penFront = maxZ - candFwd
+                        val penBack = candFwd - minZ
+                        val minPen = minOf(penLeft, penRight, penFront, penBack)
+                        when (minPen) {
+                            penLeft -> candLeft = halfX
+                            penRight -> candLeft = -halfX
+                            penFront -> candFwd = maxZ
+                            else -> candFwd = minZ
+                        }
+                    }
                 }
-                val moved = abs(candLeft - offLeft) + abs(candFwd - offFwd)
+                slideOutOfBox(halfX = 1.48f, minZ = -2.85f, maxZ = 3.35f)
+                if (trailerAttached) {
+                    slideOutOfBox(halfX = 1.48f, minZ = -14.15f, maxZ = -3.65f)
+                }
+
+                val moved = kotlin.math.hypot((candLeft - offLeft).toDouble(), (candFwd - offFwd).toDouble()).toFloat()
                 offLeft = candLeft
                 offFwd = candFwd
                 if (moved > 0.002f) {
                     footstepAccum += moved
-                    if (footstepAccum >= 1.15f) {
+                    if (footstepAccum >= 1.25f) {
                         footstepAccum = 0f
                         callbacks?.onFootstep()
                     }

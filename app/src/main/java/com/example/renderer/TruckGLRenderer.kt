@@ -539,8 +539,8 @@ class TruckGLRenderer(
         val currentIdx = (truckS / chunkSizeMeters).toInt().coerceAtLeast(0)
         val maxIdx = (roadWorld.totalLength / chunkSizeMeters).toInt()
         // Wider streaming window ahead AND behind so rear/orbit views and highways reach far to the horizon!
-        val backCount = 3
-        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 2).coerceIn(3, 5)
+        val backCount = 4
+        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 4).coerceIn(5, 8)
         val minKeep = (currentIdx - backCount).coerceAtLeast(0)
         val maxKeep = (currentIdx + aheadCount).coerceAtMost(maxIdx)
 
@@ -567,8 +567,8 @@ class TruckGLRenderer(
                 }
             }
 
-            val propStart = (minKeep * chunkSizeMeters - 160f).coerceAtLeast(0f)
-            val propEnd = ((maxKeep + 1) * chunkSizeMeters + 220f).coerceAtMost(roadWorld.totalLength)
+            val propStart = (minKeep * chunkSizeMeters - 240f).coerceAtLeast(0f)
+            val propEnd = ((maxKeep + 1) * chunkSizeMeters + 340f).coerceAtMost(roadWorld.totalLength)
             cachedProps = roadWorld.generateWindowProps(propStart, propEnd)
         }
     }
@@ -672,24 +672,37 @@ class TruckGLRenderer(
             drawMesh(mesh)
         }
 
-        // 3. Streamed Mexican props (frustum-culled behind camera + small foliage culled sooner on Low/Medium)
+        // 3. Streamed Mexican props (curve-safe wide angular culling so horizon/curve props never pop out!)
         val baseLimitSq = drawDist * drawDist
-        val smallLimit = drawDist * if (tier <= 1) 0.72f else 0.90f
+        val smallLimit = drawDist * if (tier <= 1) 0.78f else 0.94f
         val smallLimitSq = smallLimit * smallLimit
-        val mtnLimit = drawDist + 180f
+        val mtnLimit = drawDist + 240f
         val mtnLimitSq = mtnLimit * mtnLimit
-        val landmarkLimit = drawDist + 140f
+        val landmarkLimit = drawDist + 180f
         val landmarkLimitSq = landmarkLimit * landmarkLimit
-        val cityLimit = drawDist + 80f
+        val cityLimit = drawDist + 120f
         val cityLimitSq = cityLimit * cityLimit
         val camFwdX = -viewMatrix[2]
         val camFwdZ = -viewMatrix[10]
+        val fwdLenSq = (camFwdX * camFwdX + camFwdZ * camFwdZ).coerceAtLeast(0.001f)
+        val invFwdLen = 1f / kotlin.math.sqrt(fwdLenSq)
+        val cfX = camFwdX * invFwdLen
+        val cfZ = camFwdZ * invFwdLen
         for (i in cachedProps.indices) {
             val prop = cachedProps[i]
             val dx = prop.x - camEyeX
             val dz = prop.z - camEyeZ
             val distSq = dx * dx + dz * dz
-            if (distSq > 784f && (dx * camFwdX + dz * camFwdZ) < -24f) continue
+            val isLarge = prop.kind == PropKind.MOUNTAIN_PEAK ||
+                prop.kind == PropKind.COMPANY_WAREHOUSE ||
+                prop.kind == PropKind.GAS_STATION ||
+                prop.kind == PropKind.CITY_BUILDING ||
+                prop.kind == PropKind.PUEBLO_CHURCH
+            if (!isLarge && distSq > 3025f) {
+                val dot = dx * cfX + dz * cfZ
+                // Only cull strictly behind the camera (> ~116 deg off-axis) so curves never clip scenery!
+                if (dot < 0f && dot * dot > distSq * 0.20f) continue
+            }
             val limitSq = when (prop.kind) {
                 PropKind.MOUNTAIN_PEAK -> mtnLimitSq
                 PropKind.COMPANY_WAREHOUSE, PropKind.GAS_STATION -> landmarkLimitSq
@@ -2629,7 +2642,9 @@ class TruckGLRenderer(
                 val targetY = eyeY + sin(lookPitch) * 12f
                 val targetZ = eyeZ + cos(lookYaw) * cos(lookPitch) * 12f
                 camEyeX = eyeX; camEyeY = eyeY; camEyeZ = eyeZ
-                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
+                val rollSin = sin(-state.rollRad)
+                val rollCos = cos(state.rollRad)
+                Matrix.setLookAtM(viewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, leftX * rollSin, rollCos, leftZ * rollSin)
             }
             CameraMode.CAB_SLEEPER -> {
                 val eyeX = state.worldX - leftX * 0.12f - sinH * 1.15f
@@ -2697,17 +2712,26 @@ class TruckGLRenderer(
         var cy = eyeY.coerceAtLeast(state.worldY + 0.85f)
         var cz = eyeZ
 
-        // Check against tractor bounding box (local X: ±1.35, Y: 0..3.45, Z: -3.95..3.50)
-        pushOutsideLocalBox(cx, cy, cz, state.worldX, state.worldY, state.worldZ, state.truckHeadingRad, 1.35f + margin, 3.45f + margin, -3.95f - margin, 3.50f + margin)
+        // Check against tractor bounding box (local X: ±1.35, Y: 0..3.45, Z: -3.20..3.40)
+        pushOutsideLocalBox(cx, cy, cz, state.worldX, state.worldY, state.worldZ, state.truckHeadingRad, 1.35f + margin, 3.45f + margin, -3.20f - margin, 3.40f + margin)
         cx = camSafeOut[0]; cy = camSafeOut[1]; cz = camSafeOut[2]
 
-        // Check against articulated trailer bounding box (local X: ±1.38, Y: 0..4.05, Z: -11.55..0.45)
+        // Check against trailer bounding box only when attached (or at its parked coordinates!)
         val sinH = sin(state.truckHeadingRad)
         val cosH = cos(state.truckHeadingRad)
-        val hitchX = state.worldX - sinH * 2.5f * cos(state.pitchRad)
-        val hitchY = state.worldY + 2.5f * sin(state.pitchRad)
-        val hitchZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
-        pushOutsideLocalBox(cx, cy, cz, hitchX, hitchY, hitchZ, state.trailerHeadingRad, 1.38f + margin, 4.05f + margin, -11.55f - margin, 0.45f + margin)
+        val trBoxX: Float
+        val trBoxY: Float
+        val trBoxZ: Float
+        if (state.trailerAttached) {
+            trBoxX = state.worldX - sinH * 2.5f * cos(state.pitchRad)
+            trBoxY = state.worldY + 2.5f * sin(state.pitchRad)
+            trBoxZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
+        } else {
+            trBoxX = state.trailerWorldX
+            trBoxY = state.trailerWorldY
+            trBoxZ = state.trailerWorldZ
+        }
+        pushOutsideLocalBox(cx, cy, cz, trBoxX, trBoxY, trBoxZ, state.trailerHeadingRad, 1.36f + margin, 4.05f + margin, -11.45f - margin, 0.35f + margin)
         cx = camSafeOut[0]; cy = camSafeOut[1]; cz = camSafeOut[2]
 
         // Also keep exterior cameras outside the swinging driver door panel whenever open

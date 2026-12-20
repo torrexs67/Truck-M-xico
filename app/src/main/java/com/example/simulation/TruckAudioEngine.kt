@@ -432,7 +432,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     val secondHarm = sin(enginePhase * 4f * PI.toFloat()) * prof.secondHarm
                     val injBoost = if (hoodOpenNow) 1.65f else 1.0f
                     val injClatter = sin(injectorPhase * 2f * PI.toFloat()) * (prof.injWeight + throttle * 0.13f) * injBoost
-                    val exhaustGrit = noiseLp * (prof.gritWeight + throttle * 0.18f)
+                    val exhaustGrit = rumbleLp * (prof.gritWeight * 0.22f + throttle * 0.03f)
 
                     val rawDiesel = combPulse * 0.44f +
                         exhaustSaw * 0.26f +
@@ -467,18 +467,18 @@ class TruckAudioEngine : TruckAudioCallbacks {
                         dieselSample += rumbleLp * compPulse
                     }
                     if (fanOn) {
-                        dieselSample += noiseLp * 0.095f * (0.5f + 0.5f * (rpm / 2000f))
+                        dieselSample += rumbleLp * 0.022f * (0.5f + 0.5f * (rpm / 2000f))
                     }
 
-                    // Very subtle warm turbo air breath (no piercing whistle!)
-                    val spoolAir = noiseLp * 0.72f + sin(turboPhase * 2f * PI.toFloat()) * 0.18f
-                    turboSample = spoolAir * ((turbo - 8.0f) / 26f).coerceIn(0f, 1f) * 0.007f * prof.turboMul
+                    // Clean muted turbo air turbine hum (zero white-noise rain hiss!)
+                    val spoolTone = sin(turboPhase * 2f * PI.toFloat())
+                    turboSample = spoolTone * ((turbo - 10.0f) / 26f).coerceIn(0f, 1f) * 0.0055f * prof.turboMul
                     if (blowOffTimer > 0f) {
                         blowOffTimer -= dt
                         val env = (blowOffTimer / 0.40f).coerceIn(0f, 1f)
                         val flutter = 0.50f + 0.50f * sin(blowOffTimer * 36f)
-                        turboSample += (noiseLp * 0.78f + sin(turboPhase * 1.1f * PI.toFloat()) * 0.14f) *
-                            env * flutter * blowOffStrength * 0.011f * prof.turboMul
+                        turboSample += sin(turboPhase * 1.1f * PI.toFloat()) *
+                            env * flutter * blowOffStrength * 0.010f * prof.turboMul
                     }
                 }
 
@@ -520,14 +520,13 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += (rumbleLp * 0.85f + noiseLp * 0.55f) * env * env * 0.48f
                 }
 
-                // Road tire hum + wind rush + off-road gravel crunch
+                // Road tire bass drone + off-road gravel crunch (zero rain-like wind hiss on asphalt!)
                 val speedNorm = (speedKmh / 110f).coerceIn(0f, 1.2f)
                 if (speedNorm > 0.04f) {
-                    fxSample += rumbleLp * speedNorm * 0.20f
-                    fxSample += noiseLp * speedNorm * speedNorm * 0.11f
+                    fxSample += rumbleLp * speedNorm * 0.14f
                     if (offRoad) {
-                        val crunch = if (rng.nextFloat() < 0.09f) white * 0.48f else 0f
-                        fxSample += (noiseLp * 0.26f + crunch) * speedNorm
+                        val crunch = if (rng.nextFloat() < 0.07f) noiseLp * 0.32f else 0f
+                        fxSample += (rumbleLp * 0.14f + crunch) * speedNorm
                     }
                 }
 
