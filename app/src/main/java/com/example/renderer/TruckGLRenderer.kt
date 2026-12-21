@@ -1944,41 +1944,59 @@ class TruckGLRenderer(
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
 
-        val glowMult = if (state.timeOfDay > 0.72f || state.timeOfDay < 0.22f) 1.0f else 0.58f
+        val isNight = state.timeOfDay > 0.68f || state.timeOfDay < 0.23f || state.rainIntensity > 0.35f
+        val glowMult = if (isNight) 1.0f else 0.45f
         val sinP = sin(state.pitchRad)
         val rollTilt = sin(state.rollRad)
+
+        // Compute directional facing dot(lampDir, toCamDir) so lights ONLY shine where they actually point!
+        val camPosX = camEyeX
+        val camPosY = camEyeY
+        val camPosZ = camEyeZ
+        fun directionalFacing(wx: Float, wy: Float, wz: Float, dx: Float, dy: Float, dz: Float): Float {
+            val vx = camPosX - wx
+            val vy = camPosY - wy
+            val vz = camPosZ - wz
+            val inv = 1f / kotlin.math.sqrt((vx * vx + vy * vy + vz * vz).toDouble()).toFloat().coerceAtLeast(0.01f)
+            val d = (vx * dx + vy * dy + vz * dz) * inv
+            return ((d - 0.08f) / 0.52f).coerceIn(0f, 1f)
+        }
+
         if (headLit) {
-            val hSize = if (state.headlightMode == HeadlightMode.HIGH) 2.25f else 1.60f
+            val hSize = if (state.headlightMode == HeadlightMode.HIGH) 2.15f else 1.55f
             val hAlpha = (if (state.headlightMode == HeadlightMode.HIGH) 0.44f else 0.32f) * glowMult
             for (side in headSides) {
                 val lx = side * headX
-                emitHalo(
-                    state.worldX - rightX * lx + fwdX * headZ,
-                    baseY + headY - sinP * headZ + rollTilt * lx,
-                    state.worldZ - rightZ * lx + fwdZ * headZ,
-                    hSize, 1.0f, 0.95f, 0.80f, hAlpha
-                )
+                val wx = state.worldX - rightX * lx + fwdX * headZ
+                val wy = baseY + headY - sinP * headZ + rollTilt * lx
+                val wz = state.worldZ - rightZ * lx + fwdZ * headZ
+                val face = directionalFacing(wx, wy, wz, fwdX, -sinP, fwdZ)
+                if (face > 0.01f) {
+                    emitHalo(wx, wy, wz, hSize, 1.0f, 0.95f, 0.80f, hAlpha * face)
+                }
             }
         }
         if (state.fogLightsOn) {
             for (side in headSides) {
                 val lx = side * fogX
-                emitHalo(
-                    state.worldX - rightX * lx + fwdX * fogZ,
-                    baseY + fogY - sinP * fogZ + rollTilt * lx,
-                    state.worldZ - rightZ * lx + fwdZ * fogZ,
-                    1.38f, 1.0f, 0.82f, 0.34f, 0.32f * glowMult
-                )
+                val wx = state.worldX - rightX * lx + fwdX * fogZ
+                val wy = baseY + fogY - sinP * fogZ + rollTilt * lx
+                val wz = state.worldZ - rightZ * lx + fwdZ * fogZ
+                val face = directionalFacing(wx, wy, wz, fwdX, -sinP, fwdZ)
+                if (face > 0.01f) {
+                    emitHalo(wx, wy, wz, 1.32f, 1.0f, 0.82f, 0.34f, 0.30f * glowMult * face)
+                }
             }
         }
         if (state.beaconLightsOn) {
+            // Roof warning beacons genuinely emit 360 degrees
             val flash = ((animFrames / 10L) % 2L) == 0L
             val lx = if (flash) 0.88f else -0.88f
             val by = if (isEuroCoe) 3.92f else 3.24f
             val bzOff = if (isEuroCoe) 1.68f else 0.72f
             emitHalo(state.worldX - rightX * lx + fwdX * bzOff, baseY + by - sinP * bzOff, state.worldZ - rightZ * lx + fwdZ * bzOff, 1.90f, 1.0f, 0.64f, 0.08f, 0.48f)
         }
-        if (state.hosesConnected && (runningOn || braking || leftBlink || rightBlink)) {
+        if (state.hosesConnected && ((runningOn && isNight) || braking || leftBlink || rightBlink)) {
             val tSin = sin(trHeading); val tCos = cos(trHeading)
             val tRx = -tCos; val tRz = tSin
             val rearZ = -11.46f
@@ -1987,18 +2005,30 @@ class TruckGLRenderer(
             val rzBase = trZ + tCos * rearZ
             val ryBase = trY - sin(trPitch) * rearZ + tailY
             val trRollTilt = sin(trRoll)
-            if (runningOn || braking) {
-                val sz = if (braking) 1.65f else 1.0f
-                val al = (if (braking) 0.46f else 0.28f) * glowMult
+            val backDirX = -tSin; val backDirY = sin(trPitch); val backDirZ = -tCos
+            // Rear running taillights ONLY glow softly (medium) at night, never forward or in daylight!
+            if ((runningOn && isNight) || braking) {
+                val sz = if (braking) 1.55f else 0.86f
+                val al = if (braking) 0.44f * glowMult else 0.16f
                 for (lx in tailSides) {
-                    emitHalo(rxBase - tRx * lx, ryBase + trRollTilt * lx, rzBase - tRz * lx, sz, 1.0f, 0.12f, 0.08f, al)
+                    val wx = rxBase - tRx * lx
+                    val wy = ryBase + trRollTilt * lx
+                    val wz = rzBase - tRz * lx
+                    val face = directionalFacing(wx, wy, wz, backDirX, backDirY, backDirZ)
+                    if (face > 0.01f) {
+                        emitHalo(wx, wy, wz, sz, 1.0f, 0.12f, 0.08f, al * face)
+                    }
                 }
             }
             if (leftBlink) {
-                emitHalo(rxBase - tRx * 1.04f, ryBase + 0.20f + trRollTilt * 1.04f, rzBase - tRz * 1.04f, 1.20f, 1.0f, 0.65f, 0.06f, 0.40f * glowMult)
+                val wx = rxBase - tRx * 1.04f; val wy = ryBase + 0.20f + trRollTilt * 1.04f; val wz = rzBase - tRz * 1.04f
+                val face = directionalFacing(wx, wy, wz, backDirX, backDirY, backDirZ)
+                if (face > 0.01f) emitHalo(wx, wy, wz, 1.15f, 1.0f, 0.65f, 0.06f, 0.36f * glowMult * face)
             }
             if (rightBlink) {
-                emitHalo(rxBase + tRx * 1.04f, ryBase + 0.20f - trRollTilt * 1.04f, rzBase + tRz * 1.04f, 1.20f, 1.0f, 0.65f, 0.06f, 0.40f * glowMult)
+                val wx = rxBase + tRx * 1.04f; val wy = ryBase + 0.20f - trRollTilt * 1.04f; val wz = rzBase - tRz * 1.04f
+                val face = directionalFacing(wx, wy, wz, backDirX, backDirY, backDirZ)
+                if (face > 0.01f) emitHalo(wx, wy, wz, 1.15f, 1.0f, 0.65f, 0.06f, 0.36f * glowMult * face)
             }
         }
 
@@ -2014,15 +2044,16 @@ class TruckGLRenderer(
     private fun drawTrailerLights(parentMat: FloatArray, state: TruckSimulationState) {
         val rearZ = -11.39f
         val tailY = if (trailerType == TrailerType.LOWBOY) 1.08f else 1.32f
-        val runningOn = state.headlightMode != HeadlightMode.OFF
+        val isNight = state.timeOfDay > 0.68f || state.timeOfDay < 0.23f || state.rainIntensity > 0.35f
+        val runningNight = isNight && state.headlightMode != HeadlightMode.OFF
         val braking = state.brakeInput > 0.08f
         val leftBlink = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
         val rightBlink = state.blinkerLit && (state.blinkerState == BlinkerState.RIGHT || state.blinkerState == BlinkerState.HAZARDS)
 
-        GLES20.glUniform1f(uEmissiveHandle, 1.0f)
-        // Running red taillights / bright brake lights on player's trailer!
-        if (runningOn || braking) {
-            val scale = if (braking) 1.28f else 0.92f
+        // Running red taillights glow MEDIUM only at night; brake lights glow BRIGHT day or night!
+        if (runningNight || braking) {
+            GLES20.glUniform1f(uEmissiveHandle, if (braking) 1.0f else 0.38f)
+            val scale = if (braking) 1.25f else 0.78f
             for (lx in tailSides) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, tailY, rearZ)
                 Matrix.scaleM(childMatrixScratch, 0, scale, scale, 1.2f)
@@ -2038,6 +2069,7 @@ class TruckGLRenderer(
                 drawMesh(brakeLightMesh)
             }
         }
+        GLES20.glUniform1f(uEmissiveHandle, 1.0f)
         // Working amber turn signals / 4-way hazards on BOTH trailer rear & side markers!
         if (leftBlink) {
             Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.04f, tailY + 0.20f, rearZ)
@@ -2064,7 +2096,8 @@ class TruckGLRenderer(
             }
         }
         // Subtle amber side clearance markers when running lights are turned on
-        if (runningOn) {
+        if (runningNight) {
+            GLES20.glUniform1f(uEmissiveHandle, 0.45f)
             for (sz in trailerSideMarkerZs) {
                 for (side in trailerSideMarkerXs) {
                     Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, tailY + 0.02f, sz)
@@ -2789,6 +2822,7 @@ class TruckGLRenderer(
                 val lightY = if (car.type == TrafficVehicleType.SEDAN) 0.70f else 1.12f
 
                 if (isNightOrDusk) {
+                    GLES20.glUniform1f(uEmissiveHandle, 1.0f)
                     setModelTransform(modelMatrix, cx, cy, cz, car.headingRad, car.pitchRad, car.rollRad)
                     System.arraycopy(modelMatrix, 0, tempMat, 0, 16)
                     for (side in headSides) {
@@ -2798,13 +2832,16 @@ class TruckGLRenderer(
                     }
                 }
                 if (isNightOrDusk || car.isBraking) {
-                    val bScale = if (car.isBraking) 1.25f else 0.72f
+                    // AI rear running lights glow MEDIUM only at night; bright red when braking
+                    GLES20.glUniform1f(uEmissiveHandle, if (car.isBraking) 1.0f else 0.36f)
+                    val bScale = if (car.isBraking) 1.22f else 0.68f
                     for (side in tailSides) {
                         Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.72f, lightY, rearZ)
                         Matrix.scaleM(modelMatrix, 0, bScale, bScale, 1f)
                         drawMesh(brakeLightMesh)
                     }
                 }
+                GLES20.glUniform1f(uEmissiveHandle, 1.0f)
                 if (car.isReversing) {
                     for (side in tailSides) {
                         Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.42f, lightY - 0.14f, rearZ)
@@ -3597,9 +3634,10 @@ class TruckGLRenderer(
             }
 
             void main() {
-                // Self-illuminated vehicle lights (headlights, brake lights, blinkers, markers & strobes) never darken at night!
-                if (uEmissive > 0.5) {
-                    gl_FragColor = vec4(clamp(vColor * 1.18, 0.0, 1.0), 1.0);
+                // Smooth self-illuminated lamp intensity (medium rear taillights at night, bright brake/headlights)
+                if (uEmissive > 0.02) {
+                    float eScale = 0.22 + uEmissive * 0.96;
+                    gl_FragColor = vec4(clamp(vColor * eScale, 0.0, 1.0), 1.0);
                     return;
                 }
                 if (uFogDensity <= 0.0001) {
@@ -3716,36 +3754,32 @@ class TruckGLRenderer(
                         lit += (uSkyColor * 0.65 + uSunTint * 0.35) * rim;
                     }
 
-                    // Soft dusk/night emissive warm lift on bright yellow, amber, red & white marker/lamp surfaces
-                    float nightMask = smoothstep(0.68, 0.32, uSunTint.r);
-                    if (nightMask > 0.02 && sat > 0.42 && luma > 0.58) {
-                        lit += baseColor * (nightMask * 0.55);
-                    }
-
-                    // Feathered smoothstep headlight & foglight beams (zero hard cutoffs from any angle!)
+                    // Strictly forward-pointing headlight & foglight cones (only lights ground/obstacles directly ahead!)
                     vec3 toFrag = vWorldPos - uTruckPos;
-                    float distSq = dot(toFrag, toFrag);
                     float fwdProj = dot(toFrag, uTruckFwd);
-                    float entryMask = smoothstep(2.2, 5.4, fwdProj) * smoothstep(8.0, 18.0, distSq);
-                    float groundMask = smoothstep(0.12, 0.62, n.y);
-                    float beamEnv = entryMask * groundMask;
+                    float entryMask = smoothstep(2.8, 5.2, fwdProj);
+                    vec3 hDir = normalize(vec3(toFrag.x, 0.0, toFrag.z) + vec3(0.0001));
+                    float frontFaceMask = smoothstep(0.35, 0.78, dot(-hDir, n));
+                    float surfMask = max(smoothstep(0.32, 0.78, n.y), frontFaceMask);
+                    float beamEnv = entryMask * surfMask;
                     if (beamEnv > 0.005) {
                         vec3 rightVec = vec3(-uTruckFwd.z, 0.0, uTruckFwd.x);
                         float latDist = dot(toFrag, rightVec);
                         if (uLightLevel > 0.3) {
-                            float maxRange = (uLightLevel > 1.0) ? 88.0 : 62.0;
-                            float fwdFade = 1.0 - smoothstep(maxRange * 0.32, maxRange, fwdProj);
-                            float spread = 3.2 + fwdProj * 0.22;
-                            float leftBeam = 1.0 - smoothstep(spread * 0.25, spread, abs(latDist + 0.95));
-                            float rightBeam = 1.0 - smoothstep(spread * 0.25, spread, abs(latDist - 0.95));
+                            float isHigh = (uLightLevel > 1.0) ? 1.0 : 0.0;
+                            float maxRange = mix(60.0, 92.0, isHigh);
+                            float fwdFade = 1.0 - smoothstep(maxRange * 0.28, maxRange, fwdProj);
+                            float coneSpread = mix(1.65, 2.15, isHigh) + fwdProj * mix(0.14, 0.17, isHigh);
+                            float leftBeam = 1.0 - smoothstep(coneSpread * 0.22, coneSpread, abs(latDist + 0.96));
+                            float rightBeam = 1.0 - smoothstep(coneSpread * 0.22, coneSpread, abs(latDist - 0.96));
                             float beam = max(leftBeam, rightBeam) * fwdFade * beamEnv;
-                            lit += vec3(1.0, 0.94, 0.78) * beam * (0.54 * uLightLevel);
+                            lit += vec3(1.0, 0.94, 0.78) * beam * (0.52 * uLightLevel);
                         }
                         if (uFogLights > 0.5) {
-                            float fwdF = 1.0 - smoothstep(10.0, 38.0, fwdProj);
-                            float spreadF = 4.6 + fwdProj * 0.32;
+                            float fwdF = 1.0 - smoothstep(8.0, 32.0, fwdProj);
+                            float spreadF = 2.8 + fwdProj * 0.24;
                             float fogBeam = (1.0 - smoothstep(spreadF * 0.22, spreadF, abs(latDist))) * fwdF * beamEnv;
-                            lit += vec3(1.0, 0.84, 0.38) * fogBeam * 0.42;
+                            lit += vec3(1.0, 0.84, 0.38) * fogBeam * 0.36;
                         }
                     }
                 }

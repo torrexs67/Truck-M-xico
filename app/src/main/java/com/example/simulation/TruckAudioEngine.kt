@@ -50,6 +50,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
     @Volatile private var engineVol = 0.55f
     @Volatile private var effectsVol = 0.58f
     @Volatile private var soundMuted = false
+    @Volatile private var inNeutral = false
 
     // One-shot impulse timers
     @Volatile private var hissTimer = 0f
@@ -158,6 +159,7 @@ class TruckAudioEngine : TruckAudioCallbacks {
         hornActive = sim.hornActive
         // Real commercial backup alarm sounds immediately whenever Reverse is selected with ignition on
         reverseGear = sim.gear < 0 && sim.engineRunning
+        inNeutral = sim.gear == 0
         lowAirAlarm = sim.lowAirWarning
         rainIntensity = sim.rainIntensity
         fanActive = sim.engineRunning && sim.engineTempC > 94f
@@ -521,127 +523,85 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     }
 
                     val effRpm = (smoothRpm + catchRpmBoost).coerceAtLeast(180f)
-                    // Deep diesel fundamental: 600 RPM I6 = 30 Hz, 1300 RPM = 65 Hz, 1900 RPM = 95 Hz
-                    val fireFreq = (effRpm / 60f) * cylFactor * prof.baseFreqMult * 0.92f
+                    val rpmFrac = ((effRpm - 550f) / 1600f).coerceIn(0f, 1f)
+                    val accelBright = (rpmFrac * 0.72f + smoothThrottle * 0.28f).coerceIn(0f, 1f)
+
+                    // Smooth clean pitch climb from deep bass idle ("grave") up to fuller crisp tone ("agudo") as you accelerate!
+                    val pitchScale = 0.78f + rpmFrac * 0.92f + smoothThrottle * 0.14f
+                    val baseIdleHz = when (prof.engineChar) {
+                        1, 7 -> 36f // CAT C15 / Mack MP8 extra-deep heavy diesel
+                        4 -> 42f    // Scania DC16 V8 deep rhythmic rumble
+                        0, 6 -> 40f // Cummins ISX15 / MAN D26 punchy mid-low
+                        else -> 38f // Detroit / Volvo / Mercedes smooth warm idle
+                    }
+                    val fireFreq = baseIdleHz * pitchScale * prof.baseFreqMult.coerceIn(0.84f, 1.14f)
                     val subFreq = fireFreq * 0.50f
                     val lopeFreq = fireFreq / cylCount.toFloat()
 
                     prevEnginePhase = enginePhase
-                    enginePhase += fireFreq * dt
-                    if (enginePhase >= 1f) {
-                        enginePhase -= 1f
-                        cylIndex = (cylIndex + 1) % cylCount
-                        // Trigger warm organic air-fuel combustion puff per cylinder firing!
-                        puffEnv = cylWeights[cylIndex] * (0.72f + smoothThrottle * 0.45f)
-                    }
+                    enginePhase += fireFreq * dt; if (enginePhase >= 1f) enginePhase -= 1f
                     subPhase += subFreq * dt; if (subPhase >= 1f) subPhase -= 1f
                     lopePhase += lopeFreq * dt; if (lopePhase >= 1f) lopePhase -= 1f
-                    puffEnv *= 0.9968f // Natural ~12ms cast-iron exhaust pulse decay
 
-                    // Real cylinder pressure wave tailored distinctly per diesel engine family (engineChar 0..7):
-                    // 0=Cummins ISX15/X15, 1=CAT C15, 2=Detroit DD15/16, 3=Volvo D13/16/PACCAR MX-13,
-                    // 4=Scania DC16 V8, 5=Mercedes OM471, 6=MAN D26/D38, 7=Mack MP8
-                    val cW = cylWeights[cylIndex]
-                    val pNorm = enginePhase
-                    val thumpWave = when {
-                        pNorm < 0.22f -> sin((pNorm / 0.22f) * PI.toFloat() * 0.5f)
-                        pNorm < 0.62f -> 1f - ((pNorm - 0.22f) / 0.40f) * 1.45f
-                        else -> -0.45f * (1f - (pNorm - 0.62f) / 0.38f)
-                    } * cW
+                    // PURE HARMONIC DIESEL (ZERO white noise, ZERO static, ZERO AM-radio crackle!)
+                    val h05 = sin(subPhase * twoPi)                    // Deep chest sub-bass
+                    val h10 = sin(enginePhase * twoPi)                 // Clean main cylinder tone
+                    val h15 = sin((subPhase * 3f) * twoPi)             // Warm low diesel growl
+                    val h20 = sin((enginePhase * 2f) * twoPi)          // Rising pitch clarity when accelerating
+                    val h30 = sin((enginePhase * 3f) * twoPi)          // Subtle bright tone at high RPM
 
-                    val bodyPulse = when (prof.engineChar) {
-                        4 -> { // Scania DC16 V8: iconic cross-plane uneven dual-bank open-pipe rumble-chop!
-                            val bank2 = (enginePhase + 0.37f) % 1f
-                            val b2 = if (bank2 < 0.28f) sin((bank2 / 0.28f) * PI.toFloat()) else -0.34f
-                            thumpWave * 0.58f + b2 * 0.52f + sin(subPhase * twoPi) * 0.18f
+                    // Smooth unique harmonic voicing per truck engine (engineChar 0..7)
+                    val brightMix = 0.12f + accelBright * 0.44f
+                    val highMix = accelBright * accelBright * 0.18f
+                    val cleanBody = when (prof.engineChar) {
+                        4 -> { // Scania DC16 V8: silky smooth cross-plane V8 dual-bank rumble
+                            val bank2 = sin((enginePhase + 0.37f) * twoPi)
+                            h05 * 0.46f + (h10 * 0.55f + bank2 * 0.38f) * 0.72f +
+                                h15 * (0.28f + accelBright * 0.14f) + h20 * (brightMix * 0.95f) + h30 * (highMix * 0.90f)
                         }
-                        1 -> { // CAT C15: ultra-deep cavernous barrel growl + heavy slow piston thump
-                            val fatPulse = sin(pNorm * PI.toFloat()) * (if (pNorm < 0.58f) 1.08f else -0.52f)
-                            (fatPulse * 0.64f + thumpWave * 0.42f) * cW + sin(subPhase * twoPi) * 0.24f
+                        1 -> { // CAT C15: extra-deep hollow smooth diesel bass
+                            h05 * 0.62f + h10 * 0.68f + h15 * (0.22f + accelBright * 0.12f) +
+                                h20 * (brightMix * 0.78f) + h30 * (highMix * 0.55f)
                         }
-                        2 -> { // Detroit DD15/DD16: smoother tight turbine-backed American inline-6
-                            sin(enginePhase * twoPi) * 0.66f + thumpWave * 0.36f
+                        7 -> { // Mack MP8: heavy deep lugging straight-6
+                            h05 * 0.58f + h10 * 0.66f + h15 * (0.24f + accelBright * 0.12f) +
+                                h20 * (brightMix * 0.82f) + h30 * (highMix * 0.60f)
                         }
-                        3 -> { // Volvo D13/D16 & PACCAR MX-13: velvety damped Euro CGI-block purr
-                            sin(enginePhase * twoPi) * 0.70f + sin(subPhase * twoPi) * 0.28f + thumpWave * 0.16f
+                        0 -> { // Cummins ISX15 / X15: punchy clean American inline-6
+                            h05 * 0.50f + h10 * 0.68f + h15 * (0.20f + accelBright * 0.12f) +
+                                h20 * (brightMix * 0.98f) + h30 * (highMix * 0.85f)
                         }
-                        5 -> { // Mercedes OM471: refined smooth German straight-6 with tight exhaust
-                            sin(enginePhase * twoPi) * 0.62f + thumpWave * 0.30f + sin(enginePhase * 2f * twoPi) * 0.10f
+                        6 -> { // MAN D26 / D38: crisp clean Euro inline-6
+                            h05 * 0.44f + h10 * 0.66f + h15 * (0.18f + accelBright * 0.10f) +
+                                h20 * (brightMix * 1.02f) + h30 * (highMix * 0.82f)
                         }
-                        6 -> { // MAN D26/D38: crisp punchy mid-bass Euro inline-6
-                            thumpWave * 0.62f + sin(enginePhase * twoPi) * 0.34f + sin(enginePhase * 2f * twoPi) * 0.14f
-                        }
-                        7 -> { // Mack MP8: heavy lugging American deep torque chop
-                            thumpWave * 0.76f + sin(subPhase * twoPi) * 0.24f + midNoiseLp * 0.18f * puffEnv
-                        }
-                        else -> { // Cummins ISX15 / X15: punchy American twin-stack bark
-                            thumpWave * 0.74f + (if (pNorm < 0.18f) 0.30f else -0.10f) * cW
+                        else -> { // Detroit DD15 / Volvo D13-16 / Mercedes OM471 / PACCAR MX-13: ultra-smooth refined diesel
+                            h05 * 0.48f + h10 * 0.70f + h15 * (0.14f + accelBright * 0.08f) +
+                                h20 * (brightMix * 0.76f) + h30 * (highMix * 0.55f)
                         }
                     }
 
-                    // Deep chest sub-harmonic + characteristic idle lope wobble per engine
-                    val lopeScale = when (prof.engineChar) {
-                        4, 1, 7 -> 0.18f // bold V8 / CAT / Mack lopey idle
-                        0, 6 -> 0.14f
-                        else -> 0.08f    // ultra-smooth Euro/Detroit idle
-                    }
-                    val idleLopeAmt = (1f - (effRpm - 580f) / 720f).coerceIn(0.16f, 1f)
-                    val lopeMod = 1f + sin(lopePhase * twoPi) * lopeScale * idleLopeAmt
-                    val subThump = sin(subPhase * twoPi) * (0.58f + prof.subWeight * 0.38f)
-                    val warmOctave = sin(enginePhase * twoPi) * (0.30f + prof.secondHarm * 0.22f)
+                    // In Neutral: rock-steady, calm, quiet, even idle purr (zero wobble or sputter!).
+                    // In gear: very subtle smooth breathing motion at low RPM only.
+                    val lopeAmt = if (inNeutral) 0.0f else (1f - rpmFrac) * 0.055f
+                    val smoothMod = 1f + sin(lopePhase * twoPi) * lopeAmt
 
-                    // Organic cylinder detonation air-puff (real cast-iron "ronco" punch, zero mosquito buzz!)
-                    val puffGain = when (prof.engineChar) {
-                        0, 1, 4, 7 -> 0.74f
-                        6 -> 0.60f
-                        else -> 0.44f
-                    }
-                    val combustionPuff = (midNoiseLp * 0.78f + rumbleLp * 1.10f) * puffEnv *
-                        (0.45f + smoothThrottle * 0.78f) * puffGain
+                    // Clean 2-pole gentle tone filter (keeps it smooth & rich, opens cleanly from bass to brighter high-RPM)
+                    val toneCut = (0.042f + accelBright * 0.115f) *
+                        prof.mufflerCutoff.coerceIn(0.88f, 1.16f) *
+                        (if (hoodOpenNow) 1.22f else 1.0f)
+                    val safeCut = toneCut.coerceIn(0.036f, 0.22f)
+                    dieselLp1 += (cleanBody * smoothMod - dieselLp1) * safeCut
+                    dieselLp2 += (dieselLp1 - dieselLp2) * (safeCut * 1.25f)
 
-                    val rawLinear = (bodyPulse * 0.64f + subThump * 0.62f + warmOctave * 0.34f +
-                        combustionPuff * 0.62f + rumbleLp * (0.26f + smoothThrottle * 0.26f)) * lopeMod
-
-                    // Warm pre-muffler iron exhaust pipe saturation (creates authentic throaty diesel warmth on phone speakers!)
-                    val pipeDrive = when (prof.engineChar) {
-                        4 -> 1.55f // throaty Scania V8 open pipe
-                        0, 1, 7 -> 1.38f
-                        else -> 1.15f
-                    }
-                    val rawDiesel = tanh((rawLinear * pipeDrive).toDouble()).toFloat()
-
-                    // Speaker-friendly 3-pole warm cast-iron muffler low-pass (~180 Hz calm idle -> ~620 Hz deep open roar)
-                    val rpmFrac = ((effRpm - 550f) / 1550f).coerceIn(0f, 1f)
-                    val charCut = when (prof.engineChar) {
-                        4 -> 1.24f // open V8 pipe presence
-                        0, 6 -> 1.10f
-                        1, 7 -> 0.94f // extra-deep CAT / Mack barrel tone
-                        3, 5 -> 0.88f // quiet refined Euro cab
-                        else -> 1.0f
-                    }
-                    val cutBase = (0.028f + smoothThrottle * 0.048f + rpmFrac * 0.028f) *
-                        prof.mufflerCutoff.coerceIn(0.85f, 1.22f) * charCut *
-                        (if (hoodOpenNow) 1.28f else 1.0f)
-                    val cutoff = cutBase.coerceIn(0.022f, 0.125f)
-                    dieselLp1 += (rawDiesel - dieselLp1) * cutoff
-                    dieselLp2 += (dieselLp1 - dieselLp2) * (cutoff * 1.18f)
-                    dieselLp3 += (dieselLp2 - dieselLp3) * (cutoff * 1.48f)
-
-                    // Hollow chrome exhaust stack cavity resonance (~95–175 Hz sweet spot for both phones & headphones!)
-                    val stackCenter = when (prof.engineChar) {
-                        1, 7 -> 0.020f // deeper hollow stack
-                        4 -> 0.032f    // throaty V8 brass growl
-                        else -> 0.025f
-                    }
-                    stackRes1 += (dieselLp1 - stackRes1) * (stackCenter + rpmFrac * 0.015f)
-                    stackRes2 += ((dieselLp1 - stackRes1) - stackRes2) * 0.056f
-                    subLp += (subThump * 0.58f + rumbleLp * 0.42f - subLp) * 0.018f
-
-                    // Smooth dynamic pedal & speed volume curve:
-                    // Soft gentle purr at idle / slow crawl; rich deep roar when flooring the accelerator!
+                    // Quiet steady purr in Neutral; smooth dynamic swell from slow to floored gas!
                     val engFade = ((smoothRpm - 100f) / 500f).coerceIn(0f, 1f)
-                    val speedPresence = (speedKmh / 100f).coerceIn(0f, 1f) * 0.18f
-                    val throttleDynamics = 0.36f + smoothThrottle * 0.66f + speedPresence + rpmFrac * 0.16f
+                    val speedPresence = (speedKmh / 100f).coerceIn(0f, 1f) * 0.14f
+                    val throttleDynamics = if (inNeutral && smoothThrottle < 0.08f) {
+                        0.26f // Calm, quiet, steady Neutral idle
+                    } else {
+                        0.32f + smoothThrottle * 0.62f + speedPresence + rpmFrac * 0.18f
+                    }
 
                     // Brief smooth torque-interrupt space on auto shifts
                     val clutchDipMult = if (autoClutchTimer > 0f) {
@@ -653,55 +613,41 @@ class TruckAudioEngine : TruckAudioCallbacks {
                         }
                     } else 1f
 
-                    dieselSample = (dieselLp3 * 0.90f + stackRes2 * 0.88f + subLp * 0.48f) *
-                        throttleDynamics * catchVolBoost * engFade * clutchDipMult
+                    dieselSample = dieselLp2 * throttleDynamics * catchVolBoost * engFade * clutchDipMult * 0.72f
 
-                    // Deep hollow staccato Jake Brake / VEB compression-release bark tailored per engine
+                    // Clean harmonic Jake Brake compression pulse (ZERO white noise static!)
                     if (jake) {
-                        jakeModPhase += (fireFreq * 0.50f) * dt
+                        jakeModPhase += (fireFreq * 0.45f) * dt
                         if (jakeModPhase >= 1f) jakeModPhase -= 1f
-                        val duty = when (prof.engineChar) {
-                            3, 5 -> 0.44f // smoother Euro VEB
-                            4 -> 0.26f    // punchy V8 crackle
-                            else -> 0.30f
-                        }
-                        val env = if (jakeModPhase < duty) 1.58f else 0.16f
-                        val bark = (subLp * 0.72f + dieselLp2 * 0.92f + midNoiseLp * 0.32f)
-                        dieselSample = dieselSample * 0.50f + bark * env * 0.60f * prof.jakeMul
+                        val jEnv = 0.55f + 0.45f * sin(jakeModPhase * twoPi)
+                        val jBody = (h05 * 0.55f + h10 * 0.52f + h15 * 0.28f)
+                        dieselSample = dieselSample * 0.55f + jBody * jEnv * 0.38f * prof.jakeMul
                     }
 
-                    // Subtle air compressor chug & radiator cooling fan
-                    if (compOn) {
-                        compPhase += ((effRpm / 60f) * 0.95f) * dt
-                        if (compPhase >= 1f) compPhase -= 1f
-                        if (compPhase < 0.20f) dieselSample += rumbleLp * 0.055f
-                    }
-                    if (fanOn) {
-                        dieselSample += rumbleLp * 0.032f * (0.45f + 0.55f * rpmFrac)
-                    }
-
-                    // Very soft distant turbo air spool (only audible under heavy boost, zero piercing whistle!)
-                    if (turbo > 12f) {
-                        val turboFreq = 520f + turbo * 14f
+                    // Pure clean whistling turbocharger spool (100% pure sine sweep, ZERO static hiss!)
+                    val turboDrive = (smoothThrottle * 0.65f + (turbo / 34f).coerceIn(0f, 1f) * 0.75f).coerceIn(0f, 1f)
+                    if (!inNeutral && (turboDrive > 0.12f || rpmFrac > 0.22f)) {
+                        val turboFreq = 680f + rpmFrac * 620f + turbo * 26f
                         turboPhase += turboFreq * dt; if (turboPhase >= 1f) turboPhase -= 1f
-                        val spoolAmt = ((turbo - 12f) / 26f).coerceIn(0f, 1f)
-                        turboSample = (sin(turboPhase * twoPi) * 0.55f + noiseLp * 0.20f) *
-                            spoolAmt * 0.012f * prof.turboMul
+                        val spoolGain = (turboDrive * 0.72f + rpmFrac * 0.28f).coerceIn(0f, 1f)
+                        turboSample = (sin(turboPhase * twoPi) * 0.80f + sin(turboPhase * 2f * twoPi) * 0.20f) *
+                            spoolGain * spoolGain * 0.036f * prof.turboMul.coerceIn(0.65f, 1.35f)
                     }
                     if (blowOffTimer > 0f) {
                         blowOffTimer -= dt
                         val env = (blowOffTimer / 0.44f).coerceIn(0f, 1f)
-                        val flutter = 0.55f + 0.45f * sin(blowOffTimer * 32f)
-                        turboSample += airBandLp * env * flutter * blowOffStrength * 0.065f
+                        val flutter = 0.58f + 0.42f * sin(blowOffTimer * 30f)
+                        turboSample += sin(turboPhase * twoPi) * env * flutter * blowOffStrength * 0.025f
                     }
                 }
 
-                // Deep diesel key-off compression shudder + settling puff
+                // Clean deep key-off diesel spin-down shudder (no harsh white noise!)
                 if (shutdownShudderTimer > 0f) {
                     shutdownShudderTimer -= dt
                     val env = (shutdownShudderTimer / 0.72f).coerceIn(0f, 1f)
-                    val chugWobble = (0.55f + 0.45f * sin((0.72f - shutdownShudderTimer) * 28f * env))
-                    dieselSample += (rumbleLp * 1.65f + midNoiseLp * 0.35f) * chugWobble * env * 0.56f
+                    val dropHz = 18f + env * 22f
+                    subPhase += dropHz * dt; if (subPhase >= 1f) subPhase -= 1f
+                    dieselSample += sin(subPhase * twoPi) * env * env * 0.34f
                 }
 
                 var fxSample = 0f
@@ -737,14 +683,11 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += (rumbleLp * 0.80f + noiseLp * 0.45f) * env * env * 0.42f
                 }
 
-                // Soft road tire bass drone + off-road gravel crunch
+                // Keep paved highway completely clean so only the diesel engine & turbo are heard (gravel crunch only off-road)
                 val speedNorm = (speedKmh / 110f).coerceIn(0f, 1.2f)
-                if (speedNorm > 0.04f) {
-                    fxSample += rumbleLp * speedNorm * 0.13f
-                    if (offRoad) {
-                        val crunch = if (rng.nextFloat() < 0.06f) noiseLp * 0.28f else 0f
-                        fxSample += (rumbleLp * 0.14f + crunch) * speedNorm
-                    }
+                if (speedNorm > 0.04f && offRoad) {
+                    val crunch = if (rng.nextFloat() < 0.04f) noiseLp * 0.16f else 0f
+                    fxSample += crunch * speedNorm
                 }
 
                 // Authentic Pneumatic Air Brake Exhaust ("PSSSSSSSHHHT!" — dual-band relay valve!)
@@ -999,19 +942,18 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += rumbleLp * tEnv * tEnv * 0.78f
                 }
 
-                // Live ambient passing/yard AI semi-trailer acoustics (deep Doppler diesel + tire wash + distant reverse/air brake!)
+                // Live ambient passing/yard AI semi-trailer acoustics (clean pure harmonic Doppler diesel — ZERO static!)
                 aiSemiSmoothGain += (aiSemiGain - aiSemiSmoothGain) * 0.0018f
                 if (aiSemiSmoothGain > 0.008f) {
-                    val aiHz = (32f + aiSemiRpmNorm * 52f) * aiSemiPitch
+                    val aiHz = (34f + aiSemiRpmNorm * 58f) * aiSemiPitch
                     aiSemiPhase += aiHz * dt; if (aiSemiPhase >= 1f) aiSemiPhase -= 1f
                     aiSemiSubPhase += (aiHz * 0.5f) * dt; if (aiSemiSubPhase >= 1f) aiSemiSubPhase -= 1f
-                    val aiPulse = sin(aiSemiPhase * twoPi) * 0.56f +
-                        sin(aiSemiSubPhase * twoPi) * 0.52f +
-                        midNoiseLp * 0.48f + rumbleLp * 0.85f
-                    aiSemiLp1 += (aiPulse - aiSemiLp1) * 0.036f
-                    aiSemiLp2 += (aiSemiLp1 - aiSemiLp2) * 0.052f
-                    val passWash = noiseLp * 0.08f * aiSemiRpmNorm
-                    fxSample += (aiSemiLp2 * 0.46f + passWash) * aiSemiSmoothGain
+                    val aiClean = sin(aiSemiPhase * twoPi) * 0.54f +
+                        sin(aiSemiSubPhase * twoPi) * 0.44f +
+                        sin(aiSemiPhase * 2f * twoPi) * 0.14f
+                    aiSemiLp1 += (aiClean - aiSemiLp1) * 0.060f
+                    aiSemiLp2 += (aiSemiLp1 - aiSemiLp2) * 0.080f
+                    fxSample += aiSemiLp2 * 0.34f * aiSemiSmoothGain
 
                     if (aiSemiReversing) {
                         aiSemiRevClock = (aiSemiRevClock + dt) % 0.84f
@@ -1032,9 +974,9 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += (airBandLp * 0.55f + noiseLp * 0.25f) * p * p * aiSemiHissStrength
                 }
 
-                // Warm, soft-calibrated master bus with gentle soft-knee tanh saturation (never harsh or loud!)
-                val preMix = ((dieselSample + turboSample) * eVol * 0.80f) + (fxSample * sVol * 0.74f)
-                val warmLimited = tanh(preMix * 1.15f.toDouble()).toFloat() * 0.58f * muteGain
+                // Clean warm master bus (zero crackle, soft comfortable volume!)
+                val preMix = ((dieselSample + turboSample) * eVol * 0.85f) + (fxSample * sVol * 0.72f)
+                val warmLimited = tanh(preMix * 1.02f.toDouble()).toFloat() * 0.58f * muteGain
                 pcm[i] = (warmLimited.coerceIn(-0.88f, 0.88f) * 32767f).toInt().toShort()
             }
 
