@@ -132,7 +132,6 @@ object AeroT680MeshBuilder {
             b.addBox(1.17f, 2.50f, 0.46f, 0.04f, 0.66f, 1.18f, glR, glG, glB)
             b.addBox(1.16f, 2.50f, 1.06f, 0.07f, 0.74f, 0.09f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
             b.addBox(1.16f, 2.50f, -0.16f, 0.07f, 0.74f, 0.09f, pR * 0.92f, pG * 0.92f, pB * 0.92f)
-            addSmoothAeroMirrors(b, pR, pG, pB, dkR, dkG, dkB)
         }
 
         // Smooth curved sun visor + 5 round amber marker LEDs

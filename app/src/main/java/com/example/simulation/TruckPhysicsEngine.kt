@@ -196,7 +196,13 @@ data class TruckSimulationState(
     val cruiseTargetSpeedKmh: Float = 0f,
     val engineVibY: Float = 0f,
     val engineVibRollRad: Float = 0f,
-    val engineVibPitchRad: Float = 0f
+    val engineVibPitchRad: Float = 0f,
+    val frontSuspLeftY: Float = 0f,
+    val frontSuspRightY: Float = 0f,
+    val rearSuspLeftY: Float = 0f,
+    val rearSuspRightY: Float = 0f,
+    val trailerSuspLeftY: Float = 0f,
+    val trailerSuspRightY: Float = 0f
 ) {
     val progressFraction: Float
         get() = (distanceMeters / totalRouteMeters.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -285,6 +291,19 @@ class TruckPhysicsEngine(
     private var potholeRollVel = 0f
     private var trailerPotholeRollOffset = 0f
     private var trailerPotholeRollVel = 0f
+    private var flSuspY = 0f
+    private var frSuspY = 0f
+    private var rlSuspY = 0f
+    private var rrSuspY = 0f
+    private var trlSuspY = 0f
+    private var trrSuspY = 0f
+    private var flSuspVel = 0f
+    private var frSuspVel = 0f
+    private var rlSuspVel = 0f
+    private var rrSuspVel = 0f
+    private var trlSuspVel = 0f
+    private var trrSuspVel = 0f
+    private var wheelSuspClock = 0f
     private var walkVelLeft = 0f
     private var walkVelFwd = 0f
     private var shiftHandTimer = 0f
@@ -846,24 +865,25 @@ class TruckPhysicsEngine(
             vRoll = sin(ph * 0.88f + 0.6f) * 0.0185f * env2
             vPitch = cos(ph * 1.1f) * 0.0095f * env2
         } else if (engineRunningNow) {
-            // Subtle continuous diesel idle tremor (slightly stronger at low idle RPM, smoother at cruise)
+            // Very gentle steady diesel idle tremor after startup (calm & settled, never jittery!)
             val rpmNorm = ((rpm - 580f) / 1400f).coerceIn(0f, 1f)
-            val idleAmt = (1f - rpmNorm * 0.62f) + throttle * 0.25f
-            val fireHz = ((rpm / 60f) * 0.5f).coerceIn(7f, 18f) // Alias-safe cab-mount sub-harmonic
+            val idleAmt = (1f - rpmNorm * 0.65f) + throttle * 0.18f
+            val fireHz = ((rpm / 60f) * 0.5f).coerceIn(7f, 16f)
             val ph = t * fireHz * 2f * PI.toFloat()
-            vy = (sin(ph) * 0.68f + sin(ph * 1.57f + 0.9f) * 0.32f) * 0.0044f * idleAmt
-            vRoll = (sin(ph * 0.73f + 0.4f) * 0.7f + cos(ph * 1.13f) * 0.3f) * 0.0029f * idleAmt
-            vPitch = sin(ph * 0.91f + 1.2f) * 0.0014f * idleAmt
+            vy = (sin(ph) * 0.68f + sin(ph * 1.57f + 0.9f) * 0.32f) * 0.0014f * idleAmt
+            vRoll = (sin(ph * 0.73f + 0.4f) * 0.7f + cos(ph * 1.13f) * 0.3f) * 0.0009f * idleAmt
+            vPitch = sin(ph * 0.91f + 1.2f) * 0.0005f * idleAmt
         }
 
         if (catchVibTimer > 0f) {
-            // Strong ignition catch torque kick when the diesel fires up!
-            val env = (catchVibTimer / 0.85f).coerceIn(0f, 1f)
-            val kick = sin((1f - env) * PI.toFloat() * 3.5f) * env * env
-            val rollKick = sin((1f - env) * PI.toFloat() * 2.4f) * env
-            vy += kick * 0.032f
-            vRoll += rollKick * 0.024f
-            vPitch += kick * 0.011f
+            // Crisp short ignition catch torque kick that smoothly settles out
+            val env = (catchVibTimer / 0.55f).coerceIn(0f, 1f)
+            val env3 = env * env * env
+            val kick = sin((1f - env) * PI.toFloat() * 3.0f) * env3
+            val rollKick = sin((1f - env) * PI.toFloat() * 2.2f) * env * env
+            vy += kick * 0.019f
+            vRoll += rollKick * 0.014f
+            vPitch += kick * 0.0068f
         }
 
         val blend = min(1f, dt * 32f)
@@ -1122,7 +1142,7 @@ class TruckPhysicsEngine(
             } else {
                 engineRunningNow = true
                 engineCrankingNow = false
-                catchVibTimer = 0.85f
+                catchVibTimer = 0.55f
                 callbacks?.onEngineCatch()
             }
         }
@@ -1308,7 +1328,7 @@ class TruckPhysicsEngine(
 
         val curOnPad = roadWorld.isInsideGasStationPad(nearSample.s, currentLat) ||
             roadWorld.isInsideCompanyYardPad(nearSample.s, currentLat)
-        val offRoad = !curOnPad && abs(currentLat) > 7.6f
+        val offRoad = !curOnPad && abs(currentLat) > 7.42f
         val rollCoeff = if (offRoad) 0.032f else 0.0075f
         val rollingResist = totalMassKg * 9.81f * rollCoeff * (if (speedMs >= 0f) 1f else -1f)
         val aeroDrag = 0.5f * 1.225f * 6.8f * 0.65f * speedMs * absSpeed
@@ -1368,15 +1388,20 @@ class TruckPhysicsEngine(
         val onPad = roadWorld.isInsideGasStationPad(updatedSample.s, clampedLat) ||
             roadWorld.isInsideCompanyYardPad(updatedSample.s, clampedLat)
         val rawOffAbs = abs(clampedLat)
-        val (shoulderDropY, shoulderSlopeMag) = if (onPad || rawOffAbs <= 7.4f) {
+        val (shoulderDropY, shoulderSlopeMag) = if (onPad || rawOffAbs <= 7.40f) {
             0.04f to 0f
-        } else if (rawOffAbs <= 10.2f) {
-            val t = ((rawOffAbs - 7.4f) / 2.8f).coerceIn(0f, 1f)
+        } else if (rawOffAbs <= 7.65f) {
+            // Crisp 12 cm drop-off right at the exact edge of the asphalt (±7.40m)
+            val t = ((rawOffAbs - 7.40f) / 0.25f).coerceIn(0f, 1f)
             val sm = t * t * (3f - 2f * t)
-            (0.02f - sm * 0.36f) to (0.11f * sin(t * PI.toFloat()).coerceAtLeast(0.45f))
+            (0.04f - sm * 0.12f) to (0.14f * t + 0.06f)
+        } else if (rawOffAbs <= 10.20f) {
+            val t = ((rawOffAbs - 7.65f) / 2.55f).coerceIn(0f, 1f)
+            val sm = t * t * (3f - 2f * t)
+            (-0.08f - sm * 0.36f) to (0.12f * sin(t * PI.toFloat()).coerceAtLeast(0.45f))
         } else if (rawOffAbs <= 28.0f) {
-            val t = ((rawOffAbs - 10.2f) / 17.8f).coerceIn(0f, 1f)
-            (-0.34f - t * 1.14f) to 0.068f
+            val t = ((rawOffAbs - 10.20f) / 17.8f).coerceIn(0f, 1f)
+            (-0.44f - t * 1.04f) to 0.068f
         } else {
             val t = ((rawOffAbs - 28.0f) / 22.0f).coerceIn(0f, 1f)
             (-1.48f - t * 0.36f) to 0.020f
@@ -1403,15 +1428,19 @@ class TruckPhysicsEngine(
         val rearOnPad = roadWorld.isInsideGasStationPad(rearSample.s, rearLat) ||
             roadWorld.isInsideCompanyYardPad(rearSample.s, rearLat)
         val rearAbs = abs(rearLat)
-        val (rearDropY, rearSlopeMag) = if (rearOnPad || rearAbs <= 7.4f) {
+        val (rearDropY, rearSlopeMag) = if (rearOnPad || rearAbs <= 7.40f) {
             0.04f to 0f
-        } else if (rearAbs <= 10.2f) {
-            val t = ((rearAbs - 7.4f) / 2.8f).coerceIn(0f, 1f)
+        } else if (rearAbs <= 7.65f) {
+            val t = ((rearAbs - 7.40f) / 0.25f).coerceIn(0f, 1f)
             val sm = t * t * (3f - 2f * t)
-            (0.02f - sm * 0.36f) to (0.11f * sin(t * PI.toFloat()).coerceAtLeast(0.45f))
+            (0.04f - sm * 0.12f) to (0.14f * t + 0.06f)
+        } else if (rearAbs <= 10.20f) {
+            val t = ((rearAbs - 7.65f) / 2.55f).coerceIn(0f, 1f)
+            val sm = t * t * (3f - 2f * t)
+            (-0.08f - sm * 0.36f) to (0.12f * sin(t * PI.toFloat()).coerceAtLeast(0.45f))
         } else if (rearAbs <= 28.0f) {
-            val t = ((rearAbs - 10.2f) / 17.8f).coerceIn(0f, 1f)
-            (-0.34f - t * 1.14f) to 0.068f
+            val t = ((rearAbs - 10.20f) / 17.8f).coerceIn(0f, 1f)
+            (-0.44f - t * 1.04f) to 0.068f
         } else {
             val t = ((rearAbs - 28.0f) / 22.0f).coerceIn(0f, 1f)
             (-1.48f - t * 0.36f) to 0.020f
@@ -2741,6 +2770,30 @@ class TruckPhysicsEngine(
 
         stepEngineVibration(dt, engineRunningNow, engineCrankingNow, rpm, effThrottle)
 
+        // Independent per-wheel spring-damper suspension (braking dive, throttle squat, cornering transfer, road bumps & curb travel!)
+        wheelSuspClock += dt * (1f + (abs(nextSpeedMs) * 0.35f).coerceAtMost(8f))
+        val accelLong = ((nextSpeedMs - s.speedMs) / dt).coerceIn(-6.5f, 4.5f)
+        val diveFront = (-accelLong * 0.0085f).coerceIn(-0.042f, 0.052f)
+        val squatRear = (accelLong * 0.0072f).coerceIn(-0.036f, 0.040f)
+        val latLoad = (cornerRoll * 0.95f).coerceIn(-0.045f, 0.045f)
+        val roughAmp = if (offRoad) 0.028f else (0.0045f + (abs(nextSpeedMs) / 30f).coerceAtMost(1f) * 0.0055f)
+        val phBase = wheelSuspClock * 2.1f
+        val flTarget = (diveFront + latLoad + potholeRollOffset * 0.85f + sin(phBase) * roughAmp).coerceIn(-0.085f, 0.105f)
+        val frTarget = (diveFront - latLoad - potholeRollOffset * 0.85f + sin(phBase + 2.1f) * roughAmp).coerceIn(-0.085f, 0.105f)
+        val rlTarget = (squatRear + latLoad * 0.85f + potholeRollOffset * 0.65f + sin(phBase + 4.0f) * roughAmp).coerceIn(-0.085f, 0.105f)
+        val rrTarget = (squatRear - latLoad * 0.85f - potholeRollOffset * 0.65f + sin(phBase + 5.2f) * roughAmp).coerceIn(-0.085f, 0.105f)
+        val trLatLoad = (targetTrailerRoll * 0.65f).coerceIn(-0.042f, 0.042f)
+        val trRough = if (!rearOnPad && rearAbs > 7.42f) 0.026f else roughAmp * 0.85f
+        val trlTarget = (trLatLoad + trailerPotholeRollOffset * 0.85f + sin(phBase + 1.1f) * trRough).coerceIn(-0.085f, 0.105f)
+        val trrTarget = (-trLatLoad - trailerPotholeRollOffset * 0.85f + sin(phBase + 3.7f) * trRough).coerceIn(-0.085f, 0.105f)
+        val kSusp = 86f; val cSusp = 13.5f
+        flSuspVel += ((flTarget - flSuspY) * kSusp - flSuspVel * cSusp) * dt; flSuspY = (flSuspY + flSuspVel * dt).coerceIn(-0.085f, 0.105f)
+        frSuspVel += ((frTarget - frSuspY) * kSusp - frSuspVel * cSusp) * dt; frSuspY = (frSuspY + frSuspVel * dt).coerceIn(-0.085f, 0.105f)
+        rlSuspVel += ((rlTarget - rlSuspY) * kSusp - rlSuspVel * cSusp) * dt; rlSuspY = (rlSuspY + rlSuspVel * dt).coerceIn(-0.085f, 0.105f)
+        rrSuspVel += ((rrTarget - rrSuspY) * kSusp - rrSuspVel * cSusp) * dt; rrSuspY = (rrSuspY + rrSuspVel * dt).coerceIn(-0.085f, 0.105f)
+        trlSuspVel += ((trlTarget - trlSuspY) * 72f - trlSuspVel * 11.5f) * dt; trlSuspY = (trlSuspY + trlSuspVel * dt).coerceIn(-0.085f, 0.105f)
+        trrSuspVel += ((trrTarget - trrSuspY) * 72f - trrSuspVel * 11.5f) * dt; trrSuspY = (trrSuspY + trrSuspVel * dt).coerceIn(-0.085f, 0.105f)
+
         state = s.copy(
             distanceMeters = updatedSample.s,
             speedMs = nextSpeedMs,
@@ -2752,6 +2805,12 @@ class TruckPhysicsEngine(
             engineVibY = curVibY,
             engineVibRollRad = curVibRoll,
             engineVibPitchRad = curVibPitch,
+            frontSuspLeftY = flSuspY,
+            frontSuspRightY = frSuspY,
+            rearSuspLeftY = rlSuspY,
+            rearSuspRightY = rrSuspY,
+            trailerSuspLeftY = trlSuspY,
+            trailerSuspRightY = trrSuspY,
             gear = gear,
             shifterPitchDeg = shifterPitch,
             shifterRollDeg = shifterRoll,
@@ -3141,6 +3200,11 @@ class TruckPhysicsEngine(
             )
 
         stepEngineVibration(dt, engineRunningNow, engineCrankingNow, rpm, 0f)
+        // Gently relax per-wheel springs back to static rest when parked during walk-around
+        val relax = min(1f, dt * 8f)
+        flSuspY += (0f - flSuspY) * relax; frSuspY += (0f - frSuspY) * relax
+        rlSuspY += (0f - rlSuspY) * relax; rrSuspY += (0f - rrSuspY) * relax
+        trlSuspY += (0f - trlSuspY) * relax; trrSuspY += (0f - trrSuspY) * relax
 
         state = s.copy(
             walkPhase = nextPhase,
@@ -3155,6 +3219,12 @@ class TruckPhysicsEngine(
             engineVibY = curVibY,
             engineVibRollRad = curVibRoll,
             engineVibPitchRad = curVibPitch,
+            frontSuspLeftY = flSuspY,
+            frontSuspRightY = frSuspY,
+            rearSuspLeftY = rlSuspY,
+            rearSuspRightY = rrSuspY,
+            trailerSuspLeftY = trlSuspY,
+            trailerSuspRightY = trrSuspY,
             rpm = rpm,
             speedMs = 0f,
             speedKmh = 0f,

@@ -726,7 +726,11 @@ class TruckGLRenderer(
 
         // 3. Streamed Mexican props (curve-safe wide angular culling so horizon/curve props never pop out!)
         val baseLimitSq = drawDist * drawDist
-        val smallLimit = drawDist * if (tier <= 1) 0.78f else 0.94f
+        val smallLimit = drawDist * when {
+            isWalkMode -> 0.60f
+            tier <= 1 -> 0.78f
+            else -> 0.94f
+        }
         val smallLimitSq = smallLimit * smallLimit
         val mtnLimit = drawDist + 240f
         val mtnLimitSq = mtnLimit * mtnLimit
@@ -837,42 +841,44 @@ class TruckGLRenderer(
             System.arraycopy(cabParentMatrix, 0, modelMatrix, 0, 16)
             drawMesh(exteriorMirrorsMesh)
 
-            // Live visible 3D Cab Interior, Steering Wheel, Shifter & Digital Cockpit seen from outside through windows/open door!
-            GLES20.glUniform1f(uIsCabInteriorHandle, 1.0f)
-            GLES20.glUniform1f(uCabDomeLightHandle, if (state.cabDomeLightOn) 1.0f else 0.0f)
-            System.arraycopy(cabParentMatrix, 0, modelMatrix, 0, 16)
-            drawMesh(cabInteriorMesh)
-
-            val extWheelRotDeg = state.steeringAngleNorm * 380f
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.09f, 0.64f)
-            Matrix.rotateM(childMatrixScratch, 0, 58f, 1f, 0f, 0f)
-            Matrix.rotateM(childMatrixScratch, 0, extWheelRotDeg, 0f, 0f, 1f)
-            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-            drawMesh(steeringWheelMesh)
-
-            // Visible 3D driver sitting in cab (body + head) & resting cab pedals when viewed from outside/open door
-            if (!isWalkMode) {
+            // FPS BOOST: in walk mode outside the truck with the door closed, skip expensive cab interior, pedals, shifter & dynamic dash bitmap redraw!
+            val showOutsideCabDetails = !isWalkMode || state.doorOpenAngleDeg >= 2f
+            if (showOutsideCabDetails) {
+                GLES20.glUniform1f(uIsCabInteriorHandle, 1.0f)
+                GLES20.glUniform1f(uCabDomeLightHandle, if (state.cabDomeLightOn) 1.0f else 0.0f)
                 System.arraycopy(cabParentMatrix, 0, modelMatrix, 0, 16)
-                drawMesh(driverBodyMesh)
-                drawMesh(driverHeadMesh)
-                drawCabDriverHands(cabParentMatrix, state, extWheelRotDeg)
+                drawMesh(cabInteriorMesh)
+
+                val extWheelRotDeg = state.steeringAngleNorm * 380f
+                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.48f, 2.09f, 0.64f)
+                Matrix.rotateM(childMatrixScratch, 0, 58f, 1f, 0f, 0f)
+                Matrix.rotateM(childMatrixScratch, 0, extWheelRotDeg, 0f, 0f, 1f)
+                System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+                drawMesh(steeringWheelMesh)
+
+                if (!isWalkMode) {
+                    System.arraycopy(cabParentMatrix, 0, modelMatrix, 0, 16)
+                    drawMesh(driverBodyMesh)
+                    drawMesh(driverHeadMesh)
+                    drawCabDriverHands(cabParentMatrix, state, extWheelRotDeg)
+                }
+                drawCabPedals(cabParentMatrix, state)
+
+                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.04f, 1.56f, 0.45f)
+                Matrix.rotateM(childMatrixScratch, 0, state.shifterPitchDeg, 1f, 0f, 0f)
+                Matrix.rotateM(childMatrixScratch, 0, state.shifterRollDeg, 0f, 0f, 1f)
+                System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+                drawMesh(gearShifterMesh)
+
+                updateModernDashTextureIfNeeded(state)
+                if (dashTexId != 0) {
+                    drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.48f, 0.20f, dashTexId)
+                }
+                drawAnalogDashNeedles(cabParentMatrix, state)
+
+                GLES20.glUniform1f(uIsCabInteriorHandle, 0.0f)
+                GLES20.glUniform1f(uCabDomeLightHandle, 0.0f)
             }
-            drawCabPedals(cabParentMatrix, state)
-
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0.04f, 1.56f, 0.45f)
-            Matrix.rotateM(childMatrixScratch, 0, state.shifterPitchDeg, 1f, 0f, 0f)
-            Matrix.rotateM(childMatrixScratch, 0, state.shifterRollDeg, 0f, 0f, 1f)
-            System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-            drawMesh(gearShifterMesh)
-
-            updateModernDashTextureIfNeeded(state)
-            if (dashTexId != 0) {
-                drawCabDashScreen(cabParentMatrix, 0.48f, 2.20f, 0.862f, 0.48f, 0.20f, dashTexId)
-            }
-            drawAnalogDashNeedles(cabParentMatrix, state)
-
-            GLES20.glUniform1f(uIsCabInteriorHandle, 0.0f)
-            GLES20.glUniform1f(uCabDomeLightHandle, 0.0f)
 
             // Driver Door (always rendered — closed at 0 deg seals cab, opens 78 deg during enter/exit revealing interior!)
             Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 1.12f, 1.42f, 1.08f)
@@ -1836,18 +1842,19 @@ class TruckGLRenderer(
 
         GLES20.glUniform1f(uEmissiveHandle, 1.0f)
         if (headLit) {
-            val s = if (state.headlightMode == HeadlightMode.HIGH) 1.35f else 1.0f
+            val sX = if (state.headlightMode == HeadlightMode.HIGH) 1.32f else 1.08f
+            val sY = if (state.headlightMode == HeadlightMode.HIGH) 1.02f else 0.88f
             for (side in headSides) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side * headX, headY, headZ)
-                Matrix.scaleM(childMatrixScratch, 0, s, s, 1f)
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side * headX, headY, headZ - 0.015f)
+                Matrix.scaleM(childMatrixScratch, 0, sX, sY, 0.85f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(whiteLightMesh)
             }
         }
         if (state.fogLightsOn) {
             for (side in headSides) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side * fogX, fogY, fogZ)
-                Matrix.scaleM(childMatrixScratch, 0, 0.85f, 0.85f, 1f)
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side * fogX, fogY, fogZ - 0.015f)
+                Matrix.scaleM(childMatrixScratch, 0, 0.86f, 0.72f, 0.80f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
             }
@@ -1863,32 +1870,32 @@ class TruckGLRenderer(
             val roofXs = if (isEuroCoe) roofXsEuro else roofXsUs
             for (lx in roofXs) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, roofY, roofZ)
-                Matrix.scaleM(childMatrixScratch, 0, 0.38f, 0.42f, 1f)
+                Matrix.scaleM(childMatrixScratch, 0, 0.42f, 0.36f, 0.65f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
             }
         }
         if (leftBlink) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, blinkX, headY, blinkZ)
-            Matrix.scaleM(childMatrixScratch, 0, 0.75f, 0.75f, 1f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, blinkX, headY, blinkZ - 0.01f)
+            Matrix.scaleM(childMatrixScratch, 0, 0.66f, 0.62f, 0.80f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
         }
         if (rightBlink) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -blinkX, headY, blinkZ)
-            Matrix.scaleM(childMatrixScratch, 0, 0.75f, 0.75f, 1f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -blinkX, headY, blinkZ - 0.01f)
+            Matrix.scaleM(childMatrixScratch, 0, 0.66f, 0.62f, 0.80f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
         }
         if (state.beaconLightsOn) {
             val isSingleBeacon = truckSpec.hoodStyle == HoodStyle.AERO_T680_46
             if (isSingleBeacon) {
-                // Kenworth T680-X #46 has ONE single center amber roof strobe dome at (0, 3.68, 0.14) — never flash two!
+                // Kenworth T680-X #46 has ONE single center amber roof strobe dome at (0, 3.68, 0.14) — round dome lens, never flash two!
                 val strobeTick = animFrames % 22L
                 val lit = strobeTick in 0L..2L || strobeTick in 5L..7L
                 if (lit) {
                     Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 0f, 3.68f, 0.14f)
-                    Matrix.scaleM(childMatrixScratch, 0, 0.86f, 0.92f, 0.86f)
+                    Matrix.scaleM(childMatrixScratch, 0, 1.05f, 1.05f, 1.65f)
                     System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                     drawMesh(blinkerLightMesh)
                 }
@@ -1898,7 +1905,7 @@ class TruckGLRenderer(
                 val by = if (isEuroCoe) 3.84f else 3.16f
                 val bz = if (isEuroCoe) 1.68f else 0.72f
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, bx, by, bz)
-                Matrix.scaleM(childMatrixScratch, 0, 0.95f, 1.25f, 2.2f)
+                Matrix.scaleM(childMatrixScratch, 0, 0.92f, 0.92f, 1.45f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
             }
@@ -2092,66 +2099,70 @@ class TruckGLRenderer(
     }
 
     private fun drawTrailerLights(parentMat: FloatArray, state: TruckSimulationState) {
-        val rearZ = -11.39f
-        val tailY = if (trailerType == TrailerType.LOWBOY) 1.08f else 1.32f
+        val rearZ = -11.345f
+        val tailY = if (trailerType == TrailerType.LOWBOY) 1.06f else 1.32f
         val isNight = state.timeOfDay > 0.68f || state.timeOfDay < 0.23f || state.rainIntensity > 0.35f
         val runningNight = isNight && state.headlightMode != HeadlightMode.OFF
         val braking = state.brakeInput > 0.08f
         val leftBlink = state.blinkerLit && (state.blinkerState == BlinkerState.LEFT || state.blinkerState == BlinkerState.HAZARDS)
         val rightBlink = state.blinkerLit && (state.blinkerState == BlinkerState.RIGHT || state.blinkerState == BlinkerState.HAZARDS)
 
-        // Running red taillights glow MEDIUM only at night; brake lights glow BRIGHT day or night!
+        // Round domed taillight lenses seated cleanly inside the round bezel housings (medium at night, bright braking!)
         if (runningNight || braking) {
             GLES20.glUniform1f(uEmissiveHandle, if (braking) 1.0f else 0.38f)
-            val scale = if (braking) 1.25f else 0.78f
+            val scale = if (braking) 0.92f else 0.78f
             for (lx in tailSides) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, lx, tailY, rearZ)
-                Matrix.scaleM(childMatrixScratch, 0, scale, scale, 1.2f)
+                Matrix.scaleM(childMatrixScratch, 0, scale, scale, 0.85f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(brakeLightMesh)
             }
             if (braking && trailerType != TrailerType.FLATBED && trailerType != TrailerType.FLATBED_MACHINERY &&
                 trailerType != TrailerType.LOWBOY && trailerType != TrailerType.CAR_HAULER
             ) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 0f, 3.74f, rearZ + 0.04f)
-                Matrix.scaleM(childMatrixScratch, 0, 2.0f, 0.72f, 1.2f)
-                System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-                drawMesh(brakeLightMesh)
+                for (ix in floatArrayOf(-0.18f, 0f, 0.18f)) {
+                    Matrix.translateM(childMatrixScratch, 0, parentMat, 0, ix, 3.76f, -11.31f)
+                    Matrix.scaleM(childMatrixScratch, 0, 0.44f, 0.44f, 0.70f)
+                    System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
+                    drawMesh(brakeLightMesh)
+                }
             }
         }
         GLES20.glUniform1f(uEmissiveHandle, 1.0f)
-        // Working amber turn signals / 4-way hazards on BOTH trailer rear & side markers!
+        // Working amber turn signals / 4-way hazards — round lenses recessed flush inside rear & side!
         if (leftBlink) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.04f, tailY + 0.20f, rearZ)
-            Matrix.scaleM(childMatrixScratch, 0, 1.05f, 1.05f, 1.3f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.06f, tailY + 0.18f, rearZ)
+            Matrix.scaleM(childMatrixScratch, 0, 0.68f, 0.68f, 0.85f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
             for (sz in trailerSideBlinkZs) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.28f, tailY + 0.04f, sz)
-                Matrix.scaleM(childMatrixScratch, 0, 0.45f, 0.55f, 1.8f)
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, 1.268f, tailY + 0.04f, sz)
+                Matrix.rotateM(childMatrixScratch, 0, 90f, 0f, 1f, 0f)
+                Matrix.scaleM(childMatrixScratch, 0, 0.50f, 0.44f, 0.75f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
             }
         }
         if (rightBlink) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -1.04f, tailY + 0.20f, rearZ)
-            Matrix.scaleM(childMatrixScratch, 0, 1.05f, 1.05f, 1.3f)
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -1.06f, tailY + 0.18f, rearZ)
+            Matrix.scaleM(childMatrixScratch, 0, 0.68f, 0.68f, 0.85f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(blinkerLightMesh)
             for (sz in trailerSideBlinkZs) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -1.28f, tailY + 0.04f, sz)
-                Matrix.scaleM(childMatrixScratch, 0, 0.45f, 0.55f, 1.8f)
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, -1.268f, tailY + 0.04f, sz)
+                Matrix.rotateM(childMatrixScratch, 0, 90f, 0f, 1f, 0f)
+                Matrix.scaleM(childMatrixScratch, 0, 0.50f, 0.44f, 0.75f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(blinkerLightMesh)
             }
         }
-        // Subtle amber side clearance markers when running lights are turned on
         if (runningNight) {
             GLES20.glUniform1f(uEmissiveHandle, 0.45f)
             for (sz in trailerSideMarkerZs) {
                 for (side in trailerSideMarkerXs) {
                     Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, tailY + 0.02f, sz)
-                    Matrix.scaleM(childMatrixScratch, 0, 0.22f, 0.36f, 0.8f)
+                    Matrix.rotateM(childMatrixScratch, 0, 90f, 0f, 1f, 0f)
+                    Matrix.scaleM(childMatrixScratch, 0, 0.34f, 0.34f, 0.70f)
                     System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                     drawMesh(blinkerLightMesh)
                 }
@@ -2896,35 +2907,36 @@ class TruckGLRenderer(
                     setModelTransform(modelMatrix, cx, cy, cz, car.headingRad, car.pitchRad, car.rollRad)
                     System.arraycopy(modelMatrix, 0, tempMat, 0, 16)
                     for (side in headSides) {
-                        Matrix.translateM(modelMatrix, 0, tempMat, 0, side * headX, headY, frontZ)
-                        Matrix.scaleM(modelMatrix, 0, 0.85f, 0.75f, 1f)
+                        Matrix.translateM(modelMatrix, 0, tempMat, 0, side * headX, headY, frontZ - 0.02f)
+                        Matrix.scaleM(modelMatrix, 0, 0.88f, 0.72f, 0.85f)
                         drawMesh(whiteLightMesh)
                     }
                 }
                 if (isNightOrDusk || car.isBraking) {
-                    // AI rear running lights glow MEDIUM only at night; bright red when braking
                     GLES20.glUniform1f(uEmissiveHandle, if (car.isBraking) 1.0f else 0.36f)
-                    val bScale = if (car.isBraking) 1.22f else 0.68f
+                    val bScale = if (car.isBraking) 0.92f else 0.72f
                     for (side in tailSides) {
-                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.72f, lightY, rearZ)
-                        Matrix.scaleM(modelMatrix, 0, bScale, bScale, 1f)
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.72f, lightY, rearZ + 0.01f)
+                        Matrix.scaleM(modelMatrix, 0, bScale, bScale * 0.82f, 0.85f)
                         drawMesh(brakeLightMesh)
                     }
                 }
                 GLES20.glUniform1f(uEmissiveHandle, 1.0f)
                 if (car.isReversing) {
                     for (side in tailSides) {
-                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.42f, lightY - 0.14f, rearZ)
-                        Matrix.scaleM(modelMatrix, 0, 0.95f, 0.90f, 1f)
+                        Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, side * 0.42f, lightY - 0.14f, rearZ + 0.01f)
+                        Matrix.scaleM(modelMatrix, 0, 0.68f, 0.65f, 0.80f)
                         drawMesh(whiteLightMesh)
                     }
                 }
                 if (car.blinkerLeft && state.blinkerLit) {
-                    Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, 0.92f, lightY + 0.16f, rearZ)
+                    Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, 0.92f, lightY + 0.16f, rearZ + 0.01f)
+                    Matrix.scaleM(modelMatrix, 0, 0.65f, 0.65f, 0.80f)
                     drawMesh(blinkerLightMesh)
                 }
                 if (car.blinkerRight && state.blinkerLit) {
-                    Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, -0.92f, lightY + 0.16f, rearZ)
+                    Matrix.translateM(modelMatrix, 0, carParentMatrix, 0, -0.92f, lightY + 0.16f, rearZ + 0.01f)
+                    Matrix.scaleM(modelMatrix, 0, 0.65f, 0.65f, 0.80f)
                     drawMesh(blinkerLightMesh)
                 }
             }
@@ -3375,20 +3387,24 @@ class TruckGLRenderer(
         val activeSteer = if (isT680_46) darkSteerWheelMesh else steerWheelMesh
         val activeDrive = if (isT680_46) darkDriveWheelMesh else driveWheelMesh
 
-        // Steerable front axle (aligned under European cabover vs American long-nose fenders)
+        // Steerable front axle with independent left/right suspension travel (+X is left, -X is right)
         val frontZ = if (isEuroCoe) 1.55f else 2.25f
         for (side in floatArrayOf(-1.10f, 1.10f)) {
-            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, frontZ)
+            val suspY = if (side > 0f) state.frontSuspLeftY else state.frontSuspRightY
+            Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f + suspY, frontZ)
             Matrix.rotateM(childMatrixScratch, 0, steerDeg, 0f, 1f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(activeSteer)
         }
-        // Tandem or tri-axle rear drive axles (#46 uses 3 rear axles)
+        // Tandem or tri-axle rear drive axles with per-axle staggered suspension compliance
         val rearAxles = if (isT680_46) floatArrayOf(-2.42f, -3.52f, -4.62f) else floatArrayOf(-2.90f, -4.20f)
-        for (az in rearAxles) {
+        for (i in rearAxles.indices) {
+            val az = rearAxles[i]
+            val axleBias = if (i == 0) 1.0f else 0.82f
             for (side in floatArrayOf(-1.08f, 1.08f)) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, az)
+                val suspY = (if (side > 0f) state.rearSuspLeftY else state.rearSuspRightY) * axleBias
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f + suspY, az)
                 Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(activeDrive)
@@ -3398,9 +3414,13 @@ class TruckGLRenderer(
 
     private fun drawTrailerWheels(parentMat: FloatArray, state: TruckSimulationState) {
         val spinDeg = Math.toDegrees(state.wheelRotationRad.toDouble()).toFloat()
-        for (az in floatArrayOf(-9.1f, -10.35f)) {
+        val trAxles = floatArrayOf(-9.1f, -10.35f)
+        for (i in trAxles.indices) {
+            val az = trAxles[i]
+            val axleBias = if (i == 0) 1.0f else 0.84f
             for (side in floatArrayOf(-1.08f, 1.08f)) {
-                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, az)
+                val suspY = (if (side > 0f) state.trailerSuspLeftY else state.trailerSuspRightY) * axleBias
+                Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f + suspY, az)
                 Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
                 drawMesh(driveWheelMesh)
@@ -3750,9 +3770,12 @@ class TruckGLRenderer(
                 float sat = maxC - minC;
                 float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
 
-                // Material detection for rich truck & environment realism
+                // Material detection: keep painted white trailers glossy white while metallic silver/cool stainless triggers TRUE mirror chrome!
                 float isAsphalt = (n.y > 0.80 && sat < 0.09 && luma < 0.40) ? 1.0 : 0.0;
-                float isChrome = (sat < 0.10 && luma > 0.70) ? 1.0 : 0.0;
+                float isChrome = (uIsCabInterior < 0.5 && (
+                    (sat < 0.08 && luma > 0.74 && luma < 0.945) ||
+                    (baseColor.b > baseColor.r + 0.02 && baseColor.r > 0.80 && sat < 0.11)
+                )) ? 1.0 : 0.0;
                 float isGlass = (baseColor.b > baseColor.r + 0.04 && luma < 0.24 && sat > 0.04) ? 1.0 : 0.0;
 
                 float puddleMask = 0.0;
@@ -3806,10 +3829,17 @@ class TruckGLRenderer(
                     envRefl += uSunTint * horizonBand * 0.24;
 
                     if (isChrome > 0.5) {
-                        // Mirror-polished Alcoa chrome & steel reflections (dual-lobe specular!)
-                        float chromeSpec = pow(ndoth, 96.0) * 1.10 + pow(ndoth, 20.0) * 0.30;
-                        lit = mix(lit, envRefl * (0.98 + 0.24 * baseColor), 0.50 + fresnel * 0.30);
-                        lit += uSunTint * chromeSpec * (0.55 + 0.45 * diff);
+                        // True multi-band mirror chrome: dark earth below horizon, crisp glowing horizon band, sky & drifting clouds above!
+                        float cloudStreak = smoothstep(0.18, 0.76, procNoise(reflDir.xz * 2.4 / max(0.22, abs(reflDir.y) + 0.22)) * 0.5 + 0.5);
+                        vec3 chromeEarth = mix(vec3(0.08, 0.09, 0.10), vec3(0.24, 0.20, 0.16), smoothstep(-0.65, -0.02, reflDir.y));
+                        vec3 chromeSky = mix(vec3(0.76, 0.86, 0.98), uSkyColor * 1.18 + vec3(0.08, 0.12, 0.20), clamp(reflDir.y * 1.35, 0.0, 1.0));
+                        chromeSky = mix(chromeSky, vec3(0.98, 0.98, 1.0), cloudStreak * 0.36 * (1.0 - uRain * 0.65));
+                        vec3 mirrorEnv = mix(chromeEarth, chromeSky, smoothstep(-0.025, 0.035, reflDir.y));
+                        float crispHorizon = exp(-abs(reflDir.y) * 14.0);
+                        mirrorEnv = mix(mirrorEnv, uFogColor * 1.25 + vec3(0.18, 0.16, 0.12), crispHorizon * 0.88);
+                        float chromeSpec = pow(ndoth, 180.0) * 1.45 + pow(ndoth, 28.0) * 0.36;
+                        lit = mix(lit * 0.42, mirrorEnv * (0.94 + 0.14 * baseColor), 0.78 + fresnel * 0.20);
+                        lit += uSunTint * chromeSpec * (0.60 + 0.40 * diff);
                     } else if (isGlass > 0.5) {
                         // Glossy tinted cab windows reflecting the sky
                         float glassSpec = pow(ndoth, 110.0) * 0.95;
