@@ -204,7 +204,9 @@ fun DriveScreen(
     onNextMusic: () -> Unit,
     onPauseChanged: (Boolean) -> Unit,
     onOpenQuickSettings: () -> Unit,
-    onExitToMenu: () -> Unit
+    onExitToMenu: () -> Unit,
+    soundMuted: Boolean = false,
+    onToggleSoundMuted: () -> Unit = {}
 ) {
     var showFullMap by remember { mutableStateOf(false) }
     var isEditingControls by remember { mutableStateOf(false) }
@@ -390,6 +392,8 @@ fun DriveScreen(
                     onExitTruck()
                 },
                 onPause = { onPauseChanged(true) },
+                soundMuted = soundMuted,
+                onToggleSoundMuted = onToggleSoundMuted,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()

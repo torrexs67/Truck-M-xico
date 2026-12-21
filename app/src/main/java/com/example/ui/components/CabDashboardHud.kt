@@ -21,6 +21,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AirlineSeatFlat
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Build
@@ -109,6 +111,8 @@ fun BigRigsTopHud(
     onNextMusic: () -> Unit,
     onRefuelAndRepair: () -> Unit,
     onPause: () -> Unit,
+    soundMuted: Boolean = false,
+    onToggleSoundMuted: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var cornerMenuExpanded by remember { mutableStateOf(false) }
@@ -301,6 +305,13 @@ fun BigRigsTopHud(
                 border = BorderStroke(1.dp, ChromeSilver.copy(alpha = 0.18f))
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onToggleSoundMuted, modifier = Modifier.testTag("btn_toggle_sound_muted")) {
+                        Icon(
+                            imageVector = if (soundMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (soundMuted) "Activar sonido del tráiler" else "Silenciar sonido del tráiler",
+                            tint = if (soundMuted) AirAlertRed else ChromeSilver
+                        )
+                    }
                     IconButton(onClick = onCycleCamera, modifier = Modifier.testTag("btn_cycle_camera")) {
                         Icon(Icons.Default.Videocam, contentDescription = "Cámara: ${cameraMode.label}", tint = DieselAmber)
                     }

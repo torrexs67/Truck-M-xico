@@ -242,7 +242,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onPauseChanged = { vm.setPaused(it) },
                                     onOpenQuickSettings = { vm.navigateTo(AppScreen.SETTINGS) },
-                                    onExitToMenu = { vm.navigateTo(AppScreen.MAIN_MENU) }
+                                    onExitToMenu = { vm.navigateTo(AppScreen.MAIN_MENU) },
+                                    soundMuted = audio.muted,
+                                    onToggleSoundMuted = { vm.toggleSoundMuted() }
                                 )
                             }
                         }

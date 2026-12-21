@@ -643,6 +643,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         musicRepo.setVolume(updated.musicVolume)
     }
 
+    fun toggleSoundMuted() {
+        val current = _audioSettings.value
+        updateAudioSettings(current.copy(muted = !current.muted))
+    }
+
     fun importMp3Files(uris: List<Uri>) {
         viewModelScope.launch {
             musicRepo.importAudioUris(uris)

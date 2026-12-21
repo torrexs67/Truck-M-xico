@@ -210,6 +210,7 @@ interface TruckAudioCallbacks {
     fun onAiHorn(vehicleType: TrafficVehicleType, distanceMeters: Float)
     fun onRefuelComplete()
     fun onEngineCrank()
+    fun onEngineCatch() {}
     fun onEngineStop()
     fun onDoorOpenClose(opening: Boolean)
     fun onFootstep()
@@ -220,6 +221,13 @@ interface TruckAudioCallbacks {
     fun onTollPaid(feeMxn: Int) {}
     fun onHoodToggle(opening: Boolean) {}
     fun onAutoShiftClutchSpace(isUpshift: Boolean) {}
+    fun onNearbyTrafficSemi(
+        gain: Float,
+        pitch: Float,
+        rpmNorm: Float,
+        reversing: Boolean,
+        brakeHiss: Float
+    ) {}
 }
 
 class TruckPhysicsEngine(
@@ -235,6 +243,8 @@ class TruckPhysicsEngine(
 
     private var prevBrakePressed = false
     private var prevTurboPsi = 0f
+    private var prevNearestSemiBraking = false
+    private var nearestSemiHissCooldown = 0f
     private var shiftCooldown = 0f
     private var blinkerTimer = 0f
     private var wiperPhase = 0f
@@ -780,7 +790,7 @@ class TruckPhysicsEngine(
                 state = state.copy(walkHintTimer = 2.2f, inspectionReport = "¡Sin diésel! Para en gasolinera")
                 return
             }
-            crankTimer = 1.05f
+            crankTimer = 1.55f
             state = state.copy(engineCranking = true, rightSwitchHandTimer = rightSwitchHandTimer)
             callbacks?.onEngineCrank()
         }
@@ -1036,6 +1046,7 @@ class TruckPhysicsEngine(
             } else {
                 engineRunningNow = true
                 engineCrankingNow = false
+                callbacks?.onEngineCatch()
             }
         }
 
@@ -1113,7 +1124,7 @@ class TruckPhysicsEngine(
             airPrimary = (airPrimary - 1.4f).coerceAtLeast(0f)
             airSecondary = (airSecondary - 1.1f).coerceAtLeast(0f)
             if (airPrimary > 12f) {
-                callbacks?.onAirBrakeExhaust(0.38f * brakeInput.coerceIn(0.45f, 1.0f))
+                callbacks?.onAirBrakeExhaust(0.56f * brakeInput.coerceIn(0.55f, 1.0f))
             }
         }
         if (brakingNow) {
@@ -1122,7 +1133,9 @@ class TruckPhysicsEngine(
             airSecondary = (airSecondary - bleed * 0.85f).coerceAtLeast(0f)
         }
         if (!brakingNow && prevBrakePressed) {
-            callbacks?.onAirBrakeExhaust(0.95f)
+            if (airPrimary > 10f) {
+                callbacks?.onAirBrakeExhaust(1.0f)
+            }
         }
         prevBrakePressed = brakingNow
 
@@ -2286,6 +2299,62 @@ class TruckPhysicsEngine(
                     callbacks?.onAiHorn(car.type, 4f)
                 }
             }
+        }
+
+        // Track closest AI highway or factory-yard semi-trailer for live spatialized passing diesel,
+        // Doppler pitch shift, distant backup beeper, and distant air-brake hiss (zero allocations!).
+        if (nearestSemiHissCooldown > 0f) nearestSemiHissCooldown -= dt
+        var bestSemiDistSq = 76f * 76f
+        var bestSemiCar: TrafficVehicle? = null
+        var bestSemiX = 0f
+        var bestSemiZ = 0f
+        for (i in traffic.indices) {
+            val tv = traffic[i]
+            if (tv.type != TrafficVehicleType.TRAILER_TRUCK) continue
+            val tx: Float
+            val tz: Float
+            if (tv.yardState != 0) {
+                tx = tv.yardX; tz = tv.yardZ
+            } else {
+                if (abs(tv.s - updatedSample.s) > 80f) continue
+                roadWorld.sampleInto(tv.s, carSampleScratch)
+                tx = carSampleScratch.x - cos(carSampleScratch.headingRad) * tv.laneOffset
+                tz = carSampleScratch.z + sin(carSampleScratch.headingRad) * tv.laneOffset
+            }
+            val dx = tx - nextX
+            val dz = tz - nextZ
+            val d2 = dx * dx + dz * dz
+            if (d2 < bestSemiDistSq) {
+                bestSemiDistSq = d2
+                bestSemiCar = tv
+                bestSemiX = tx
+                bestSemiZ = tz
+            }
+        }
+        val nearSemi = bestSemiCar
+        if (nearSemi != null) {
+            val dist = kotlin.math.sqrt(bestSemiDistSq.toDouble()).toFloat().coerceAtLeast(1f)
+            val atten = (1f - dist / 76f).coerceIn(0f, 1f)
+            val gain = atten * atten
+            val ux = (bestSemiX - nextX) / dist
+            val uz = (bestSemiZ - nextZ) / dist
+            val pVx = sin(nextHeading) * nextSpeedMs
+            val pVz = cos(nextHeading) * nextSpeedMs
+            val tVx = sin(nearSemi.headingRad) * nearSemi.speedMs
+            val tVz = cos(nearSemi.headingRad) * nearSemi.speedMs
+            // Positive closingSpeed = semi approaching player -> pitch up (Doppler)
+            val closingSpeed = (pVx - tVx) * ux + (pVz - tVz) * uz
+            val doppler = (1f + closingSpeed / 190f).coerceIn(0.84f, 1.16f)
+            val rpmNorm = (abs(nearSemi.speedMs) / 26f).coerceIn(0.16f, 1f)
+            val brakeHiss = if (nearSemi.isBraking && !prevNearestSemiBraking && nearestSemiHissCooldown <= 0f && dist < 48f) {
+                nearestSemiHissCooldown = 2.6f
+                (0.42f * atten).coerceIn(0.08f, 0.38f)
+            } else 0f
+            prevNearestSemiBraking = nearSemi.isBraking
+            callbacks?.onNearbyTrafficSemi(gain, doppler, rpmNorm, nearSemi.isReversing, brakeHiss)
+        } else {
+            prevNearestSemiBraking = false
+            callbacks?.onNearbyTrafficSemi(0f, 1f, 0.2f, false, 0f)
         }
 
         // Smooth road-following pitch (zero noisy frame-to-frame accel spikes!) with subtle damped roll

@@ -310,9 +310,10 @@ data class ControlSettings(
 )
 
 data class AudioSettings(
-    val engineVolume: Float = 0.85f,
-    val effectsVolume: Float = 0.90f,
-    val musicVolume: Float = 0.75f
+    val engineVolume: Float = 0.55f,
+    val effectsVolume: Float = 0.58f,
+    val musicVolume: Float = 0.65f,
+    val muted: Boolean = false
 )
 
 data class CareerStats(

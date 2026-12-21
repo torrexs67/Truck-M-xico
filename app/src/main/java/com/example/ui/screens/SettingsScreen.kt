@@ -345,6 +345,21 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (audio.muted) "Sonidos del Tráiler: APAGADOS" else "Sonidos del Tráiler: ENCENDIDOS",
+                                color = if (audio.muted) SteelMuted else ChromeSilver
+                            )
+                            Switch(
+                                checked = !audio.muted,
+                                onCheckedChange = { onUpdateAudio(audio.copy(muted = !it)) },
+                                modifier = Modifier.testTag("switch_truck_sound_enabled")
+                            )
+                        }
                         Text("Motor Diésel y Freno de Motor: ${(audio.engineVolume * 100).roundToInt()}%", color = ChromeSilver)
                         Slider(
                             value = audio.engineVolume,
