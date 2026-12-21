@@ -9,6 +9,7 @@ enum class TruckOrigin(val label: String) {
 
 enum class TruckModelId {
     KENVORT_W900L,
+    KENVORT_T680_46,
     PETERBILD_389,
     FREIGHLINER_CASCADIA,
     INTERNACIONAL_LONESTAR,
@@ -87,6 +88,7 @@ enum class HoodStyle {
     CLASSIC_SQUARE,
     LONG_NOSE_389,
     AERO_SLOPED,
+    AERO_T680_46,
     RETRO_LONESTAR,
     CHISELED_MACKO,
     AERO_VOLVOX_US,
@@ -379,6 +381,21 @@ object TruckCatalog {
             soundProfile = EngineSoundProfile(1.04f, 0.56f, 0.09f, 0.20f, 0.08f, 0.78f, 0.58f, false, 0.76f, 2) // Detroit DD15 smooth turbine hum
         ),
         AmericanTruckSpec(
+            id = TruckModelId.KENVORT_T680_46,
+            name = "Kenvort T680-X #46",
+            nickname = "Frontera #46",
+            description = "Tractocamión aerodinámico de triple eje trasero en gris carbón #46, faldones con luces ámbar, rines negros mate, emblema MX/US/CA y deflector de techo alto.",
+            horsePower = 565,
+            torqueLbFt = 2050,
+            gearCount = 18,
+            sleeperLengthInches = 76,
+            chassisMassKg = 9100f,
+            fuelCapacityLiters = 1135f,
+            maxSpeedKmh = 124f,
+            hoodStyle = HoodStyle.AERO_T680_46,
+            soundProfile = EngineSoundProfile(0.92f, 0.76f, 0.16f, 0.30f, 0.11f, 1.22f, 0.52f, false, 0.94f, 0) // Cummins X15 deep clean pull
+        ),
+        AmericanTruckSpec(
             id = TruckModelId.INTERNACIONAL_LONESTAR,
             name = "Internacional Lonestar",
             nickname = "Águila del Norte",
@@ -568,6 +585,14 @@ object TruckCatalog {
             accentColor = Color(0xFFDC2626),
             rgbPrimary = floatArrayOf(0.90f, 0.91f, 0.94f),
             rgbAccent = floatArrayOf(0.86f, 0.15f, 0.15f)
+        ),
+        TruckPaintLivery(
+            id = "gunmetal_46",
+            name = "Gris Carbón #46",
+            primaryColor = Color(0xFF42464A),
+            accentColor = Color(0xFF141619),
+            rgbPrimary = floatArrayOf(0.26f, 0.275f, 0.295f),
+            rgbAccent = floatArrayOf(0.08f, 0.09f, 0.11f)
         )
     )
 

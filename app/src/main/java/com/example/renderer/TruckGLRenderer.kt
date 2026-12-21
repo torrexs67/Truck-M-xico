@@ -207,6 +207,8 @@ class TruckGLRenderer(
     private lateinit var exteriorMirrorsMesh: MeshData
     private lateinit var steerWheelMesh: MeshData
     private lateinit var driveWheelMesh: MeshData
+    private lateinit var darkSteerWheelMesh: MeshData
+    private lateinit var darkDriveWheelMesh: MeshData
     private lateinit var cabInteriorMesh: MeshData
     private lateinit var cabDoorMesh: MeshData
     private lateinit var steeringWheelMesh: MeshData
@@ -234,7 +236,8 @@ class TruckGLRenderer(
     private var trafficMeshes: Map<TrafficVehicleType, List<MeshData>> = emptyMap()
     private var trafficTrailerMeshes: List<MeshData> = emptyList()
     private val signTextureCache = RoadSignTextureCache(maxEntries = 18)
-    private val smokeSystem = ExhaustSmokeSystem(maxPuffs = 56)
+    private val smokeSystem = ExhaustSmokeSystem(maxPuffs = 64, maxTrafficPuffs = 56)
+    private var lastSmokeDt = 0.016f
     private var smokeProgram = 0
     private var uSmokeMvpHandle = 0
     private var uSmokeColorHandle = 0
@@ -385,6 +388,8 @@ class TruckGLRenderer(
         exteriorMirrorsMesh = LowPolyMeshBuilder.buildExteriorMirrorsMesh(truckSpec)
         steerWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.30f, 0.52f)
         driveWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.42f, 0.52f)
+        darkSteerWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.30f, 0.52f, darkAlloy = true)
+        darkDriveWheelMesh = LowPolyMeshBuilder.buildTruckWheelMesh(0.42f, 0.52f, darkAlloy = true)
         cabInteriorMesh = LowPolyMeshBuilder.buildCabInteriorAndSleeper(truckSpec, livery, includeExteriorHood = false)
         cabDoorMesh = LowPolyMeshBuilder.buildCabDoorMesh(livery)
         steeringWheelMesh = LowPolyMeshBuilder.buildSteeringWheelMesh(truckSpec)
@@ -626,6 +631,7 @@ class TruckGLRenderer(
         val nowNs = System.nanoTime()
         val smokeDt = ((nowNs - lastSmokeNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastSmokeNs = nowNs
+        lastSmokeDt = smokeDt
         if (!isPaused) {
             animFrames++
             smokeSystem.update(
@@ -634,7 +640,10 @@ class TruckGLRenderer(
                 truckY = state.worldY,
                 truckZ = state.worldZ,
                 truckHeadingRad = state.truckHeadingRad,
+                truckPitchRad = state.pitchRad,
+                truckRollRad = state.rollRad,
                 truckSpeedMs = state.speedMs,
+                hoodStyle = truckSpec.hoodStyle,
                 engineRunning = state.engineRunning,
                 smokeIntensity = state.exhaustSmokeIntensity,
                 smokeBlackness = state.exhaustSmokeBlackness,
@@ -1022,9 +1031,9 @@ class TruckGLRenderer(
         val trPitch: Float
         val trRoll: Float
         if (state.trailerAttached) {
-            trX = state.worldX - sin(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
-            trY = state.worldY + 2.5f * sin(state.pitchRad)
-            trZ = state.worldZ - cos(state.truckHeadingRad) * 2.5f * cos(state.pitchRad)
+            trX = state.worldX - sin(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad)
+            trY = state.worldY + HighPolyGeom.HITCH_OFFSET_M * sin(state.pitchRad)
+            trZ = state.worldZ - cos(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad)
             trHeading = state.trailerHeadingRad
             trPitch = state.trailerPitchRad
             trRoll = state.trailerRollRad
@@ -1149,9 +1158,9 @@ class TruckGLRenderer(
         }
 
         // Draw own trailer flank on inner mirror edge (attached or parked)
-        val mTrX = if (state.trailerAttached) state.worldX - sinH * 2.5f * cos(state.pitchRad) else state.trailerWorldX
-        val mTrY = if (state.trailerAttached) state.worldY + 2.5f * sin(state.pitchRad) else state.trailerWorldY
-        val mTrZ = if (state.trailerAttached) state.worldZ - cosH * 2.5f * cos(state.pitchRad) else state.trailerWorldZ
+        val mTrX = if (state.trailerAttached) state.worldX - sinH * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldX
+        val mTrY = if (state.trailerAttached) state.worldY + HighPolyGeom.HITCH_OFFSET_M * sin(state.pitchRad) else state.trailerWorldY
+        val mTrZ = if (state.trailerAttached) state.worldZ - cosH * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldZ
         setModelTransform(modelMatrix, mTrX, mTrY, mTrZ, state.trailerHeadingRad, state.trailerPitchRad, if (state.trailerAttached) state.trailerRollRad else 0f)
         drawMesh(trailerMesh)
         System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
@@ -1779,7 +1788,9 @@ class TruckGLRenderer(
 
     private fun drawTractorLights(parentMat: FloatArray, state: TruckSimulationState) {
         GLES20.glDisable(GLES20.GL_CULL_FACE)
-        val isAeroUs = truckSpec.hoodStyle == HoodStyle.AERO_SLOPED || truckSpec.hoodStyle == HoodStyle.AERO_VOLVOX_US
+        val isAeroUs = truckSpec.hoodStyle == HoodStyle.AERO_SLOPED ||
+            truckSpec.hoodStyle == HoodStyle.AERO_VOLVOX_US ||
+            truckSpec.hoodStyle == HoodStyle.AERO_T680_46
         val isDafo = truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO
         val cabFrontZ = if (isDafo) 2.26f else 2.10f
         val headX = if (isEuroCoe) 1.00f else 0.99f
@@ -1799,7 +1810,7 @@ class TruckGLRenderer(
             HoodStyle.CLASSIC_SQUARE -> Triple(0.92f, 0.50f, 3.32f)
             HoodStyle.LONG_NOSE_389 -> Triple(1.04f, 0.48f, 3.47f)
             HoodStyle.RETRO_LONESTAR -> Triple(1.04f, 0.48f, 3.31f)
-            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> Triple(0.96f, 0.48f, 3.36f)
+            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US, HoodStyle.AERO_T680_46 -> Triple(0.96f, 0.48f, 3.36f)
             HoodStyle.CHISELED_MACKO -> Triple(0.94f, 0.46f, 3.36f)
             HoodStyle.MUSCLE_WESTERNO -> Triple(0.98f, 0.42f, 3.39f)
             HoodStyle.EURO_COE_DAFO -> Triple(0.98f, 0.50f, 2.55f)
@@ -1890,7 +1901,9 @@ class TruckGLRenderer(
         if (!headLit && !state.fogLightsOn && !runningOn && !braking && !leftBlink && !rightBlink && !state.beaconLightsOn) return
 
         val sinH = sin(state.truckHeadingRad); val cosH = cos(state.truckHeadingRad)
-        val isAeroUs = truckSpec.hoodStyle == HoodStyle.AERO_SLOPED || truckSpec.hoodStyle == HoodStyle.AERO_VOLVOX_US
+        val isAeroUs = truckSpec.hoodStyle == HoodStyle.AERO_SLOPED ||
+            truckSpec.hoodStyle == HoodStyle.AERO_VOLVOX_US ||
+            truckSpec.hoodStyle == HoodStyle.AERO_T680_46
         val isDafo = truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO
         val cabFrontZ = if (isDafo) 2.26f else 2.10f
         val headX = if (isEuroCoe) 1.00f else 0.99f
@@ -1904,7 +1917,7 @@ class TruckGLRenderer(
             HoodStyle.CLASSIC_SQUARE -> Triple(0.92f, 0.50f, 3.36f)
             HoodStyle.LONG_NOSE_389 -> Triple(1.04f, 0.48f, 3.51f)
             HoodStyle.RETRO_LONESTAR -> Triple(1.04f, 0.48f, 3.35f)
-            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US -> Triple(0.96f, 0.48f, 3.40f)
+            HoodStyle.AERO_SLOPED, HoodStyle.AERO_VOLVOX_US, HoodStyle.AERO_T680_46 -> Triple(0.96f, 0.48f, 3.40f)
             HoodStyle.CHISELED_MACKO -> Triple(0.94f, 0.46f, 3.40f)
             HoodStyle.MUSCLE_WESTERNO -> Triple(0.98f, 0.42f, 3.43f)
             HoodStyle.EURO_COE_DAFO -> Triple(0.98f, 0.50f, 2.59f)
@@ -2242,9 +2255,9 @@ class TruckGLRenderer(
         )
 
         // Player trailer sun-projected soft shadow (attached or parked)
-        val shTrX = if (state.trailerAttached) state.worldX - sin(state.truckHeadingRad) * 2.5f * cos(state.pitchRad) else state.trailerWorldX
-        val shTrY = if (state.trailerAttached) state.worldY + 2.5f * sin(state.pitchRad) else state.trailerWorldY
-        val shTrZ = if (state.trailerAttached) state.worldZ - cos(state.truckHeadingRad) * 2.5f * cos(state.pitchRad) else state.trailerWorldZ
+        val shTrX = if (state.trailerAttached) state.worldX - sin(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldX
+        val shTrY = if (state.trailerAttached) state.worldY + HighPolyGeom.HITCH_OFFSET_M * sin(state.pitchRad) else state.trailerWorldY
+        val shTrZ = if (state.trailerAttached) state.worldZ - cos(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldZ
         drawSingleContactShadow(
             shTrX + offX, shTrY + 0.055f, shTrZ + offZ,
             state.trailerHeadingRad, state.trailerPitchRad,
@@ -2701,7 +2714,6 @@ class TruckGLRenderer(
     private fun drawExhaustSmoke() {
         val buf = smokeQuadBuf ?: return
         if (smokeProgram == 0) return
-        val puffs = smokeSystem.puffs
 
         GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aPosHandle)
@@ -2720,6 +2732,18 @@ class TruckGLRenderer(
         GLES20.glEnableVertexAttribArray(aSmokeUvHandle)
         GLES20.glVertexAttribPointer(aSmokeUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
 
+        renderSmokePool(smokeSystem.puffs)
+        renderSmokePool(smokeSystem.trafficPuffs)
+
+        GLES20.glDisableVertexAttribArray(aSmokePosHandle)
+        GLES20.glDisableVertexAttribArray(aSmokeUvHandle)
+        GLES20.glDepthMask(true)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
+        GLES20.glUseProgram(program)
+    }
+
+    private fun renderSmokePool(puffs: Array<ExhaustSmokeSystem.Puff>) {
         for (i in puffs.indices) {
             val p = puffs[i]
             if (!p.alive) continue
@@ -2741,13 +2765,6 @@ class TruckGLRenderer(
             GLES20.glUniform4f(uSmokeColorHandle, r, g, b, fade)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
         }
-
-        GLES20.glDisableVertexAttribArray(aSmokePosHandle)
-        GLES20.glDisableVertexAttribArray(aSmokeUvHandle)
-        GLES20.glDepthMask(true)
-        GLES20.glDisable(GLES20.GL_BLEND)
-        GLES20.glEnable(GLES20.GL_CULL_FACE)
-        GLES20.glUseProgram(program)
     }
 
     private fun drawTrafficVehicles(state: TruckSimulationState, drawDist: Float, truckS: Float) {
@@ -2786,10 +2803,26 @@ class TruckGLRenderer(
 
                 // Separate physically articulated, swaying & bouncing semi-trailer behind every AI TRAILER_TRUCK
                 if (car.type == TrafficVehicleType.TRAILER_TRUCK) {
+                    if (exhaustSmokeEnabled && !isPaused) {
+                        val dxCam = cx - state.worldX
+                        val dzCam = cz - state.worldZ
+                        if (dxCam * dxCam + dzCam * dzCam < 95f * 95f) {
+                            smokeSystem.emitTrafficSemi(
+                                slotKey = i,
+                                dt = lastSmokeDt,
+                                truckX = cx,
+                                truckY = cy,
+                                truckZ = cz,
+                                headingRad = car.headingRad,
+                                speedMs = car.speedMs,
+                                isClimbingOrFast = car.speedMs > 16f || abs(car.pitchRad) > 0.025f
+                            )
+                        }
+                    }
                     val trMesh = trafficTrailerMeshes.getOrNull(car.colorIndex)
                     if (trMesh != null) {
-                        val hitchX = cx - sin(car.headingRad) * 1.45f
-                        val hitchZ = cz - cos(car.headingRad) * 1.45f
+                        val hitchX = cx - sin(car.headingRad) * 0.35f
+                        val hitchZ = cz - cos(car.headingRad) * 0.35f
                         val hitchY = baseY + 0.04f + car.suspensionY * 0.35f + car.trailerBounceY
                         setModelTransform(
                             modelMatrix,
@@ -3124,9 +3157,9 @@ class TruckGLRenderer(
         val trBoxY: Float
         val trBoxZ: Float
         if (state.trailerAttached) {
-            trBoxX = state.worldX - sinH * 2.5f * cos(state.pitchRad)
-            trBoxY = state.worldY + 2.5f * sin(state.pitchRad)
-            trBoxZ = state.worldZ - cosH * 2.5f * cos(state.pitchRad)
+            trBoxX = state.worldX - sinH * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad)
+            trBoxY = state.worldY + HighPolyGeom.HITCH_OFFSET_M * sin(state.pitchRad)
+            trBoxZ = state.worldZ - cosH * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad)
         } else {
             trBoxX = state.trailerWorldX
             trBoxY = state.trailerWorldY
@@ -3297,6 +3330,9 @@ class TruckGLRenderer(
     private fun drawTractorWheels(parentMat: FloatArray, state: TruckSimulationState) {
         val spinDeg = Math.toDegrees(state.wheelRotationRad.toDouble()).toFloat()
         val steerDeg = -state.steeringAngleNorm * 29.8f
+        val isT680_46 = truckSpec.hoodStyle == HoodStyle.AERO_T680_46
+        val activeSteer = if (isT680_46) darkSteerWheelMesh else steerWheelMesh
+        val activeDrive = if (isT680_46) darkDriveWheelMesh else driveWheelMesh
 
         // Steerable front axle (aligned under European cabover vs American long-nose fenders)
         val frontZ = if (isEuroCoe) 1.55f else 2.25f
@@ -3305,15 +3341,16 @@ class TruckGLRenderer(
             Matrix.rotateM(childMatrixScratch, 0, steerDeg, 0f, 1f, 0f)
             Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-            drawMesh(steerWheelMesh)
+            drawMesh(activeSteer)
         }
-        // Tandem rear drive axles
-        for (az in floatArrayOf(-1.85f, -3.15f)) {
+        // Tandem or tri-axle rear drive axles (#46 uses 3 rear axles)
+        val rearAxles = if (isT680_46) floatArrayOf(-2.42f, -3.52f, -4.62f) else floatArrayOf(-2.90f, -4.20f)
+        for (az in rearAxles) {
             for (side in floatArrayOf(-1.08f, 1.08f)) {
                 Matrix.translateM(childMatrixScratch, 0, parentMat, 0, side, 0.52f, az)
                 Matrix.rotateM(childMatrixScratch, 0, spinDeg, 1f, 0f, 0f)
                 System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
-                drawMesh(driveWheelMesh)
+                drawMesh(activeDrive)
             }
         }
     }

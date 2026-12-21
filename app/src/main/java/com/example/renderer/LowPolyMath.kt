@@ -418,7 +418,8 @@ class LowPolyBuilder {
      */
     fun addWheelX(
         cx: Float, cy: Float, cz: Float,
-        width: Float, radius: Float, sides: Int = 20
+        width: Float, radius: Float, sides: Int = 20,
+        darkAlloy: Boolean = false
     ) {
         val smoothSides = sides.coerceAtLeast(18)
         val hx = width * 0.5f
@@ -427,6 +428,20 @@ class LowPolyBuilder {
         val rimR = radius * 0.61f
         val hubR = radius * 0.24f
         val step = (2.0 * Math.PI / smoothSides).toFloat()
+
+        // Rim finish palette: bright Alcoa aluminum vs satin matte-black multi-spoke alloy
+        val rRimR = if (darkAlloy) 0.13f else 0.92f
+        val rRimG = if (darkAlloy) 0.14f else 0.95f
+        val rRimB = if (darkAlloy) 0.16f else 0.99f
+        val rLipR = if (darkAlloy) 0.26f else 0.88f
+        val rLipG = if (darkAlloy) 0.28f else 0.91f
+        val rLipB = if (darkAlloy) 0.31f else 0.96f
+        val rHubR = if (darkAlloy) 0.08f else 0.94f
+        val rHubG = if (darkAlloy) 0.09f else 0.96f
+        val rHubB = if (darkAlloy) 0.11f else 1.0f
+        val rHubBR = if (darkAlloy) 0.12f else 0.78f
+        val rHubBG = if (darkAlloy) 0.13f else 0.82f
+        val rHubBB = if (darkAlloy) 0.15f else 0.88f
 
         for (i in 0 until smoothSides) {
             val a0 = i * step
@@ -463,7 +478,7 @@ class LowPolyBuilder {
                 cx - hxIn, y1, z1, -0.15f, s1 * 0.98f, c1 * 0.98f, 0.10f, 0.11f, 0.13f,
                 cx - hx, yb1, zb1, -0.72f, s1 * 0.69f, c1 * 0.69f, 0.12f, 0.13f, 0.15f
             )
-            // Sidewalls + gleaming deep-dish polished aluminum rim + domed chrome hub
+            // Sidewalls + gleaming deep-dish aluminum or matte-black alloy rim + hub
             addSmoothQuad(
                 cx + hx, ry0, rz0, 1f, 0f, 0f, 0.14f, 0.15f, 0.17f,
                 cx + hx, ry1, rz1, 1f, 0f, 0f, 0.14f, 0.15f, 0.17f,
@@ -471,15 +486,15 @@ class LowPolyBuilder {
                 cx + hx, yb0, zb0, 0.92f, s0 * 0.38f, c0 * 0.38f, 0.12f, 0.13f, 0.15f
             )
             addSmoothQuad(
-                cx + hx - 0.032f, hy0, hz0, 0.95f, s0 * 0.28f, c0 * 0.28f, 0.92f, 0.95f, 0.99f,
-                cx + hx - 0.032f, hy1, hz1, 0.95f, s1 * 0.28f, c1 * 0.28f, 0.92f, 0.95f, 0.99f,
-                cx + hx + 0.010f, ry1, rz1, 0.88f, -s1 * 0.46f, -c1 * 0.46f, 0.88f, 0.91f, 0.96f,
-                cx + hx + 0.010f, ry0, rz0, 0.88f, -s0 * 0.46f, -c0 * 0.46f, 0.88f, 0.91f, 0.96f
+                cx + hx - 0.032f, hy0, hz0, 0.95f, s0 * 0.28f, c0 * 0.28f, rRimR, rRimG, rRimB,
+                cx + hx - 0.032f, hy1, hz1, 0.95f, s1 * 0.28f, c1 * 0.28f, rRimR, rRimG, rRimB,
+                cx + hx + 0.010f, ry1, rz1, 0.88f, -s1 * 0.46f, -c1 * 0.46f, rLipR, rLipG, rLipB,
+                cx + hx + 0.010f, ry0, rz0, 0.88f, -s0 * 0.46f, -c0 * 0.46f, rLipR, rLipG, rLipB
             )
             addSmoothTriangle(
-                cx + hx + 0.026f, cy, cz, 1f, 0f, 0f, 0.94f, 0.96f, 1.0f,
-                cx + hx - 0.032f, hy1, hz1, 0.82f, s1 * 0.56f, c1 * 0.56f, 0.78f, 0.82f, 0.88f,
-                cx + hx - 0.032f, hy0, hz0, 0.82f, s0 * 0.56f, c0 * 0.56f, 0.78f, 0.82f, 0.88f
+                cx + hx + 0.026f, cy, cz, 1f, 0f, 0f, rHubR, rHubG, rHubB,
+                cx + hx - 0.032f, hy1, hz1, 0.82f, s1 * 0.56f, c1 * 0.56f, rHubBR, rHubBG, rHubBB,
+                cx + hx - 0.032f, hy0, hz0, 0.82f, s0 * 0.56f, c0 * 0.56f, rHubBR, rHubBG, rHubBB
             )
 
             addSmoothQuad(
@@ -489,15 +504,15 @@ class LowPolyBuilder {
                 cx - hx, ry0, rz0, -1f, 0f, 0f, 0.14f, 0.15f, 0.17f
             )
             addSmoothQuad(
-                cx - hx - 0.010f, ry0, rz0, -0.88f, -s0 * 0.46f, -c0 * 0.46f, 0.88f, 0.91f, 0.96f,
-                cx - hx - 0.010f, ry1, rz1, -0.88f, -s1 * 0.46f, -c1 * 0.46f, 0.88f, 0.91f, 0.96f,
-                cx - hx + 0.032f, hy1, hz1, -0.95f, s1 * 0.28f, c1 * 0.28f, 0.92f, 0.95f, 0.99f,
-                cx - hx + 0.032f, hy0, hz0, -0.95f, s0 * 0.28f, c0 * 0.28f, 0.92f, 0.95f, 0.99f
+                cx - hx - 0.010f, ry0, rz0, -0.88f, -s0 * 0.46f, -c0 * 0.46f, rLipR, rLipG, rLipB,
+                cx - hx - 0.010f, ry1, rz1, -0.88f, -s1 * 0.46f, -c1 * 0.46f, rLipR, rLipG, rLipB,
+                cx - hx + 0.032f, hy1, hz1, -0.95f, s1 * 0.28f, c1 * 0.28f, rRimR, rRimG, rRimB,
+                cx - hx + 0.032f, hy0, hz0, -0.95f, s0 * 0.28f, c0 * 0.28f, rRimR, rRimG, rRimB
             )
             addSmoothTriangle(
-                cx - hx - 0.026f, cy, cz, -1f, 0f, 0f, 0.94f, 0.96f, 1.0f,
-                cx - hx + 0.032f, hy0, hz0, -0.82f, s0 * 0.56f, c0 * 0.56f, 0.78f, 0.82f, 0.88f,
-                cx - hx + 0.032f, hy1, hz1, -0.82f, s1 * 0.56f, c1 * 0.56f, 0.78f, 0.82f, 0.88f
+                cx - hx - 0.026f, cy, cz, -1f, 0f, 0f, rHubR, rHubG, rHubB,
+                cx - hx + 0.032f, hy0, hz0, -0.82f, s0 * 0.56f, c0 * 0.56f, rHubBR, rHubBG, rHubBB,
+                cx - hx + 0.032f, hy1, hz1, -0.82f, s1 * 0.56f, c1 * 0.56f, rHubBR, rHubBG, rHubBB
             )
         }
     }

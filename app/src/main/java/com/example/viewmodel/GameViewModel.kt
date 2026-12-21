@@ -590,6 +590,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun selectTruck(id: TruckModelId) {
         _selectedTruckId.value = id
         settingsRepo.saveSelectedTruckId(id)
+        if (id == TruckModelId.KENVORT_T680_46) {
+            _selectedLiveryId.value = "gunmetal_46"
+            settingsRepo.saveSelectedLiveryId("gunmetal_46")
+        }
     }
 
     fun selectLivery(id: String) {

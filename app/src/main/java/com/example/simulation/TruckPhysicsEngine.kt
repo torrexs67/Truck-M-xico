@@ -10,6 +10,7 @@ import com.example.data.TrailerType
 import com.example.data.TransmissionMode
 import com.example.data.WeatherMode
 import com.example.data.WiperMode
+import com.example.renderer.HighPolyGeom
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -371,8 +372,8 @@ class TruckPhysicsEngine(
         val dropZ = dWhZ + dLz * 1.55f + dFz * 5.5f
         val dropHeading = normalizeAngle(dH + (PI.toFloat() * 0.5f))
 
-        val initHitchX = tractorX - sin(dockOutwardHeading) * 2.5f
-        val initHitchZ = tractorZ - cos(dockOutwardHeading) * 2.5f
+        val initHitchX = tractorX - sin(dockOutwardHeading) * HighPolyGeom.HITCH_OFFSET_M
+        val initHitchZ = tractorZ - cos(dockOutwardHeading) * HighPolyGeom.HITCH_OFFSET_M
         val initDist = kotlin.math.hypot((initHitchX - parkedTrailerX).toDouble(), (initHitchZ - parkedTrailerZ).toDouble()).toFloat()
 
         state = state.copy(
@@ -447,9 +448,9 @@ class TruckPhysicsEngine(
         landingGearTarget = landingGearCur
         couplingPhase = if (resumedInTransit) TrailerCouplingPhase.COUPLED_IN_TRANSIT else TrailerCouplingPhase.DETACHED_AT_ORIGIN
         if (resumedInTransit) {
-            parkedTrailerX = worldX - sin(saved.truckHeadingRad) * 2.5f
+            parkedTrailerX = worldX - sin(saved.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M
             parkedTrailerY = groundY
-            parkedTrailerZ = worldZ - cos(saved.truckHeadingRad) * 2.5f
+            parkedTrailerZ = worldZ - cos(saved.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M
             parkedTrailerHeading = saved.trailerHeadingRad
         }
         state = state.copy(
@@ -646,8 +647,8 @@ class TruckPhysicsEngine(
         hosesConnected = true
         trailerAttached = true
         couplingPhase = TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN
-        val hitchX = state.worldX - sin(state.truckHeadingRad) * 2.5f
-        val hitchZ = state.worldZ - cos(state.truckHeadingRad) * 2.5f
+        val hitchX = state.worldX - sin(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M
+        val hitchZ = state.worldZ - cos(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M
         parkedTrailerX = hitchX
         parkedTrailerY = state.worldY
         parkedTrailerZ = hitchZ
@@ -714,9 +715,9 @@ class TruckPhysicsEngine(
         hosesConnected = false
         trailerAttached = false
         couplingPhase = TrailerCouplingPhase.DELIVERED
-        parkedTrailerX = state.worldX - sin(state.truckHeadingRad) * 2.5f
+        parkedTrailerX = state.worldX - sin(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M
         parkedTrailerY = state.worldY
-        parkedTrailerZ = state.worldZ - cos(state.truckHeadingRad) * 2.5f
+        parkedTrailerZ = state.worldZ - cos(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M
         parkedTrailerHeading = state.trailerHeadingRad
         parkedTrailerPitch = state.trailerPitchRad
         callbacks?.onAirBrakeExhaust(0.95f)
@@ -1318,8 +1319,8 @@ class TruckPhysicsEngine(
         } else parkedTrailerHeading
 
         // Exact road-hugging trailer pitch from kingpin height to rear tandem wheel road contact!
-        val hitchX = nextX - sin(nextHeading) * 2.5f
-        val hitchZ = nextZ - cos(nextHeading) * 2.5f
+        val hitchX = nextX - sin(nextHeading) * HighPolyGeom.HITCH_OFFSET_M
+        val hitchZ = nextZ - cos(nextHeading) * HighPolyGeom.HITCH_OFFSET_M
         val rearTandemX = hitchX - sin(trailerHeading) * 9.7f
         val rearTandemZ = hitchZ - cos(trailerHeading) * 9.7f
         val (rearSample, rearLat) = roadWorld.findNearestOnSpline(rearTandemX, rearTandemZ, (updatedSample.s - 12f).coerceAtLeast(0f))
@@ -2247,8 +2248,8 @@ class TruckPhysicsEngine(
                 rigZ = nextZ + cos(nextHeading) * 1.2f,
                 rigHeading = nextHeading, rigHalfLen = 3.85f, rigHalfWid = 1.32f
             )
-            val hitchBackX = nextX - sin(nextHeading) * 2.5f
-            val hitchBackZ = nextZ - cos(nextHeading) * 2.5f
+            val hitchBackX = nextX - sin(nextHeading) * HighPolyGeom.HITCH_OFFSET_M
+            val hitchBackZ = nextZ - cos(nextHeading) * HighPolyGeom.HITCH_OFFSET_M
             val hitTrailer = if (hitTractor == null && trailerAttached) {
                 resolveBoxOverlap(
                     carX = cx, carZ = cz, carHalfLen = carHalfLen, carHalfWid = carHalfWid,
@@ -2371,7 +2372,7 @@ class TruckPhysicsEngine(
         val baseRollRad = (s.rollRad - potholeRollOffset) + (targetRoll - (s.rollRad - potholeRollOffset)) * min(1f, dt * 6.5f)
         val rollRad = (baseRollRad + potholeRollOffset).coerceIn(-0.16f, 0.16f)
 
-        val hitchWorldY = groundY + 2.5f * sin(pitchRad)
+        val hitchWorldY = groundY + HighPolyGeom.HITCH_OFFSET_M * sin(pitchRad)
         val targetTrailerPitch = -atan2(hitchWorldY - rearGroundY, 9.7f)
         val trailerPitchRad = if (trailerAttached) {
             s.trailerPitchRad + (targetTrailerPitch - s.trailerPitchRad) * min(1f, dt * 16f)
@@ -2487,8 +2488,8 @@ class TruckPhysicsEngine(
         val dropZ = dWhZ + dLz * 1.55f + dFz * 5.5f
         val dropHeading = normalizeAngle(dH + (PI.toFloat() * 0.5f))
 
-        val tractorFifthWheelX = nextX - sin(nextHeading) * 2.5f
-        val tractorFifthWheelZ = nextZ - cos(nextHeading) * 2.5f
+        val tractorFifthWheelX = nextX - sin(nextHeading) * HighPolyGeom.HITCH_OFFSET_M
+        val tractorFifthWheelZ = nextZ - cos(nextHeading) * HighPolyGeom.HITCH_OFFSET_M
         val curTrailerX = if (trailerAttached) tractorFifthWheelX else parkedTrailerX
         val curTrailerY = if (trailerAttached) groundY else parkedTrailerY
         val curTrailerZ = if (trailerAttached) tractorFifthWheelZ else parkedTrailerZ

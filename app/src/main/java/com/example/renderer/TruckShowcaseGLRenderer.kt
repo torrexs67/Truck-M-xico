@@ -146,11 +146,11 @@ class TruckShowcaseGLRenderer(
 
         val yawRad = Math.toRadians(orbitYawDeg.toDouble()).toFloat()
         val pitchRad = Math.toRadians(orbitPitchDeg.coerceIn(4f, 52f).toDouble()).toFloat()
-        val dist = (17.5f * camZoom).coerceIn(5.8f, 34f)
+        val dist = (18.4f * camZoom).coerceIn(5.8f, 36f)
 
         val targetX = 0f
         val targetY = 1.9f
-        val targetZ = -1.8f
+        val targetZ = -2.3f
         val eyeX = targetX + sin(yawRad) * cos(pitchRad) * dist
         val eyeY = (targetY + sin(pitchRad) * dist).coerceAtLeast(0.8f)
         val eyeZ = targetZ + cos(yawRad) * cos(pitchRad) * dist
@@ -215,11 +215,11 @@ class TruckShowcaseGLRenderer(
         exteriorMirrorsMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, 0f, 0f, 3.3f - 2.5f)
+        Matrix.translateM(modelMatrix, 0, 0f, 0f, 3.3f - HighPolyGeom.HITCH_OFFSET_M)
         trailerMesh?.let { drawMesh(it) }
 
         Matrix.setIdentityM(modelMatrix, 0)
-        Matrix.translateM(modelMatrix, 0, 0f, 0.44f, 3.3f - 2.5f)
+        Matrix.translateM(modelMatrix, 0, 0f, 0.44f, 3.3f - HighPolyGeom.HITCH_OFFSET_M)
         landingGearMesh?.let { drawMesh(it) }
         GLES20.glEnable(GLES20.GL_CULL_FACE)
 
