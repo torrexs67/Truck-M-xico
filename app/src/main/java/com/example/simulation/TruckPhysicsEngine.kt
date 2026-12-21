@@ -193,7 +193,10 @@ data class TruckSimulationState(
     val alignHeadingDiffDeg: Float = 0f,
     val nearCouplingZone: Boolean = false,
     val cruiseControlEnabled: Boolean = false,
-    val cruiseTargetSpeedKmh: Float = 0f
+    val cruiseTargetSpeedKmh: Float = 0f,
+    val engineVibY: Float = 0f,
+    val engineVibRollRad: Float = 0f,
+    val engineVibPitchRad: Float = 0f
 ) {
     val progressFraction: Float
         get() = (distanceMeters / totalRouteMeters.coerceAtLeast(1f)).coerceIn(0f, 1f)
@@ -257,6 +260,12 @@ class TruckPhysicsEngine(
     private var enterStartLeft = 2.68f
     private var enterStartFwd = -0.18f
     private var crankTimer = 0f
+    private var engineVibClock = 0f
+    private var catchVibTimer = 0f
+    private var stopVibTimer = 0f
+    private var curVibY = 0f
+    private var curVibRoll = 0f
+    private var curVibPitch = 0f
     private var footstepAccum = 0f
     private var refuelHoldActive = false
     private var refuelLitersSession = 0f
@@ -783,7 +792,10 @@ class TruckPhysicsEngine(
         if (state.sleepPhase != SleepPhase.NONE) return
         rightSwitchHandTimer = 0.70f
         if (state.engineRunning || crankTimer > 0f) {
+            val wasRunning = state.engineRunning
             crankTimer = 0f
+            catchVibTimer = 0f
+            if (wasRunning) stopVibTimer = 0.72f
             state = state.copy(engineRunning = false, engineCranking = false, turboBoostPsi = 0f, rightSwitchHandTimer = rightSwitchHandTimer)
             callbacks?.onEngineStop()
         } else {
@@ -792,9 +804,72 @@ class TruckPhysicsEngine(
                 return
             }
             crankTimer = 1.55f
+            stopVibTimer = 0f
             state = state.copy(engineCranking = true, rightSwitchHandTimer = rightSwitchHandTimer)
             callbacks?.onEngineCrank()
         }
+    }
+
+    /** Computes realistic diesel block & cab mount vibration for cranking, catch jolt, shutdown shudder & idle tremor. */
+    private fun stepEngineVibration(
+        dt: Float,
+        engineRunningNow: Boolean,
+        engineCrankingNow: Boolean,
+        rpm: Float,
+        throttle: Float
+    ) {
+        engineVibClock += dt
+        if (catchVibTimer > 0f) catchVibTimer = (catchVibTimer - dt).coerceAtLeast(0f)
+        if (stopVibTimer > 0f) stopVibTimer = (stopVibTimer - dt).coerceAtLeast(0f)
+
+        var vy = 0f
+        var vRoll = 0f
+        var vPitch = 0f
+        val t = engineVibClock
+
+        if (engineCrankingNow) {
+            // Heavy accelerating 24V starter crank chug-chug-chug!
+            val p = (1f - crankTimer / 1.55f).coerceIn(0f, 1f)
+            val freq = 3.2f + p * 3.0f
+            val ph = t * freq * 2f * PI.toFloat()
+            val pulse = (sin(ph) * 0.65f + sin(ph * 2f + 0.5f) * 0.35f)
+            vy = pulse * 0.020f
+            vRoll = sin(ph * 0.96f + 0.8f) * 0.0155f
+            vPitch = cos(ph * 1.15f) * 0.0085f
+        } else if (stopVibTimer > 0f) {
+            // Deep decaying diesel compression shutdown shudder settling to dead still
+            val env = (stopVibTimer / 0.72f).coerceIn(0f, 1f)
+            val env2 = env * env
+            val freq = 4.5f + env * 5.2f
+            val ph = t * freq * 2f * PI.toFloat()
+            vy = sin(ph) * 0.022f * env2
+            vRoll = sin(ph * 0.88f + 0.6f) * 0.0185f * env2
+            vPitch = cos(ph * 1.1f) * 0.0095f * env2
+        } else if (engineRunningNow) {
+            // Subtle continuous diesel idle tremor (slightly stronger at low idle RPM, smoother at cruise)
+            val rpmNorm = ((rpm - 580f) / 1400f).coerceIn(0f, 1f)
+            val idleAmt = (1f - rpmNorm * 0.62f) + throttle * 0.25f
+            val fireHz = ((rpm / 60f) * 0.5f).coerceIn(7f, 18f) // Alias-safe cab-mount sub-harmonic
+            val ph = t * fireHz * 2f * PI.toFloat()
+            vy = (sin(ph) * 0.68f + sin(ph * 1.57f + 0.9f) * 0.32f) * 0.0044f * idleAmt
+            vRoll = (sin(ph * 0.73f + 0.4f) * 0.7f + cos(ph * 1.13f) * 0.3f) * 0.0029f * idleAmt
+            vPitch = sin(ph * 0.91f + 1.2f) * 0.0014f * idleAmt
+        }
+
+        if (catchVibTimer > 0f) {
+            // Strong ignition catch torque kick when the diesel fires up!
+            val env = (catchVibTimer / 0.85f).coerceIn(0f, 1f)
+            val kick = sin((1f - env) * PI.toFloat() * 3.5f) * env * env
+            val rollKick = sin((1f - env) * PI.toFloat() * 2.4f) * env
+            vy += kick * 0.032f
+            vRoll += rollKick * 0.024f
+            vPitch += kick * 0.011f
+        }
+
+        val blend = min(1f, dt * 32f)
+        curVibY += (vy - curVibY) * blend
+        curVibRoll += (vRoll - curVibRoll) * blend
+        curVibPitch += (vPitch - curVibPitch) * blend
     }
 
     fun setBlinker(target: BlinkerState) {
@@ -1047,6 +1122,7 @@ class TruckPhysicsEngine(
             } else {
                 engineRunningNow = true
                 engineCrankingNow = false
+                catchVibTimer = 0.85f
                 callbacks?.onEngineCatch()
             }
         }
@@ -2457,6 +2533,7 @@ class TruckPhysicsEngine(
         val nextFuel = (s.fuelPercent - fuelUsed).coerceAtLeast(0f)
         if (nextFuel <= 0.05f && engineRunningNow) {
             engineRunningNow = false
+            stopVibTimer = 0.72f
             callbacks?.onEngineStop()
         }
         // Manual refueling ONLY: players exit the cab, grab the hose at the pump, and hold to fill their tank!
@@ -2662,6 +2739,8 @@ class TruckPhysicsEngine(
         }
         tollBarrierLiftFrac += (targetBarrierLift - tollBarrierLiftFrac) * min(1f, dt * 4.5f)
 
+        stepEngineVibration(dt, engineRunningNow, engineCrankingNow, rpm, effThrottle)
+
         state = s.copy(
             distanceMeters = updatedSample.s,
             speedMs = nextSpeedMs,
@@ -2670,6 +2749,9 @@ class TruckPhysicsEngine(
             turboBoostPsi = turbo,
             engineRunning = engineRunningNow,
             engineCranking = engineCrankingNow,
+            engineVibY = curVibY,
+            engineVibRollRad = curVibRoll,
+            engineVibPitchRad = curVibPitch,
             gear = gear,
             shifterPitchDeg = shifterPitch,
             shifterRollDeg = shifterRoll,
@@ -3058,6 +3140,8 @@ class TruckPhysicsEngine(
                 (abs(offLeft) in 1.2f..3.9f && offFwd in -12.8f..-1.5f) // axles / tires / trailer
             )
 
+        stepEngineVibration(dt, engineRunningNow, engineCrankingNow, rpm, 0f)
+
         state = s.copy(
             walkPhase = nextPhase,
             walkProgress = (walkPhaseTimer / phaseDur).coerceIn(0f, 1f),
@@ -3068,6 +3152,9 @@ class TruckPhysicsEngine(
             inspectionReport = report,
             engineRunning = engineRunningNow,
             engineCranking = engineCrankingNow,
+            engineVibY = curVibY,
+            engineVibRollRad = curVibRoll,
+            engineVibPitchRad = curVibPitch,
             rpm = rpm,
             speedMs = 0f,
             speedKmh = 0f,

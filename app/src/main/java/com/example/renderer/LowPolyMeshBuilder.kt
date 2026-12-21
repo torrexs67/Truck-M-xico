@@ -457,11 +457,12 @@ object LowPolyMeshBuilder {
                 )
             }
         }
-        // Pogo stick & color-coded coiled gladhand lines inside the wide catwalk gap
-        b.addCylinderY(0f, 1.04f, -2.82f, 0.025f, 0.025f, 0.90f, 10, cR, cG, cB)
-        b.addCylinderY(-0.24f, 1.26f, -2.82f, 0.028f, 0.028f, 0.82f, 10, 0.94f, 0.16f, 0.14f)
-        b.addCylinderY(0.24f, 1.26f, -2.82f, 0.028f, 0.028f, 0.82f, 10, 0.14f, 0.46f, 0.96f)
-        b.addCylinderY(0f, 1.26f, -2.82f, 0.026f, 0.026f, 0.82f, 10, 0.16f, 0.84f, 0.34f)
+        // Pogo stick T-bar hose hanger with 3 compact gladhand clamp sockets (dynamic coiled hoses attach here)
+        b.addCylinderY(0f, 1.04f, -2.82f, 0.028f, 0.026f, 0.90f, 12, cR, cG, cB)
+        b.addBox(0f, 1.92f, -2.82f, 0.62f, 0.045f, 0.055f, cR * 0.72f, cG * 0.72f, cB * 0.72f)
+        b.addCylinderZ(-0.24f, 1.92f, -2.87f, -2.77f, 0.036f, 12, 0.82f, 0.20f, 0.18f)
+        b.addCylinderZ(0.24f, 1.92f, -2.87f, -2.77f, 0.036f, 12, 0.18f, 0.48f, 0.88f)
+        b.addCylinderZ(0f, 1.92f, -2.87f, -2.77f, 0.034f, 12, 0.18f, 0.76f, 0.34f)
         if (!isEuroCoe) {
             // Solid dark engine-bay/radiator bulkhead backing so zero gaps appear from side/wheel angles
             b.addBox(0f, 1.68f, -0.18f, 2.30f, 1.48f, 0.42f, chR, chG, chB)
@@ -1272,11 +1273,11 @@ object LowPolyMeshBuilder {
             b.addBox(-hx - 0.010f, cy, cz, 0.018f, 0.058f, 0.058f, 0.10f, 0.12f, 0.15f)
             val lugY = sin(ang + 0.314f) * (radius * 0.27f)
             val lugZ = cos(ang + 0.314f) * (radius * 0.27f)
-            b.addCylinderZ(hx + 0.016f, lugY, lugZ - 0.015f, lugZ + 0.015f, 0.017f, 10, 0.96f, 0.98f, 1.0f)
-            b.addCylinderZ(-hx - 0.016f, lugY, lugZ - 0.015f, lugZ + 0.015f, 0.017f, 10, 0.96f, 0.98f, 1.0f)
+            b.addCylinderX(hx - 0.010f, hx + 0.022f, lugY, lugZ, 0.017f, 10, 0.96f, 0.98f, 1.0f)
+            b.addCylinderX(-hx - 0.022f, -hx + 0.010f, lugY, lugZ, 0.017f, 10, 0.96f, 0.98f, 1.0f)
         }
-        b.addCylinderZ(hx + 0.018f, 0f, -0.075f, 0.075f, 0.072f, 16, 0.80f, 0.84f, 0.88f)
-        b.addCylinderZ(-hx - 0.018f, 0f, -0.075f, 0.075f, 0.072f, 16, 0.80f, 0.84f, 0.88f)
+        b.addCylinderX(hx - 0.022f, hx + 0.032f, 0f, 0f, 0.082f, 18, 0.84f, 0.87f, 0.92f)
+        b.addCylinderX(-hx - 0.032f, -hx + 0.022f, 0f, 0f, 0.082f, 18, 0.84f, 0.87f, 0.92f)
         return b.build()
     }
 

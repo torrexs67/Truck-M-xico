@@ -339,6 +339,46 @@ class LowPolyBuilder {
     }
 
     /**
+     * Smooth horizontal cylinder aligned along X axis (axle axis) with true radial normals.
+     */
+    fun addCylinderX(
+        xStart: Float, xEnd: Float, cy: Float, cz: Float,
+        radius: Float, sides: Int,
+        r: Float, g: Float, b: Float
+    ) {
+        val smoothSides = sides.coerceAtLeast(10)
+        val step = (2.0 * Math.PI / smoothSides).toFloat()
+        val xMin = kotlin.math.min(xStart, xEnd)
+        val xMax = kotlin.math.max(xStart, xEnd)
+
+        for (i in 0 until smoothSides) {
+            val a0 = i * step
+            val a1 = (i + 1) * step
+            val ny0 = sin(a0); val nz0 = cos(a0)
+            val ny1 = sin(a1); val nz1 = cos(a1)
+            val y0 = cy + ny0 * radius; val z0 = cz + nz0 * radius
+            val y1 = cy + ny1 * radius; val z1 = cz + nz1 * radius
+
+            addSmoothQuad(
+                xMax, y0, z0, 0f, ny0, nz0, r, g, b,
+                xMin, y0, z0, 0f, ny0, nz0, r, g, b,
+                xMin, y1, z1, 0f, ny1, nz1, r, g, b,
+                xMax, y1, z1, 0f, ny1, nz1, r, g, b
+            )
+            addSmoothTriangle(
+                xMax, cy, cz, 1f, 0f, 0f, r * 1.04f, g * 1.04f, b * 1.04f,
+                xMax, y0, z0, 1f, 0f, 0f, r * 0.96f, g * 0.96f, b * 0.96f,
+                xMax, y1, z1, 1f, 0f, 0f, r * 0.96f, g * 0.96f, b * 0.96f
+            )
+            addSmoothTriangle(
+                xMin, cy, cz, -1f, 0f, 0f, r * 1.04f, g * 1.04f, b * 1.04f,
+                xMin, y1, z1, -1f, 0f, 0f, r * 0.96f, g * 0.96f, b * 0.96f,
+                xMin, y0, z0, -1f, 0f, 0f, r * 0.96f, g * 0.96f, b * 0.96f
+            )
+        }
+    }
+
+    /**
      * Smooth multi-ring Sierra mountain peak / sandstone canyon butte with blended normals & strata.
      */
     fun addMountainPeak(

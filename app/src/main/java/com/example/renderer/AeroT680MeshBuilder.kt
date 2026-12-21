@@ -83,11 +83,12 @@ object AeroT680MeshBuilder {
                 )
             }
         }
-        // Pogo stick & color-coded coiled gladhand lines positioned cleanly in the open catwalk gap
-        b.addCylinderY(0f, 1.04f, -2.85f, 0.025f, 0.025f, 0.92f, 14, dkR, dkG, dkB)
-        b.addCylinderY(-0.24f, 1.26f, -2.85f, 0.028f, 0.028f, 0.82f, 12, 0.94f, 0.16f, 0.14f)
-        b.addCylinderY(0.24f, 1.26f, -2.85f, 0.028f, 0.028f, 0.82f, 12, 0.14f, 0.46f, 0.96f)
-        b.addCylinderY(0f, 1.26f, -2.85f, 0.026f, 0.026f, 0.82f, 12, 0.16f, 0.84f, 0.34f)
+        // Pogo stick T-bar hose hanger with 3 compact brass/steel gladhand clamp sockets (dynamic coiled hoses attach here)
+        b.addCylinderY(0f, 1.04f, -2.85f, 0.028f, 0.026f, 0.90f, 14, dkR, dkG, dkB)
+        b.addBox(0f, 1.92f, -2.85f, 0.62f, 0.045f, 0.055f, 0.28f, 0.30f, 0.34f)
+        b.addCylinderZ(-0.24f, 1.92f, -2.90f, -2.80f, 0.036f, 14, 0.82f, 0.20f, 0.18f)
+        b.addCylinderZ(0.24f, 1.92f, -2.90f, -2.80f, 0.036f, 14, 0.18f, 0.48f, 0.88f)
+        b.addCylinderZ(0f, 1.92f, -2.90f, -2.80f, 0.034f, 14, 0.18f, 0.76f, 0.34f)
         // Radiator/engine-bay bulkhead shadow backing
         b.addBox(0f, 1.68f, -0.18f, 2.26f, 1.44f, 0.40f, chR, chG, chB)
         b.addBox(0f, 1.38f, 1.24f, 2.12f, 0.86f, 0.50f, wellR, wellG, wellB)
@@ -183,24 +184,28 @@ object AeroT680MeshBuilder {
     private fun addHighPolyDarkWheel(b: LowPolyBuilder, cx: Float, cy: Float, cz: Float, width: Float, radius: Float) {
         b.addWheelX(cx, cy, cz, width, radius, sides = 40, darkAlloy = true)
         val hx = width * 0.5f
-        // Inner machined brake rotor disc visible through alloy spokes
-        val rotorR = radius * 0.52f
-        b.addCylinderZ(cx + hx - 0.04f, cy, cz - 0.01f, cz + 0.01f, rotorR * 0.4f, 16, 0.44f, 0.46f, 0.50f)
+        // Inner machined brake rotor disc recessed along the X axle, visible cleanly through alloy spokes
+        val rotorR = radius * 0.48f
+        b.addCylinderX(cx + hx - 0.068f, cx + hx - 0.040f, cy, cz, rotorR, 24, 0.44f, 0.46f, 0.50f)
+        b.addCylinderX(cx - hx + 0.040f, cx - hx + 0.068f, cy, cz, rotorR, 24, 0.44f, 0.46f, 0.50f)
         val spokeCount = 10
         for (i in 0 until spokeCount) {
             val ang = (i * (2.0 * PI / spokeCount)).toFloat()
             val vy = cy + sin(ang) * (radius * 0.43f)
             val vz = cz + cos(ang) * (radius * 0.43f)
-            b.addBox(cx + hx + 0.010f, vy, vz, 0.015f, 0.052f, 0.052f, 0.035f, 0.04f, 0.05f)
-            b.addBox(cx - hx - 0.010f, vy, vz, 0.015f, 0.052f, 0.052f, 0.035f, 0.04f, 0.05f)
-            val lugY = cy + sin(ang + 0.314f) * (radius * 0.28f)
-            val lugZ = cz + cos(ang + 0.314f) * (radius * 0.28f)
-            b.addCylinderZ(cx + hx + 0.016f, lugY, lugZ - 0.015f, lugZ + 0.015f, 0.016f, 12, 0.72f, 0.75f, 0.80f)
-            b.addCylinderZ(cx - hx - 0.016f, lugY, lugZ - 0.015f, lugZ + 0.015f, 0.016f, 12, 0.72f, 0.75f, 0.80f)
+            b.addBox(cx + hx + 0.008f, vy, vz, 0.016f, 0.056f, 0.056f, 0.04f, 0.045f, 0.055f)
+            b.addBox(cx - hx - 0.008f, vy, vz, 0.016f, 0.056f, 0.056f, 0.04f, 0.045f, 0.055f)
+            // Properly X-axis-aligned chrome lug nuts around the wheel hub
+            val lugY = cy + sin(ang + 0.314f) * (radius * 0.27f)
+            val lugZ = cz + cos(ang + 0.314f) * (radius * 0.27f)
+            b.addCylinderX(cx + hx - 0.010f, cx + hx + 0.022f, lugY, lugZ, 0.016f, 10, 0.78f, 0.81f, 0.86f)
+            b.addCylinderX(cx - hx - 0.022f, cx - hx + 0.010f, lugY, lugZ, 0.016f, 10, 0.78f, 0.81f, 0.86f)
         }
-        // Machined dark center hub ring
-        b.addCylinderZ(cx + hx + 0.018f, cy, cz - 0.08f, cz + 0.08f, 0.068f, 18, 0.16f, 0.18f, 0.22f)
-        b.addCylinderZ(cx - hx - 0.018f, cy, cz - 0.08f, cz + 0.08f, 0.068f, 18, 0.16f, 0.18f, 0.22f)
+        // Machined dark center hub cap & axle flange aligned along X
+        b.addCylinderX(cx + hx - 0.026f, cx + hx + 0.028f, cy, cz, radius * 0.17f, 20, 0.18f, 0.20f, 0.24f)
+        b.addCylinderX(cx - hx - 0.028f, cx - hx + 0.026f, cy, cz, radius * 0.17f, 20, 0.18f, 0.20f, 0.24f)
+        b.addCylinderX(cx + hx + 0.020f, cx + hx + 0.042f, cy, cz, radius * 0.095f, 16, 0.62f, 0.65f, 0.70f)
+        b.addCylinderX(cx - hx - 0.042f, cx - hx - 0.020f, cy, cz, radius * 0.095f, 16, 0.62f, 0.65f, 0.70f)
     }
 
     /** Ultra-smooth 14×16 curved under-chassis DPF exhaust pipe exiting EXACTLY at ExhaustSmokeSystem.PIPES_T680_46 (±1.02, 0.44, -1.24). */
@@ -264,7 +269,7 @@ object AeroT680MeshBuilder {
         }
         HighPolyGeom.emitLoftedGrid(b, grid, closedU = false, r = pR * 0.96f, g = pG * 0.96f, bl = pB * 0.96f, flip = true)
         val lipGrid = Array(5) { v ->
-            val y = 0.21f + v * 0.022f
+            val y = 0.22f + v * 0.020f
             Array(uSteps + 1) { u ->
                 val tu = -1f + 2f * (u.toFloat() / uSteps)
                 val wrap = (tu * tu) * 0.36f + (abs(tu).pow(4f)) * 0.14f
@@ -272,16 +277,18 @@ object AeroT680MeshBuilder {
             }
         }
         HighPolyGeom.emitLoftedGrid(b, lipGrid, closedU = false, r = dkR, g = dkG, bl = dkB, flip = true)
-        b.addBox(0f, 0.48f, 3.25f, 1.22f, 0.20f, 0.06f, wellR, wellG, wellB)
-        b.addBox(0f, 0.54f, 3.27f, 1.16f, 0.032f, 0.04f, dkR, dkG, dkB)
-        b.addBox(0f, 0.44f, 3.27f, 1.16f, 0.032f, 0.04f, dkR, dkG, dkB)
+        // Lower bumper backing shell & recessed cooling intake slats (flush with curved bumper front)
+        b.addBox(0f, 0.56f, 3.06f, 2.28f, 0.52f, 0.34f, wellR, wellG, wellB)
+        b.addBox(0f, 0.48f, 3.28f, 1.18f, 0.20f, 0.05f, wellR, wellG, wellB)
+        b.addBox(0f, 0.54f, 3.30f, 1.12f, 0.028f, 0.036f, 0.24f, 0.26f, 0.30f)
+        b.addBox(0f, 0.44f, 3.30f, 1.12f, 0.028f, 0.036f, 0.24f, 0.26f, 0.30f)
         for (side in floatArrayOf(-1f, 1f)) {
             b.addCylinderZ(side * 0.94f, 0.48f, 2.98f, 3.16f, 0.088f, 20, wellR, wellG, wellB)
             b.addCylinderZ(side * 0.94f, 0.48f, 3.13f, 3.17f, 0.062f, 20, 0.98f, 0.98f, 0.92f)
         }
     }
 
-    /** True 28-segment circular curved front wheel-arch fender hugging the 0.52m steer tire tightly. */
+    /** Open 28-segment circular front wheel-arch fender hugging the 0.52m steer tire cleanly with ZERO clipping. */
     private fun addSmoothFrontFenderArch(
         b: LowPolyBuilder,
         side: Float,
@@ -290,31 +297,42 @@ object AeroT680MeshBuilder {
         wellR: Float, wellG: Float, wellB: Float
     ) {
         val segs = 28
-        val innerX = side * 0.72f
-        val midInX = side * 1.02f
-        val midX = side * 1.21f
-        val outerX = side * 1.28f
-        val rInner = 0.57f
-        val rOuter = 0.65f
+        val innerX = side * 0.78f
+        val midInX = side * 1.00f
+        val midX = side * 1.20f
+        val outerX = side * 1.275f
+        val rLiner = 0.595f
+        val rOuter = 0.655f
         val cy = 0.52f
         val grid = Array(6) { row ->
             Array(segs + 1) { i ->
-                val a = -0.10f + (i.toFloat() / segs) * (PI.toFloat() + 0.20f)
+                val a = -0.06f + (i.toFloat() / segs) * (PI.toFloat() + 0.12f)
                 val dz = cos(a)
-                val dy = sin(a).coerceAtLeast(-0.08f)
+                val dy = sin(a).coerceAtLeast(-0.04f)
                 when (row) {
                     0 -> HighPolyGeom.V3(innerX, cy + dy * rOuter, cz + dz * rOuter)
                     1 -> HighPolyGeom.V3(midInX, cy + dy * (rOuter + 0.022f), cz + dz * (rOuter + 0.022f))
                     2 -> HighPolyGeom.V3(midX, cy + dy * (rOuter + 0.028f), cz + dz * (rOuter + 0.028f))
-                    3 -> HighPolyGeom.V3(outerX, cy + dy * (rOuter - 0.032f), cz + dz * (rOuter - 0.032f))
-                    4 -> HighPolyGeom.V3(outerX - side * 0.01f, cy + dy * (rOuter - 0.06f), cz + dz * (rOuter - 0.06f))
-                    else -> HighPolyGeom.V3(outerX - side * 0.03f, cy + dy * rInner, cz + dz * rInner)
+                    3 -> HighPolyGeom.V3(outerX, cy + dy * (rOuter - 0.018f), cz + dz * (rOuter - 0.018f))
+                    4 -> HighPolyGeom.V3(outerX - side * 0.012f, cy + dy * (rOuter - 0.048f), cz + dz * (rOuter - 0.048f))
+                    else -> HighPolyGeom.V3(outerX - side * 0.032f, cy + dy * rLiner, cz + dz * rLiner)
                 }
             }
         }
         HighPolyGeom.emitLoftedGrid(b, grid, closedU = false, r = pR * 0.97f, g = pG * 0.97f, bl = pB * 0.97f, flip = side < 0f)
-        b.addCylinderZ(side * 0.96f, 0.86f, cz - 0.50f, cz + 0.50f, 0.34f, 20, wellR, wellG, wellB)
-        b.addBox(side * 0.96f, 0.72f, cz, 0.48f, 0.44f, 1.04f, wellR, wellG, wellB)
+        // Curved inner dark wheel-well liner strictly ABOVE the tire (radius 0.595m vs 0.52m tire -> 7.5 cm clean air gap!)
+        val linerGrid = Array(2) { row ->
+            val lx = if (row == 0) side * 0.78f else outerX - side * 0.032f
+            Array(segs + 1) { i ->
+                val a = -0.04f + (i.toFloat() / segs) * (PI.toFloat() + 0.08f)
+                HighPolyGeom.V3(lx, cy + sin(a).coerceAtLeast(-0.02f) * rLiner, cz + cos(a) * rLiner)
+            }
+        }
+        HighPolyGeom.emitLoftedGrid(b, linerGrid, closedU = false, r = wellR, g = wellG, bl = wellB, flip = side > 0f)
+        // Inner engine-bay splash wall strictly INSIDE the tire inner face (±0.95m -> clear by 17 cm!)
+        b.addBox(side * 0.74f, 0.80f, cz, 0.06f, 0.62f, 1.16f, wellR, wellG, wellB)
+        // Smooth front shoulder fill connecting fender front cleanly down into wrap-around bumper
+        b.addTaperedBox(side * 1.03f, 0.82f, 2.74f, 0.44f, 0.34f, 0.40f, 0.30f, 0.28f, r = pR * 0.96f, g = pG * 0.96f, b = pB * 0.96f)
     }
 
     /** Sleek swept-back cat-eye projector headlight pods hugging the curved front fender shoulders. */
@@ -349,13 +367,13 @@ object AeroT680MeshBuilder {
         val zStations = 20
         val uSteps = 24
         val zFront = 3.04f
-        val zBack = 1.10f
+        val zBack = 1.12f
 
         val grid = Array(zStations + 1) { s ->
             val t = s.toFloat() / zStations
             val z = zFront + (zBack - zFront) * t
             val halfW = 0.78f + 0.16f * (t.pow(0.75f))
-            val baseY = 1.04f + 0.06f * t
+            val baseY = 1.02f + 0.08f * t
             val topY = 1.88f + 0.30f * sin(t * (PI.toFloat() * 0.5f)) + 0.04f * t
             val h = topY - baseY
             Array(uSteps + 1) { u ->
@@ -364,11 +382,15 @@ object AeroT680MeshBuilder {
                 val x = (if (ca >= 0f) -1f else 1f) * abs(ca).pow(0.56f) * halfW
                 val y = baseY + (sa.pow(0.60f)) * h
                 val bulge = if (sa > 0.78f) ((sa - 0.78f) / 0.22f) * 0.034f * (0.3f + 0.7f * t) else 0f
-                val nz = if (s == 0) z + 0.04f * sa else z
+                val nz = if (s == 0) z + 0.03f * sa else z
                 HighPolyGeom.V3(x, y + bulge + oy, nz + oz)
             }
         }
         HighPolyGeom.emitLoftedGrid(b, grid, closedU = false, r = pR * 1.02f, g = pG * 1.02f, bl = pB * 1.02f, flip = true)
+
+        // Solid dark front apron/radiator bulkhead sealing hood nose cleanly to bumper (zero see-through gap!)
+        b.addBox(0f, 1.38f + oy, zFront - 0.04f + oz, 1.50f, 0.88f, 0.16f, wellR, wellG, wellB)
+        b.addBox(0f, 0.94f + oy, zFront - 0.06f + oz, 1.72f, 0.24f, 0.22f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
 
         // Matte-black center aero crease spear + sculpted upper louver vent trim + bold "46" hood flank badge
         b.addCylinderZ(0f, 2.09f + oy, 1.18f + oz, 2.94f + oz, 0.022f, 14, dkR, dkG, dkB)
@@ -380,13 +402,22 @@ object AeroT680MeshBuilder {
                 b.addBox(side * 0.93f, 0.30f, -1.78f, 0.055f, 0.16f, 0.05f, dkR, dkG, dkB)
             }
         }
-        val gZ = zFront + 0.08f + oz
-        HighPolyGeom.addRoundedBarX(b, 0f, 1.47f + oy, gZ, 1.46f, 0.44f, 0.09f, dkR, dkG, dkB, rings = 18)
-        b.addBox(0f, 1.47f + oy, gZ + 0.055f, 1.34f, 0.76f, 0.06f, wellR, wellG, wellB)
-        for (sy in floatArrayOf(1.22f, 1.37f, 1.52f, 1.67f)) {
-            HighPolyGeom.addRoundedBarX(b, 0f, sy + oy, gZ + 0.092f, 1.26f, 0.018f, 0.02f, 0.28f, 0.30f, 0.34f, rings = 10)
+        // Sleek contoured hood-flush grille surround frame (NO oversized protruding sausage bar!)
+        val gZ = zFront + 0.04f + oz
+        b.addBox(0f, 1.44f + oy, gZ, 1.38f, 0.80f, 0.08f, wellR, wellG, wellB)
+        // Top, bottom, and angled side chrome/gunmetal bezel rails
+        HighPolyGeom.addRoundedBarX(b, 0f, 1.84f + oy, gZ + 0.032f, 1.44f, 0.042f, 0.042f, 0.66f, 0.69f, 0.74f, rings = 14)
+        HighPolyGeom.addRoundedBarX(b, 0f, 1.04f + oy, gZ + 0.032f, 1.36f, 0.042f, 0.042f, 0.66f, 0.69f, 0.74f, rings = 14)
+        for (side in floatArrayOf(-1f, 1f)) {
+            b.addTaperedBox(side * 0.69f, 1.04f + oy, gZ + 0.028f, 0.08f, 0.08f, 0.08f, 0.08f, 0.80f, topDx = side * 0.04f, r = 0.64f, g = 0.67f, b = 0.72f)
         }
-        b.addCylinderZ(0f, 1.84f + oy, gZ + 0.08f, gZ + 0.12f, 0.055f, 18, 0.84f, 0.14f, 0.14f)
+        // Clean horizontal sculpted grille slats + Kenworth emblem crest
+        for (sy in floatArrayOf(1.18f, 1.31f, 1.44f, 1.57f, 1.70f)) {
+            HighPolyGeom.addRoundedBarX(b, 0f, sy + oy, gZ + 0.050f, 1.30f, 0.018f, 0.022f, 0.34f, 0.36f, 0.40f, rings = 10)
+        }
+        b.addCylinderZ(0f, 1.44f + oy, gZ + 0.046f, gZ + 0.068f, 0.022f, 10, 0.24f, 0.26f, 0.30f)
+        b.addCylinderZ(0f, 1.84f + oy, gZ + 0.04f, gZ + 0.085f, 0.058f, 18, 0.84f, 0.14f, 0.14f)
+        b.addBox(0f, 1.84f + oy, gZ + 0.088f, 0.075f, 0.016f, 0.015f, 0.96f, 0.97f, 0.99f)
     }
 
     /** Ultra-smooth 16×10 contoured aero side skirts with rounded rails & 24-segment amber LED chicken lights. */
@@ -405,7 +436,7 @@ object AeroT680MeshBuilder {
                 val baseBulge = sin(tr * PI.toFloat()) * 0.06f
                 Array(zSteps + 1) { s ->
                     val t = s.toFloat() / zSteps
-                    val z = 1.60f - t * 3.04f // Extended cleanly toward shifted tri-axle fender!
+                    val z = 1.52f - t * 2.96f // Clean clearance behind front tire (1.73m) & sweeps into tri-axle fender!
                     val flare = sin(t * PI.toFloat()) * 0.04f
                     HighPolyGeom.V3(side * (1.14f + baseBulge + flare), y, z)
                 }

@@ -337,7 +337,7 @@ object TruckCatalog {
     val trucks = listOf(
         AmericanTruckSpec(
             id = TruckModelId.KENVORT_W900L,
-            name = "Kenvort W900L",
+            name = "Kenworth W900L",
             nickname = "El Patrón Clásico",
             description = "Cofre cuadrado clásico, escapes cromados gemelos y camarote AeroCab de 72\". Equilibrio puro en la Carr. 57.",
             horsePower = 625,
@@ -352,7 +352,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.PETERBILD_389,
-            name = "Peterbild 389",
+            name = "Peterbilt 389",
             nickname = "Rey de la Velocidad",
             description = "Cofre extralargo de aluminio, faros clásicos en vainas cromadas y motor CAT C15 / V8 de máxima velocidad.",
             horsePower = 685,
@@ -367,7 +367,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.FREIGHLINER_CASCADIA,
-            name = "Freighliner Cascadia",
+            name = "Freightliner Cascadia",
             nickname = "Sierra Eco-Aero",
             description = "Cabina alta Condo con faldones aerodinámicos y motor DD15; gran rendimiento de diésel y manejo ligero.",
             horsePower = 485,
@@ -382,7 +382,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.KENVORT_T680_46,
-            name = "Kenvort T680-X #46",
+            name = "Kenworth T680-X #46",
             nickname = "Frontera #46",
             description = "Tractocamión aerodinámico de triple eje trasero en gris carbón #46, faldones con luces ámbar, rines negros mate, emblema MX/US/CA y deflector de techo alto.",
             horsePower = 565,
@@ -397,7 +397,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.INTERNACIONAL_LONESTAR,
-            name = "Internacional Lonestar",
+            name = "International LoneStar",
             nickname = "Águila del Norte",
             description = "Parrilla retro inclinada estilo Art-Deco, salpicaderas esculpidas y respuesta ágil para autopistas rápidas.",
             horsePower = 560,
@@ -412,7 +412,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.MACKO_ANTHEM,
-            name = "Macko Anthem",
+            name = "Mack Anthem",
             nickname = "Bestia de Carga",
             description = "Motor heavy-haul MP8 de torque brutal (730 HP) y defensa reforzada para subir la Sierra Madre con carga máxima.",
             horsePower = 730,
@@ -427,7 +427,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.VOLVOX_VNL_860,
-            name = "Volvox VNL 860",
+            name = "Volvo VNL 860",
             nickname = "Confort Transcontinental",
             description = "Trompa inclinada ultra aerodinámica, cabina D13 silenciosa y gran eficiencia en rutas largas del Bajío y norte.",
             horsePower = 500,
@@ -442,7 +442,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.WESTERNO_STAR_57X,
-            name = "Westerno Star 57X",
+            name = "Western Star 57X",
             nickname = "Trueno Cromado",
             description = "Tractocamión americano moderno de parrilla robusta, gran estabilidad lateral y respuesta deportiva en autopista.",
             horsePower = 605,
@@ -457,7 +457,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.SCANYO_S770,
-            name = "Scanyo S770 V8",
+            name = "Scania S770 V8",
             nickname = "Rey Europeo V8",
             description = "Cabina frontal europea (chato) con motor DC16 V8 de 770 HP, parrilla oscura escalonada y enorme visibilidad.",
             horsePower = 770,
@@ -473,7 +473,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.VOLVOX_FH16,
-            name = "Volvox FH16 750",
+            name = "Volvo FH16 750",
             nickname = "Titan Nórdico",
             description = "Chato europeo sueco de cabina Globetrotter XL, faros LED en forma de martillo y fuerza descomunal en subidas.",
             horsePower = 750,
@@ -489,7 +489,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.MERCEDEZ_ACTROS,
-            name = "Mercedez Actros L",
+            name = "Mercedes-Benz Actros L",
             nickname = "Elegancia Alemana",
             description = "Cabina europea GigaSpace de líneas limpias, motor OM471 y frenado electrónico suave.",
             horsePower = 625,
@@ -505,7 +505,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.MANO_TGX,
-            name = "Mano TGX 18.640",
+            name = "MAN TGX 18.640",
             nickname = "León de Carretera",
             description = "Cabina frontal alemana ágil con visera deportiva y gran equilibrio para carreteras federales estrechas como la 110.",
             horsePower = 640,
@@ -521,7 +521,7 @@ object TruckCatalog {
         ),
         AmericanTruckSpec(
             id = TruckModelId.DAFO_XG_PLUS,
-            name = "Dafo XG+ 530",
+            name = "DAF XG+ 530",
             nickname = "Flecha Holandesa",
             description = "Cabina extendida de última generación con parabrisas panorámico, faldones integrales y consumo mínimo de diésel.",
             horsePower = 530,
