@@ -1162,10 +1162,10 @@ object LowPolyMeshBuilder {
                     b.addCylinderZ(side * 1.18f, 2.68f, 0.98f, 1.04f, 0.022f, 12, chrR, chrG, chrB)
                     b.addBox(side * 1.32f, 2.68f, 1.00f, 0.36f, 0.032f, 0.032f, chrR, chrG, chrB)
                     b.addBox(side * 1.32f, 2.04f, 1.00f, 0.36f, 0.032f, 0.032f, chrR, chrG, chrB)
-                    b.addCylinderY(side * 1.50f, 1.80f, 1.00f, 0.022f, 0.022f, 0.92f, 12, chrR, chrG, chrB)
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.44f, 2.38f, 1.05f, 0.075f, 0.115f, 0.27f, chrR, chrG, chrB, rings = 14)
-                    b.addBox(side * 1.44f, 2.38f, 1.01f, 0.20f, 0.48f, 0.02f, glassR, glassG, glassB)
-                    b.addCylinderZ(side * 1.44f, 1.94f, 1.01f, 1.07f, 0.105f, 18, chrR, chrG, chrB)
+                    b.addCylinderY(side * 1.50f, 1.80f, 1.05f, 0.020f, 0.020f, 0.92f, 12, chrR, chrG, chrB)
+                    b.addBox(side * 1.42f, 2.38f, 1.08f, 0.22f, 0.49f, 0.048f, chrR, chrG, chrB)
+                    b.addBox(side * 1.42f, 2.38f, 1.05f, 0.20f, 0.46f, 0.018f, glassR, glassG, glassB)
+                    b.addCylinderZ(side * 1.42f, 1.96f, 1.06f, 1.11f, 0.088f, 18, chrR, chrG, chrB)
                     b.addCylinderY(side * 1.06f, 1.44f, 2.18f, 0.018f, 0.018f, 0.46f, 10, chrR, chrG, chrB)
                     b.addCylinderZ(side * 1.06f, 1.92f, 2.15f, 2.21f, 0.115f, 18, chrR, chrG, chrB)
                 }
@@ -1282,10 +1282,10 @@ object LowPolyMeshBuilder {
                 for (side in listOf(-1f, 1f)) {
                     b.addBox(side * 1.32f, 2.72f, armZ, 0.32f, 0.055f, 0.065f, blkR, blkG, blkB)
                     b.addBox(side * 1.32f, 2.14f, armZ, 0.32f, 0.050f, 0.060f, blkR, blkG, blkB)
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.46f, 2.40f, armZ, 0.16f, 0.075f, 0.24f, blkR, blkG, blkB, rings = 14)
-                    b.addBox(side * 1.535f, 2.40f, armZ, 0.025f, 0.045f, 0.16f, chrR, chrG, chrB) // Silver accent strip
-                    b.addBox(side * 1.46f, 2.40f, armZ - 0.085f, 0.12f, 0.42f, 0.02f, glassR, glassG, glassB)
-                    b.addCylinderZ(side * 1.46f, 2.02f, armZ - 0.07f, armZ + 0.07f, 0.095f, 16, blkR, blkG, blkB)
+                    b.addBox(side * 1.46f, 2.42f, armZ + 0.02f, 0.18f, 0.48f, 0.07f, blkR, blkG, blkB)
+                    b.addBox(side * 1.545f, 2.42f, armZ + 0.02f, 0.022f, 0.042f, 0.08f, chrR, chrG, chrB) // Silver accent strip
+                    b.addBox(side * 1.46f, 2.42f, armZ - 0.02f, 0.14f, 0.44f, 0.02f, glassR, glassG, glassB)
+                    b.addBox(side * 1.46f, 2.02f, armZ + 0.02f, 0.16f, 0.16f, 0.06f, blkR, blkG, blkB)
                 }
                 b.addBox(-0.62f, 3.04f, 2.28f, 0.05f, 0.05f, 0.28f, blkR, blkG, blkB)
                 b.addBox(-0.62f, 2.94f, 2.40f, 0.26f, 0.13f, 0.09f, blkR, blkG, blkB)

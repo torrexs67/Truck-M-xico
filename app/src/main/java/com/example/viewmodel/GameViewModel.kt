@@ -432,13 +432,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun setAppBackgroundPaused(backgroundPaused: Boolean) {
         if (backgroundPaused) {
             saveActiveTripNow()
-            audioEngine.setPaused(true)
+            hornInput = false
+            throttleInput = 0f
+            brakeInput = 0f
+            walkForwardInput = 0f
+            walkStrafeLeftInput = 0f
+            refuelHoldInput = false
+            // Unregister vsync physics loop completely so zero CPU/battery runs in background!
+            vsyncCallback?.let { Choreographer.getInstance().removeFrameCallback(it) }
+            vsyncCallback = null
+            simLoopJob?.cancel()
+            simLoopJob = null
+            audioEngine.stop()
             _activeRenderer.value?.isPaused = true
             musicRepo.pauseForGamePause()
         } else {
             if (_currentScreen.value == AppScreen.DRIVING && !_isPaused.value) {
+                audioEngine.start()
                 audioEngine.setPaused(false)
                 _activeRenderer.value?.isPaused = false
+                val engine = physicsEngine
+                val renderer = _activeRenderer.value
+                if (engine != null && renderer != null && vsyncCallback == null) {
+                    startPhysicsLoop(engine, renderer)
+                }
                 musicRepo.resumeAfterGamePause()
             } else if (_currentScreen.value != AppScreen.DRIVING) {
                 musicRepo.resumeAfterGamePause()

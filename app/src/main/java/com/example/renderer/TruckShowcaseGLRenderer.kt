@@ -263,20 +263,22 @@ class TruckShowcaseGLRenderer(
 
     private fun ensureVbo(mesh: MeshData) {
         if (mesh.vboId != 0 || mesh.vertexCount <= 0) return
+        val buf = mesh.vertexBuffer ?: return
         val ids = IntArray(1)
         GLES20.glGenBuffers(1, ids, 0)
         val vbo = ids[0]
         if (vbo != 0) {
-            mesh.vertexBuffer.position(0)
+            buf.position(0)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
             GLES20.glBufferData(
                 GLES20.GL_ARRAY_BUFFER,
                 mesh.vertexCount * 9 * 4,
-                mesh.vertexBuffer,
+                buf,
                 GLES20.GL_STATIC_DRAW
             )
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
             mesh.vboId = vbo
+            mesh.vertexBuffer = null
         }
     }
 

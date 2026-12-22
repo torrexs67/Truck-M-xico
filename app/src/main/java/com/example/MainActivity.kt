@@ -8,12 +8,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -33,9 +35,18 @@ import com.example.viewmodel.AppScreen
 import com.example.viewmodel.GameViewModel
 
 class MainActivity : ComponentActivity() {
+
+    private fun hideSystemBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        hideSystemBars()
         setContent {
             TractoMexicoTheme {
                 val vm: GameViewModel = viewModel()
@@ -67,7 +78,11 @@ class MainActivity : ComponentActivity() {
                     val observer = LifecycleEventObserver { _, event ->
                         when (event) {
                             Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> vm.setAppBackgroundPaused(true)
-                            Lifecycle.Event.ON_RESUME -> vm.setAppBackgroundPaused(false)
+                            Lifecycle.Event.ON_RESUME -> {
+                                hideSystemBars()
+                                vm.setAppBackgroundPaused(false)
+                            }
+                            Lifecycle.Event.ON_DESTROY -> vm.setAppBackgroundPaused(true)
                             else -> Unit
                         }
                     }
@@ -108,7 +123,7 @@ class MainActivity : ComponentActivity() {
                                     onStartDrive = { vm.startRouteDrive(resumeSaved = false) },
                                     onResumeSavedTrip = { vm.startRouteDrive(resumeSaved = true) },
                                     onNavigate = { vm.navigateTo(it) },
-                                    modifier = Modifier.safeDrawingPadding()
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                             AppScreen.MEXICO_MAP -> {
@@ -252,5 +267,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        hideSystemBars()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
     }
 }

@@ -852,18 +852,18 @@ class TruckPhysicsEngine(
             val freq = 3.2f + p * 3.0f
             val ph = t * freq * 2f * PI.toFloat()
             val pulse = (sin(ph) * 0.65f + sin(ph * 2f + 0.5f) * 0.35f)
-            vy = pulse * 0.020f
-            vRoll = sin(ph * 0.96f + 0.8f) * 0.0155f
-            vPitch = cos(ph * 1.15f) * 0.0085f
+            vy = pulse * 0.0145f
+            vRoll = sin(ph * 0.96f + 0.8f) * 0.0112f
+            vPitch = cos(ph * 1.15f) * 0.0062f
         } else if (stopVibTimer > 0f) {
             // Deep decaying diesel compression shutdown shudder settling to dead still
             val env = (stopVibTimer / 0.72f).coerceIn(0f, 1f)
             val env2 = env * env
             val freq = 4.5f + env * 5.2f
             val ph = t * freq * 2f * PI.toFloat()
-            vy = sin(ph) * 0.022f * env2
-            vRoll = sin(ph * 0.88f + 0.6f) * 0.0185f * env2
-            vPitch = cos(ph * 1.1f) * 0.0095f * env2
+            vy = sin(ph) * 0.0160f * env2
+            vRoll = sin(ph * 0.88f + 0.6f) * 0.0135f * env2
+            vPitch = cos(ph * 1.1f) * 0.0069f * env2
         } else if (engineRunningNow) {
             // Very gentle steady diesel idle tremor after startup (calm & settled, never jittery!)
             val rpmNorm = ((rpm - 580f) / 1400f).coerceIn(0f, 1f)
@@ -881,9 +881,9 @@ class TruckPhysicsEngine(
             val env3 = env * env * env
             val kick = sin((1f - env) * PI.toFloat() * 3.0f) * env3
             val rollKick = sin((1f - env) * PI.toFloat() * 2.2f) * env * env
-            vy += kick * 0.019f
-            vRoll += rollKick * 0.014f
-            vPitch += kick * 0.0068f
+            vy += kick * 0.0138f
+            vRoll += rollKick * 0.0102f
+            vPitch += kick * 0.0050f
         }
 
         val blend = min(1f, dt * 32f)

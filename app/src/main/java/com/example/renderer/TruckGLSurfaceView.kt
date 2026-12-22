@@ -14,6 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 @SuppressLint("ViewConstructor")
 class InteractiveTruckGLSurfaceView(
@@ -162,9 +165,22 @@ fun TruckGLViewport(
     }
     var appliedScale by remember { mutableFloatStateOf(-1f) }
 
-    DisposableEffect(glView) {
-        glView.onResume()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(glView, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> glView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            glView.onResume()
+        }
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            glView.queueEvent { renderer.releaseGpuResources() }
             glView.onPause()
         }
     }
@@ -205,9 +221,21 @@ fun TruckShowcaseViewport(
         )
     }
 
-    DisposableEffect(glView) {
-        glView.onResume()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(glView, lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> glView.onResume()
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> glView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+            glView.onResume()
+        }
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
             glView.onPause()
         }
     }

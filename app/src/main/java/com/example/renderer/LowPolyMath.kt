@@ -9,13 +9,14 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 class MeshData(
-    val vertexBuffer: FloatBuffer,
+    var vertexBuffer: FloatBuffer?,
     val vertexCount: Int,
     var vboId: Int = 0
 )
 
 class LowPolyBuilder {
-    private val data = ArrayList<Float>(4096)
+    private var data = FloatArray(4096)
+    private var count = 0
 
     fun addSmoothTriangle(
         x1: Float, y1: Float, z1: Float, nx1: Float, ny1: Float, nz1: Float, r1: Float, g1: Float, b1: Float,
@@ -562,19 +563,27 @@ class LowPolyBuilder {
         nx: Float, ny: Float, nz: Float,
         r: Float, g: Float, b: Float
     ) {
-        data.add(x); data.add(y); data.add(z)
-        data.add(nx); data.add(ny); data.add(nz)
-        data.add(r.coerceIn(0f, 1f)); data.add(g.coerceIn(0f, 1f)); data.add(b.coerceIn(0f, 1f))
+        val needed = count + 9
+        if (needed > data.size) {
+            var newSize = data.size * 2
+            if (newSize < needed) newSize = needed
+            data = data.copyOf(newSize)
+        }
+        val d = data
+        var i = count
+        d[i++] = x; d[i++] = y; d[i++] = z
+        d[i++] = nx; d[i++] = ny; d[i++] = nz
+        d[i++] = r.coerceIn(0f, 1f); d[i++] = g.coerceIn(0f, 1f); d[i++] = b.coerceIn(0f, 1f)
+        count = i
     }
 
     fun build(): MeshData {
-        val floats = data.toFloatArray()
-        val buf = ByteBuffer.allocateDirect(floats.size * 4)
+        val buf = ByteBuffer.allocateDirect(count * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer()
-            .put(floats)
+            .put(data, 0, count)
         buf.position(0)
-        return MeshData(buf, floats.size / 9)
+        return MeshData(buf, count / 9)
     }
 }
 

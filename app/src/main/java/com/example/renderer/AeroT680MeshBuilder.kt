@@ -282,8 +282,8 @@ object AeroT680MeshBuilder {
         b.addBox(0f, 0.54f, 3.30f, 1.12f, 0.028f, 0.036f, 0.24f, 0.26f, 0.30f)
         b.addBox(0f, 0.44f, 3.30f, 1.12f, 0.028f, 0.036f, 0.24f, 0.26f, 0.30f)
         for (side in floatArrayOf(-1f, 1f)) {
-            b.addCylinderZ(side * 0.94f, 0.48f, 2.98f, 3.16f, 0.088f, 20, wellR, wellG, wellB)
-            b.addCylinderZ(side * 0.94f, 0.48f, 3.13f, 3.17f, 0.062f, 20, 0.98f, 0.98f, 0.92f)
+            b.addCylinderZ(side * 0.94f, 0.48f, 2.92f, 3.07f, 0.082f, 20, wellR, wellG, wellB)
+            b.addCylinderZ(side * 0.94f, 0.48f, 3.04f, 3.09f, 0.058f, 20, 0.98f, 0.98f, 0.92f)
         }
     }
 
@@ -391,8 +391,19 @@ object AeroT680MeshBuilder {
         b.addBox(0f, 1.38f + oy, zFront - 0.04f + oz, 1.50f, 0.88f, 0.16f, wellR, wellG, wellB)
         b.addBox(0f, 0.94f + oy, zFront - 0.06f + oz, 1.72f, 0.24f, 0.22f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
 
-        // Matte-black center aero crease spear + sculpted upper louver vent trim + bold "46" hood flank badge
-        b.addCylinderZ(0f, 2.09f + oy, 1.18f + oz, 2.94f + oz, 0.022f, 14, dkR, dkG, dkB)
+        // Hood-hugging contoured matte-black center aero crease (follows exact sloped topY(t) — nothing floats or sticks out!)
+        val spearSteps = 12
+        val spearGrid = Array(spearSteps + 1) { s ->
+            val t = 0.06f + (s.toFloat() / spearSteps) * 0.88f
+            val z = zFront + (zBack - zFront) * t
+            val topY = 1.88f + 0.30f * sin(t * (PI.toFloat() * 0.5f)) + 0.04f * t + 0.036f
+            arrayOf(
+                HighPolyGeom.V3(-0.022f, topY - 0.008f + oy, z + oz),
+                HighPolyGeom.V3(0f, topY + 0.014f + oy, z + oz),
+                HighPolyGeom.V3(0.022f, topY - 0.008f + oy, z + oz)
+            )
+        }
+        HighPolyGeom.emitLoftedGrid(b, spearGrid, closedU = false, r = dkR, g = dkG, bl = dkB, flip = false)
         for (side in floatArrayOf(-1f, 1f)) {
             b.addTaperedBox(side * 0.87f, 1.84f + oy, 1.98f + oz, 0.042f, 1.38f, 0.038f, 1.32f, 0.06f, topDz = -0.09f, r = dkR, g = dkG, b = dkB)
             b.addBox(side * 0.88f, 1.90f + oy, 1.98f + oz, 0.028f, 0.026f, 1.24f, 0.24f, 0.26f, 0.29f)
@@ -401,22 +412,20 @@ object AeroT680MeshBuilder {
                 b.addBox(side * 0.93f, 0.30f, -1.78f, 0.055f, 0.16f, 0.05f, dkR, dkG, dkB)
             }
         }
-        // Sleek contoured hood-flush grille surround frame (NO oversized protruding sausage bar!)
-        val gZ = zFront + 0.04f + oz
-        b.addBox(0f, 1.44f + oy, gZ, 1.38f, 0.80f, 0.08f, wellR, wellG, wellB)
-        // Top, bottom, and angled side chrome/gunmetal bezel rails
-        HighPolyGeom.addRoundedBarX(b, 0f, 1.84f + oy, gZ + 0.032f, 1.44f, 0.042f, 0.042f, 0.66f, 0.69f, 0.74f, rings = 14)
-        HighPolyGeom.addRoundedBarX(b, 0f, 1.04f + oy, gZ + 0.032f, 1.36f, 0.042f, 0.042f, 0.66f, 0.69f, 0.74f, rings = 14)
+        // Sleek contoured hood-flush grille surround frame (zero protruding knobs/bars!)
+        val gZ = zFront + 0.02f + oz
+        b.addBox(0f, 1.44f + oy, gZ, 1.38f, 0.80f, 0.06f, wellR, wellG, wellB)
+        b.addBox(0f, 1.83f + oy, gZ + 0.026f, 1.42f, 0.055f, 0.042f, 0.66f, 0.69f, 0.74f)
+        b.addBox(0f, 1.05f + oy, gZ + 0.026f, 1.36f, 0.055f, 0.042f, 0.66f, 0.69f, 0.74f)
         for (side in floatArrayOf(-1f, 1f)) {
-            b.addTaperedBox(side * 0.69f, 1.04f + oy, gZ + 0.028f, 0.08f, 0.08f, 0.08f, 0.08f, 0.80f, topDx = side * 0.04f, r = 0.64f, g = 0.67f, b = 0.72f)
+            b.addTaperedBox(side * 0.69f, 1.04f + oy, gZ + 0.022f, 0.068f, 0.055f, 0.068f, 0.055f, 0.80f, topDx = side * 0.04f, r = 0.64f, g = 0.67f, b = 0.72f)
         }
-        // Clean horizontal sculpted grille slats + Kenworth emblem crest
+        // Clean flush horizontal sculpted grille slats + sleek recessed emblem badge
         for (sy in floatArrayOf(1.18f, 1.31f, 1.44f, 1.57f, 1.70f)) {
-            HighPolyGeom.addRoundedBarX(b, 0f, sy + oy, gZ + 0.050f, 1.30f, 0.018f, 0.022f, 0.34f, 0.36f, 0.40f, rings = 10)
+            b.addBox(0f, sy + oy, gZ + 0.036f, 1.30f, 0.028f, 0.030f, 0.34f, 0.36f, 0.40f)
         }
-        b.addCylinderZ(0f, 1.44f + oy, gZ + 0.046f, gZ + 0.068f, 0.022f, 10, 0.24f, 0.26f, 0.30f)
-        b.addCylinderZ(0f, 1.84f + oy, gZ + 0.04f, gZ + 0.085f, 0.058f, 18, 0.84f, 0.14f, 0.14f)
-        b.addBox(0f, 1.84f + oy, gZ + 0.088f, 0.075f, 0.016f, 0.015f, 0.96f, 0.97f, 0.99f)
+        b.addCylinderZ(0f, 1.83f + oy, gZ + 0.028f, gZ + 0.054f, 0.044f, 18, 0.84f, 0.14f, 0.14f)
+        b.addBox(0f, 1.83f + oy, gZ + 0.056f, 0.058f, 0.014f, 0.012f, 0.96f, 0.97f, 0.99f)
     }
 
     /** Ultra-smooth 16×10 contoured aero side skirts with rounded rails & 24-segment amber LED chicken lights. */
@@ -580,13 +589,17 @@ object AeroT680MeshBuilder {
         HighPolyGeom.emitLoftedGrid(b, grid, closedU = true, r = 1.0f, g = 0.44f, bl = 0.05f, flip = false)
     }
 
-    /** Smooth sculpted 16×10 gunmetal aero door mirrors & rounded black front fender mirrors. */
+    /** Sleek low-profile flat-backed aero door mirrors (strictly forward of live glass so zero gray oval blocks the cab view!). */
     private fun addSmoothAeroMirrors(b: LowPolyBuilder, pR: Float, pG: Float, pB: Float, dkR: Float, dkG: Float, dkB: Float) {
         for (side in floatArrayOf(-1f, 1f)) {
-            b.addCylinderZ(side * 1.29f, 2.28f, 0.89f, 0.96f, 0.036f, 14, dkR, dkG, dkB)
-            HighPolyGeom.addSmoothCapsule(b, side * 1.44f, 2.40f, 0.96f, 0.078f, 0.25f, 0.09f, pR * 0.98f, pG * 0.98f, pB * 0.98f, rings = 10, segs = 16)
-            b.addCylinderY(side * 1.02f, 1.48f, 2.66f, 0.022f, 0.018f, 0.38f, 14, dkR, dkG, dkB)
-            HighPolyGeom.addSmoothCapsule(b, side * 1.06f, 1.88f, 2.66f, 0.092f, 0.078f, 0.072f, dkR, dkG, dkB, rings = 10, segs = 16)
+            // Slender horizontal bracket arm connecting strictly into the FORWARD backing shell (z = 1.06)
+            b.addBox(side * 1.29f, 2.28f, 1.06f, 0.30f, 0.048f, 0.044f, dkR, dkG, dkB)
+            // Thin sculpted dark-gunmetal backing frame strictly forward of live mirror quad (z = 0.985)
+            b.addBox(side * 1.42f, 2.38f, 1.06f, 0.22f, 0.48f, 0.055f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            b.addBox(side * 1.42f, 1.96f, 1.06f, 0.18f, 0.18f, 0.050f, dkR, dkG, dkB)
+            // Slim fender-mounted convex aero mirror pod (flat-backed, zero protruding gray sphere!)
+            b.addBox(side * 1.04f, 1.60f, 2.64f, 0.036f, 0.30f, 0.040f, dkR, dkG, dkB)
+            b.addBox(side * 1.06f, 1.76f, 2.66f, 0.15f, 0.11f, 0.055f, dkR, dkG, dkB)
         }
     }
 

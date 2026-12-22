@@ -359,12 +359,8 @@ class TruckGLRenderer(
         uWaterCamPosHandle = GLES20.glGetUniformLocation(waterProgram, "uCamPos")
         aWaterPosHandle = GLES20.glGetAttribLocation(waterProgram, "aPos")
 
-        streamChunks.clear()
+        releaseGpuResources()
         lastStreamChunkIndex = Int.MIN_VALUE
-        mirrorResAllocated = 0
-        leftMirrorFbo = 0
-        rightMirrorFbo = 0
-        signTextureCache.release()
         smokeSystem.reset()
         lastSmokeNs = System.nanoTime()
         initModernDashTexture()
@@ -586,9 +582,8 @@ class TruckGLRenderer(
     private fun updateStreamingWindow(truckS: Float, drawDist: Float) {
         val currentIdx = (truckS / chunkSizeMeters).toInt().coerceAtLeast(0)
         val maxIdx = (roadWorld.totalLength / chunkSizeMeters).toInt()
-        // Wider streaming window ahead AND behind so rear/orbit views and highways reach far to the horizon!
-        val backCount = 4
-        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 4).coerceIn(5, 8)
+        val backCount = 2
+        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 2).coerceIn(3, 5)
         val minKeep = (currentIdx - backCount).coerceAtLeast(0)
         val maxKeep = (currentIdx + aheadCount).coerceAtMost(maxIdx)
 
@@ -598,7 +593,7 @@ class TruckGLRenderer(
             val iter = streamChunks.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
-                if (entry.key < minKeep - 1 || entry.key > maxKeep + 1) {
+                if (entry.key < minKeep || entry.key > maxKeep) {
                     deleteVbo(entry.value)
                     iter.remove()
                 }
@@ -615,8 +610,8 @@ class TruckGLRenderer(
                 }
             }
 
-            val propStart = (minKeep * chunkSizeMeters - 240f).coerceAtLeast(0f)
-            val propEnd = ((maxKeep + 1) * chunkSizeMeters + 340f).coerceAtMost(roadWorld.totalLength)
+            val propStart = (minKeep * chunkSizeMeters - 160f).coerceAtLeast(0f)
+            val propEnd = ((maxKeep + 1) * chunkSizeMeters + 220f).coerceAtMost(roadWorld.totalLength)
             cachedProps = roadWorld.generateWindowProps(propStart, propEnd)
         }
     }
@@ -1011,11 +1006,13 @@ class TruckGLRenderer(
                         drawCabMirrorAssembly(cabParentMatrix, -1.45f, 2.02f, armZ - 0.09f, yawDeg = -24f, 0.16f, 0.15f, rightMirrorTex)
                     }
                 } else {
-                    drawCabMirrorAssembly(cabParentMatrix, 1.42f, 2.38f, 1.000f, yawDeg = 24f, 0.21f, 0.46f, leftMirrorTex)
-                    drawCabMirrorAssembly(cabParentMatrix, -1.42f, 2.38f, 1.000f, yawDeg = -26f, 0.21f, 0.46f, rightMirrorTex)
-                    drawCabMirrorAssembly(cabParentMatrix, 1.42f, 1.96f, 1.000f, yawDeg = 24f, 0.17f, 0.17f, leftMirrorTex)
-                    drawCabMirrorAssembly(cabParentMatrix, -1.42f, 1.96f, 1.000f, yawDeg = -26f, 0.17f, 0.17f, rightMirrorTex)
-                    drawCabMirrorAssembly(cabParentMatrix, -1.06f, 1.90f, 2.105f, yawDeg = -28f, 0.19f, 0.19f, rightMirrorTex)
+                    drawCabMirrorAssembly(cabParentMatrix, 1.42f, 2.38f, 0.985f, yawDeg = 20f, 0.20f, 0.46f, leftMirrorTex)
+                    drawCabMirrorAssembly(cabParentMatrix, -1.42f, 2.38f, 0.985f, yawDeg = -22f, 0.20f, 0.46f, rightMirrorTex)
+                    drawCabMirrorAssembly(cabParentMatrix, 1.42f, 1.96f, 0.985f, yawDeg = 20f, 0.16f, 0.16f, leftMirrorTex)
+                    drawCabMirrorAssembly(cabParentMatrix, -1.42f, 1.96f, 0.985f, yawDeg = -22f, 0.16f, 0.16f, rightMirrorTex)
+                    if (truckSpec.hoodStyle != HoodStyle.AERO_T680_46) {
+                        drawCabMirrorAssembly(cabParentMatrix, -1.06f, 1.90f, 2.105f, yawDeg = -28f, 0.19f, 0.19f, rightMirrorTex)
+                    }
                 }
             }
 
@@ -1332,7 +1329,8 @@ class TruckGLRenderer(
             (state.headlightMode.ordinal shl 5)
         val key = spd xor (rpmBucket shl 8) xor ((state.gear + 2) shl 14) xor (fuelInt shl 19) xor
             ((airInt / 3) shl 25) xor (flags * 1315423911)
-        if (key == lastDashKey || animFrames - lastDashUpdateFrame < 2L) return
+        if (key == lastDashKey || (lastDashUpdateFrame >= 0L && animFrames - lastDashUpdateFrame < 5L)) return
+        val firstUpload = lastDashKey == Int.MIN_VALUE
         lastDashKey = key
         lastDashUpdateFrame = animFrames
 
@@ -1440,7 +1438,11 @@ class TruckGLRenderer(
         canvas.drawText(String.format("%.1f KM", state.odometerMeters / 1000f), 112f, 234f, uPaint)
 
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        if (firstUpload) {
+            GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bmp, 0)
+        } else {
+            GLUtils.texSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, bmp)
+        }
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0)
     }
 
@@ -3430,20 +3432,22 @@ class TruckGLRenderer(
 
     private fun ensureVbo(mesh: MeshData) {
         if (mesh.vboId != 0 || mesh.vertexCount <= 0) return
+        val buf = mesh.vertexBuffer ?: return
         val ids = IntArray(1)
         GLES20.glGenBuffers(1, ids, 0)
         val vbo = ids[0]
         if (vbo != 0) {
-            mesh.vertexBuffer.position(0)
+            buf.position(0)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, vbo)
             GLES20.glBufferData(
                 GLES20.GL_ARRAY_BUFFER,
                 mesh.vertexCount * 9 * 4,
-                mesh.vertexBuffer,
+                buf,
                 GLES20.GL_STATIC_DRAW
             )
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
             mesh.vboId = vbo
+            mesh.vertexBuffer = null
         }
     }
 
@@ -3453,6 +3457,83 @@ class TruckGLRenderer(
             GLES20.glDeleteBuffers(1, ids, 0)
             mesh.vboId = 0
         }
+        mesh.vertexBuffer = null
+    }
+
+    /** Frees all allocated GPU buffers, FBOs, textures, bitmaps and streamed chunks on surface exit/recreate. */
+    fun releaseGpuResources() {
+        for ((_, mesh) in streamChunks) {
+            deleteVbo(mesh)
+        }
+        streamChunks.clear()
+        cachedProps = emptyList()
+        lastStreamChunkIndex = Int.MIN_VALUE
+
+        if (::groundPlaneMesh.isInitialized) deleteVbo(groundPlaneMesh)
+        if (::skyDomeMesh.isInitialized) deleteVbo(skyDomeMesh)
+        if (::cloudsMesh.isInitialized) deleteVbo(cloudsMesh)
+        if (::stormCloudsMesh.isInitialized) deleteVbo(stormCloudsMesh)
+        if (::tractorMesh.isInitialized) deleteVbo(tractorMesh)
+        if (::dieselEngineBayMesh.isInitialized) deleteVbo(dieselEngineBayMesh)
+        if (::truckHoodMesh.isInitialized) deleteVbo(truckHoodMesh)
+        if (::tollBarrierArmMesh.isInitialized) deleteVbo(tollBarrierArmMesh)
+        if (::trailerMesh.isInitialized) deleteVbo(trailerMesh)
+        if (::landingGearMesh.isInitialized) deleteVbo(landingGearMesh)
+        if (::exteriorMirrorsMesh.isInitialized) deleteVbo(exteriorMirrorsMesh)
+        if (::steerWheelMesh.isInitialized) deleteVbo(steerWheelMesh)
+        if (::driveWheelMesh.isInitialized) deleteVbo(driveWheelMesh)
+        if (::darkSteerWheelMesh.isInitialized) deleteVbo(darkSteerWheelMesh)
+        if (::darkDriveWheelMesh.isInitialized) deleteVbo(darkDriveWheelMesh)
+        if (::cabInteriorMesh.isInitialized) deleteVbo(cabInteriorMesh)
+        if (::cabDoorMesh.isInitialized) deleteVbo(cabDoorMesh)
+        if (::steeringWheelMesh.isInitialized) deleteVbo(steeringWheelMesh)
+        if (::speedNeedleMesh.isInitialized) deleteVbo(speedNeedleMesh)
+        if (::rpmNeedleMesh.isInitialized) deleteVbo(rpmNeedleMesh)
+        if (::gearShifterMesh.isInitialized) deleteVbo(gearShifterMesh)
+        if (::wiperMesh.isInitialized) deleteVbo(wiperMesh)
+        if (::brakeLightMesh.isInitialized) deleteVbo(brakeLightMesh)
+        if (::blinkerLightMesh.isInitialized) deleteVbo(blinkerLightMesh)
+        if (::whiteLightMesh.isInitialized) deleteVbo(whiteLightMesh)
+        if (::redStrobeMesh.isInitialized) deleteVbo(redStrobeMesh)
+        if (::blueStrobeMesh.isInitialized) deleteVbo(blueStrobeMesh)
+        if (::waterQuadMesh.isInitialized) deleteVbo(waterQuadMesh)
+        if (::fuelNozzleMesh.isInitialized) deleteVbo(fuelNozzleMesh)
+        if (::driverArmMesh.isInitialized) deleteVbo(driverArmMesh)
+        if (::driverRightArmMesh.isInitialized) deleteVbo(driverRightArmMesh)
+        if (::driverBodyMesh.isInitialized) deleteVbo(driverBodyMesh)
+        if (::driverHeadMesh.isInitialized) deleteVbo(driverHeadMesh)
+        if (::cabPedalMesh.isInitialized) deleteVbo(cabPedalMesh)
+        if (::cabGasPedalMesh.isInitialized) deleteVbo(cabGasPedalMesh)
+        if (::forkliftMesh.isInitialized) deleteVbo(forkliftMesh)
+        if (::cargoPalletMesh.isInitialized) deleteVbo(cargoPalletMesh)
+        if (::dockDoorMesh.isInitialized) deleteVbo(dockDoorMesh)
+
+        for ((_, m) in propMeshes) deleteVbo(m)
+        propMeshes = emptyMap()
+        for ((_, list) in trafficMeshes) list.forEach { deleteVbo(it) }
+        trafficMeshes = emptyMap()
+        trafficTrailerMeshes.forEach { deleteVbo(it) }
+        trafficTrailerMeshes = emptyList()
+
+        if (leftMirrorFbo != 0 || rightMirrorFbo != 0) {
+            GLES20.glDeleteFramebuffers(2, intArrayOf(leftMirrorFbo, rightMirrorFbo), 0)
+            GLES20.glDeleteTextures(2, intArrayOf(leftMirrorTex, rightMirrorTex), 0)
+            GLES20.glDeleteRenderbuffers(2, intArrayOf(leftDepthRb, rightDepthRb), 0)
+            leftMirrorFbo = 0; rightMirrorFbo = 0
+            leftMirrorTex = 0; rightMirrorTex = 0
+            leftDepthRb = 0; rightDepthRb = 0
+            mirrorResAllocated = 0
+        }
+        if (dashTexId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(dashTexId), 0)
+            dashTexId = 0
+        }
+        lastDashKey = Int.MIN_VALUE
+        lastDashUpdateFrame = -10L
+        dashBitmap?.recycle()
+        dashBitmap = null
+        dashCanvas = null
+        signTextureCache.release()
     }
 
     private fun drawMesh(mesh: MeshData) {
@@ -3474,16 +3555,17 @@ class TruckGLRenderer(
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         } else {
+            val buf = mesh.vertexBuffer ?: return
             GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
-            mesh.vertexBuffer.position(0)
+            buf.position(0)
             GLES20.glEnableVertexAttribArray(aPosHandle)
-            GLES20.glVertexAttribPointer(aPosHandle, 3, GLES20.GL_FLOAT, false, stride, mesh.vertexBuffer)
-            mesh.vertexBuffer.position(3)
+            GLES20.glVertexAttribPointer(aPosHandle, 3, GLES20.GL_FLOAT, false, stride, buf)
+            buf.position(3)
             GLES20.glEnableVertexAttribArray(aNormalHandle)
-            GLES20.glVertexAttribPointer(aNormalHandle, 3, GLES20.GL_FLOAT, false, stride, mesh.vertexBuffer)
-            mesh.vertexBuffer.position(6)
+            GLES20.glVertexAttribPointer(aNormalHandle, 3, GLES20.GL_FLOAT, false, stride, buf)
+            buf.position(6)
             GLES20.glEnableVertexAttribArray(aColorHandle)
-            GLES20.glVertexAttribPointer(aColorHandle, 3, GLES20.GL_FLOAT, false, stride, mesh.vertexBuffer)
+            GLES20.glVertexAttribPointer(aColorHandle, 3, GLES20.GL_FLOAT, false, stride, buf)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
         }
     }
