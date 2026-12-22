@@ -529,12 +529,12 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     val rpmFrac = ((effRpm - 550f) / 1600f).coerceIn(0f, 1f)
                     val loadBright = (rpmFrac * 0.62f + smoothThrottle * 0.38f).coerceIn(0f, 1f)
 
-                    // Clear, separated smooth diesel firing pulses ("grr... grrr... grrr...") climbing smoothly with RPM
-                    val baseIdleHz = if (prof.isV8) 54f else 46f
-                    val rpmScale = (effRpm / 600f).coerceIn(0.38f, 3.3f)
-                    val engineFundHz = (baseIdleHz * rpmScale * prof.baseFreqMult.coerceIn(0.88f, 1.08f)).coerceIn(26f, 190f)
+                    // Deep heavy diesel firing pulses: calm "grr... grrr..." at idle, blending into thick continuous overlapping roar on throttle!
+                    val baseIdleHz = if (prof.isV8) 42f else 34f
+                    val rpmScale = (effRpm / 600f).coerceIn(0.36f, 3.2f)
+                    val engineFundHz = (baseIdleHz * rpmScale * prof.baseFreqMult.coerceIn(0.86f, 1.06f)).coerceIn(22f, 155f)
                     val subFreq = engineFundHz * 0.50f
-                    val grrHz = (if (prof.isV8) 6.2f else 5.0f) * rpmScale.coerceIn(0.85f, 2.45f)
+                    val grrHz = (if (prof.isV8) 6.4f else 5.2f) * rpmScale.coerceIn(0.85f, 2.55f)
 
                     prevEnginePhase = enginePhase
                     enginePhase += engineFundHz * dt
@@ -545,102 +545,113 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     subPhase += subFreq * dt; if (subPhase >= 1f) subPhase -= 1f
                     lopePhase += grrHz * dt; if (lopePhase >= 1f) lopePhase -= 1f
 
-                    // Smooth raised-cosine chug envelope with real dip between beats so pulses NEVER blend into a hum!
+                    // Smooth raised-cosine chug at idle; smoothly overlaps into solid continuous diesel roar when accelerating!
                     val c = 0.5f + 0.5f * cos((lopePhase - 0.5f) * twoPi)
                     val c2 = c * c
-                    val beatEnv = c2 * (0.38f + 0.62f * c)
-                    val pulseDepth = if (inNeutral && smoothThrottle < 0.08f) {
-                        0.16f + 0.84f * beatEnv // Even, calm, separated idle "grr... grr... grr..."
+                    val beatEnv = c2 * (0.42f + 0.58f * c)
+                    val accelOverlap = ((smoothThrottle - 0.10f) / 0.42f).coerceIn(0f, 1f)
+                    val pulseFloor = if (inNeutral && smoothThrottle < 0.08f) {
+                        0.24f // Distinct deep idle "grr... grrr..."
                     } else {
-                        0.10f + 0.90f * beatEnv // Punchy, distinct "grr... grrr... grrr..." under throttle
+                        0.24f + accelOverlap * 0.68f // Smoothly fuses together on acceleration for thick overlapping roar!
                     }
+                    val pulseDepth = pulseFloor + (1f - pulseFloor) * beatEnv
 
-                    // Pure smooth harmonics climbing naturally from deep bass to warm throaty mid-high on throttle
+                    // Deep booming fundamental + heavy sub-octave + warm harmonics
                     val h1 = sin(enginePhase * twoPi)
                     val h2 = sin(enginePhase * 2f * twoPi)
                     val h3 = sin(enginePhase * 3f * twoPi)
                     val h4 = sin(enginePhase * 4f * twoPi)
                     val subThump = sin(subPhase * twoPi)
-                    val v8Cross = if (prof.isV8) sin((enginePhase * 1.5f) * twoPi) * (0.28f + loadBright * 0.14f) else 0f
+                    val v8Cross = if (prof.isV8) sin((enginePhase * 1.5f) * twoPi) * (0.34f + loadBright * 0.16f) else 0f
 
-                    val g2 = 0.44f + loadBright * 0.28f
-                    val g3 = 0.16f + loadBright * 0.24f
-                    val g4 = 0.04f + loadBright * 0.15f
+                    // Dense overlapping second cylinder layer kicks in when accelerating
+                    val overlapRoar = if (accelOverlap > 0.02f) {
+                        (sin((enginePhase + 0.33f) * twoPi) * 0.42f +
+                            sin((enginePhase * 2f + 0.25f) * twoPi) * 0.26f +
+                            sin((subPhase + 0.5f) * twoPi) * 0.32f) * accelOverlap * 0.55f
+                    } else 0f
 
-                    val harmonicMix = when (prof.engineChar) {
-                        1, 7 -> subThump * 0.34f + h1 * 0.62f + h2 * (g2 * 1.05f) + h3 * (g3 * 0.90f) + h4 * g4
-                        4 -> subThump * 0.28f + h1 * 0.56f + h2 * (g2 * 1.00f) + h3 * (g3 * 1.05f) + h4 * (g4 * 0.9f) + v8Cross
-                        0, 6 -> subThump * 0.30f + h1 * 0.60f + h2 * (g2 * 0.95f) + h3 * g3 + h4 * g4
-                        else -> subThump * 0.32f + h1 * 0.64f + h2 * (g2 * 0.88f) + h3 * (g3 * 0.82f) + h4 * (g4 * 0.72f)
-                    } * pulseDepth
+                    val g2 = 0.48f + loadBright * 0.26f
+                    val g3 = 0.18f + loadBright * 0.22f
+                    val g4 = 0.04f + loadBright * 0.14f
 
-                    // Silky 2-pole warm muffler low-pass (smoothly opens up with throttle, never harsh or crackly)
-                    val mufflerCut = (0.052f + loadBright * 0.105f) *
+                    val harmonicMix = (when (prof.engineChar) {
+                        1, 7 -> subThump * 0.64f + h1 * 0.78f + h2 * (g2 * 1.05f) + h3 * (g3 * 0.86f) + h4 * g4
+                        4 -> subThump * 0.58f + h1 * 0.72f + h2 * (g2 * 1.00f) + h3 * (g3 * 1.00f) + h4 * (g4 * 0.85f) + v8Cross
+                        0, 6 -> subThump * 0.60f + h1 * 0.76f + h2 * (g2 * 0.96f) + h3 * g3 + h4 * g4
+                        else -> subThump * 0.62f + h1 * 0.80f + h2 * (g2 * 0.90f) + h3 * (g3 * 0.82f) + h4 * (g4 * 0.72f)
+                    } * pulseDepth) + overlapRoar
+
+                    // Warm deep muffler low-pass tuned to preserve heavy diesel chest bass
+                    val mufflerCut = (0.044f + loadBright * 0.095f) *
                         prof.mufflerCutoff.coerceIn(0.88f, 1.12f) *
                         (if (hoodOpenNow) 1.18f else 1.0f)
-                    val safeCut = mufflerCut.coerceIn(0.042f, 0.175f)
+                    val safeCut = mufflerCut.coerceIn(0.038f, 0.165f)
                     dieselLp1 += (harmonicMix - dieselLp1) * safeCut
-                    dieselLp2 += (dieselLp1 - dieselLp2) * (safeCut * 1.18f)
-                    dieselLp3 += (dieselLp2 - dieselLp3) * 0.38f
+                    dieselLp2 += (dieselLp1 - dieselLp2) * (safeCut * 1.14f)
+                    dieselLp3 += (dieselLp2 - dieselLp3) * 0.42f
 
-                    // Gentle chest-warmth resonance around exhaust stack fundamental
-                    val stackCut = (0.020f + loadBright * 0.014f).coerceIn(0.016f, 0.038f)
+                    // Deep chest-thump exhaust stack resonance
+                    val stackCut = (0.018f + loadBright * 0.012f).coerceIn(0.014f, 0.034f)
                     stackRes1 += (dieselLp2 - stackRes1) * stackCut
-                    val exhaustWarmth = stackRes1 * (0.18f + smoothThrottle * 0.16f)
+                    val exhaustWarmth = stackRes1 * (0.38f + smoothThrottle * 0.24f)
 
-                    // Calm steady idle in Neutral; rich progressive swell under throttle!
-                    val engFade = ((smoothRpm - 100f) / 480f).coerceIn(0f, 1f)
-                    val speedPresence = (speedKmh / 100f).coerceIn(0f, 1f) * 0.14f
+                    // Strong, deep, always-present engine sound even at idle; roaring swell on throttle!
+                    val engFade = ((smoothRpm - 100f) / 420f).coerceIn(0f, 1f)
+                    val speedPresence = (speedKmh / 100f).coerceIn(0f, 1f) * 0.16f
                     val throttleDynamics = if (inNeutral && smoothThrottle < 0.08f) {
-                        0.38f // Quiet, clear, rhythmic idle
+                        0.78f // Strong, deep steady diesel idle
                     } else {
-                        0.44f + smoothThrottle * 0.62f + speedPresence + rpmFrac * 0.22f
+                        0.82f + smoothThrottle * 0.56f + speedPresence + rpmFrac * 0.24f
                     }
 
                     // Brief smooth torque-interrupt space on auto shifts
                     val clutchDipMult = if (autoClutchTimer > 0f) {
                         val frac = 1f - (autoClutchTimer / autoClutchDur).coerceIn(0f, 1f)
                         when {
-                            frac < 0.28f -> 1f - (frac / 0.28f) * 0.68f
-                            frac < 0.62f -> 0.32f
-                            else -> 0.32f + ((frac - 0.62f) / 0.38f) * 0.68f
+                            frac < 0.28f -> 1f - (frac / 0.28f) * 0.62f
+                            frac < 0.62f -> 0.38f
+                            else -> 0.38f + ((frac - 0.62f) / 0.38f) * 0.62f
                         }
                     } else 1f
 
-                    dieselSample = (dieselLp3 * 0.96f + exhaustWarmth) *
-                        throttleDynamics * catchVolBoost * engFade * clutchDipMult * 0.86f
+                    dieselSample = (dieselLp3 * 1.06f + exhaustWarmth) *
+                        throttleDynamics * catchVolBoost * engFade * clutchDipMult * 1.05f
 
-                    // Crisp alternating two-tone Jake Brake ("TO... CO... TO... CO...") with exact silence gaps!
+                    // Deep, booming, MUCH louder two-tone Jake Brake ("TO... CO... TO... CO...")!
                     if (jake) {
                         val jakeCycleHz = (2.6f + rpmFrac * 2.8f).coerceIn(2.6f, 5.4f)
                         jakeModPhase += jakeCycleHz * dt
                         if (jakeModPhase >= 1f) jakeModPhase -= 1f
 
                         var popEnv = 0f
-                        var popHz = 96f
-                        if (jakeModPhase < 0.34f) {
-                            // Low rounded "TO" compression burst
-                            val u = jakeModPhase / 0.34f
-                            popEnv = sin(u * PI.toFloat()) * (1f - u * 0.35f)
-                            popHz = 108f - u * 32f
-                        } else if (jakeModPhase in 0.50f..0.84f) {
-                            // Higher crisp "CO" compression burst
-                            val u = (jakeModPhase - 0.50f) / 0.34f
-                            popEnv = sin(u * PI.toFloat()) * (1f - u * 0.35f)
-                            popHz = 154f - u * 42f
+                        var popHz = 68f
+                        if (jakeModPhase < 0.36f) {
+                            // Deep booming "TO" compression burst
+                            val u = jakeModPhase / 0.36f
+                            popEnv = sin(u * PI.toFloat()) * (1f - u * 0.28f)
+                            popHz = 82f - u * 26f
+                        } else if (jakeModPhase in 0.48f..0.84f) {
+                            // Punchy deep "CO" compression burst
+                            val u = (jakeModPhase - 0.48f) / 0.36f
+                            popEnv = sin(u * PI.toFloat()) * (1f - u * 0.28f)
+                            popHz = 114f - u * 34f
                         }
 
                         val jakeWave = if (popEnv > 0.001f) {
                             jakeTonePhase += popHz * dt
                             if (jakeTonePhase >= 1f) jakeTonePhase -= 1f
-                            (sin(jakeTonePhase * twoPi) * 0.72f +
-                                sin(jakeTonePhase * 2f * twoPi) * 0.28f) * popEnv * popEnv
+                            val rawJake = (sin(jakeTonePhase * 0.5f * twoPi) * 0.56f +
+                                sin(jakeTonePhase * twoPi) * 0.78f +
+                                sin(jakeTonePhase * 2f * twoPi) * 0.26f) * (0.45f + 0.55f * popEnv)
+                            tanh((rawJake * 1.45f).toDouble()).toFloat() * popEnv
                         } else {
                             jakeTonePhase = 0f
                             0f
                         }
-                        // Duck normal diesel low so "TO... CO... TO... CO..." pops cleanly without overlap!
-                        dieselSample = dieselSample * 0.14f + jakeWave * 0.68f * prof.jakeMul.coerceIn(0.85f, 1.25f)
+                        // Duck normal diesel low so deep booming "TO... CO... TO... CO..." hits hard and loud!
+                        dieselSample = dieselSample * 0.12f + jakeWave * 1.24f * prof.jakeMul.coerceIn(0.90f, 1.28f)
                     } else {
                         jakeModPhase = 0f
                         jakeTonePhase = 0f
@@ -992,18 +1003,18 @@ class TruckAudioEngine : TruckAudioCallbacks {
                     fxSample += (airBandLp * 0.55f + noiseLp * 0.25f) * p * p * aiSemiHissStrength
                 }
 
-                // Clean transparent master bus with soft-knee peak guard only (ZERO harmonic coloration or crackle!)
-                val preMix = ((dieselSample + turboSample) * eVol * 0.88f) + (fxSample * sVol * 0.70f)
+                // Louder clean master bus with transparent soft-knee peak guard (zero clipping/crackle)
+                val preMix = ((dieselSample + turboSample) * eVol * 1.18f) + (fxSample * sVol * 1.08f)
                 val mag = kotlin.math.abs(preMix)
-                val cleanOut = if (mag > 0.78f) {
-                    val excess = mag - 0.78f
-                    val limited = 0.78f + excess / (1f + excess * 4.5f)
+                val cleanOut = if (mag > 0.86f) {
+                    val excess = mag - 0.86f
+                    val limited = 0.86f + excess / (1f + excess * 4.8f)
                     if (preMix >= 0f) limited else -limited
                 } else {
                     preMix
                 }
-                val finalSample = cleanOut * 0.62f * muteGain
-                pcm[i] = (finalSample.coerceIn(-0.92f, 0.92f) * 32767f).toInt().toShort()
+                val finalSample = cleanOut * 0.94f * muteGain
+                pcm[i] = (finalSample.coerceIn(-0.98f, 0.98f) * 32767f).toInt().toShort()
             }
 
             runCatching { track.write(pcm, 0, bufferSamples) }.onFailure { break }

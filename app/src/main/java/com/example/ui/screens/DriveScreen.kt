@@ -1051,7 +1051,7 @@ fun DriveScreen(
                                         .height(48.dp)
                                         .testTag("btn_exit_to_couple")
                                 ) {
-                                    Text("Bajar para enganchar mangueras", fontWeight = FontWeight.Bold)
+                                    Text("Bajar para conectar mangueras", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -1486,7 +1486,7 @@ private fun WalkAroundInspectionOverlay(
                             ) {
                                 Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
                                     Text(
-                                        text = "Conectar mangueras y enganchar",
+                                        text = "Conectar mangueras",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFF002013)
@@ -1880,17 +1880,17 @@ private fun WindshieldRainOverlay(
         clipGlassPath.close()
 
         val intensity = rainIntensity.coerceIn(0f, 1f)
-        val filmAlpha = (0.18f + intensity * 0.42f).coerceIn(0f, 0.62f)
-        val shimmer = sin(flowTime * 1.9f) * 0.03f
+        val wetTintAlpha = (0.06f + intensity * 0.14f).coerceIn(0f, 0.22f)
+        val shimmer = sin(flowTime * 1.9f) * 0.015f
 
         clipPath(clipGlassPath) {
-            // 1. Thick translucent flooded water haze across the entire windshield (creates wet blurry glass look)
+            // 1. Transparent dark-blue wet glass tint (ZERO milky white film — keeps world visible & soaked)
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color(0xFFD6EAFA).copy(alpha = (filmAlpha * 0.92f + shimmer).coerceIn(0f, 0.68f)),
-                        Color(0xFFBBD7EE).copy(alpha = (filmAlpha * 0.78f).coerceIn(0f, 0.58f)),
-                        Color(0xFFCEE6F8).copy(alpha = (filmAlpha * 1.05f - shimmer).coerceIn(0f, 0.72f))
+                        Color(0xFF0A1622).copy(alpha = (wetTintAlpha * 1.15f + shimmer).coerceIn(0f, 0.24f)),
+                        Color(0xFF102233).copy(alpha = (wetTintAlpha * 0.65f).coerceIn(0f, 0.16f)),
+                        Color(0xFF081420).copy(alpha = (wetTintAlpha * 1.05f - shimmer).coerceIn(0f, 0.22f))
                     ),
                     startY = minY,
                     endY = maxY
@@ -1899,18 +1899,18 @@ private fun WindshieldRainOverlay(
                 size = androidx.compose.ui.geometry.Size(spanW, spanH)
             )
 
-            // 2. Soft blurred condensation / pooled water clouds warping the view across the glass
-            for (p in 0 until 6) {
-                val uDrift = ((p * 0.19f + sin(flowTime * 0.42f + p * 1.3f) * 0.06f)).coerceIn(0.05f, 0.95f)
-                val vDrift = ((p * 0.23f + flowTime * (0.08f + (p % 3) * 0.03f)) % 1.0f)
+            // 2. Soft transparent refractive water patches (cool dark-edge lens warping feel, never white haze)
+            for (p in 0 until 8) {
+                val uDrift = ((p * 0.135f + 0.06f + sin(flowTime * 0.45f + p * 1.4f) * 0.05f)).coerceIn(0.05f, 0.95f)
+                val vDrift = ((p * 0.19f + flowTime * (0.11f + (p % 3) * 0.035f)) % 1.0f)
                 val cx = minX + spanW * uDrift
                 val cy = minY + spanH * vDrift
-                val rad = spanW * (0.18f + (p % 3) * 0.06f)
+                val rad = spanW * (0.09f + (p % 3) * 0.045f)
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            Color(0xFFEAF6FF).copy(alpha = (0.11f + intensity * 0.16f)),
-                            Color(0xFFC2DFF4).copy(alpha = (0.05f + intensity * 0.08f)),
+                            Color(0xFF0D1E2E).copy(alpha = 0.05f + intensity * 0.06f),
+                            Color(0xFF4F82A8).copy(alpha = 0.04f + intensity * 0.05f),
                             Color.Transparent
                         ),
                         center = Offset(cx, cy),
@@ -1921,14 +1921,14 @@ private fun WindshieldRainOverlay(
                 )
             }
 
-            // 3. Broad transparent sheets of water rushing down the glass (zero dotted beads)
-            val windShear = (speedKmh / 140f).coerceIn(0f, 0.12f)
+            // 3. Clear glassy flowing water rivulets & refraction streaks with faint dark rim + specular edge
+            val windShear = (speedKmh / 140f).coerceIn(0f, 0.14f)
             for (i in sheetBands.indices) {
                 val b = sheetBands[i]
-                val uWave = (b.u + sin(flowTime * 1.6f + b.clearedCooldown) * 0.018f).coerceIn(0f, 1f)
+                val uWave = (b.u + sin(flowTime * 1.8f + b.clearedCooldown) * 0.016f).coerceIn(0f, 1f)
                 val vEnd = b.v.coerceIn(-0.1f, 1.15f)
-                val vStart = (b.v - b.streak).coerceIn(-0.2f, 1.15f)
-                val uTop = (uWave - (if (uWave < 0.5f) -1f else 1f) * windShear * 0.3f).coerceIn(0f, 1f)
+                val vStart = (b.v - b.streak * 0.85f).coerceIn(-0.2f, 1.15f)
+                val uTop = (uWave - (if (uWave < 0.5f) -1f else 1f) * windShear * 0.35f).coerceIn(0f, 1f)
 
                 val topX = tlX + (trX - tlX) * uTop
                 val topY = tlY + (trY - tlY) * uTop
@@ -1936,13 +1936,33 @@ private fun WindshieldRainOverlay(
                 val botY = blY + (brY - blY) * uWave
                 val p0 = Offset(topX + (botX - topX) * vStart, topY + (botY - topY) * vStart)
                 val p1 = Offset(topX + (botX - topX) * vEnd, topY + (botY - topY) * vEnd)
-                val ribbonAlpha = (b.alpha * (0.45f + intensity * 0.85f)).coerceIn(0f, 0.34f)
+                val streamW = (b.radius * spanW * 0.42f).coerceIn(4f, 22f)
+                val rimAlpha = (0.10f + intensity * 0.16f).coerceIn(0f, 0.28f)
+
+                // Soft dark refraction shadow edge
                 drawLine(
                     brush = Brush.linearGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color(0xFFE6F5FF).copy(alpha = ribbonAlpha),
-                            Color(0xFFCDE8FB).copy(alpha = ribbonAlpha * 0.65f),
+                            Color(0xFF07131E).copy(alpha = rimAlpha * 0.85f),
+                            Color(0xFF0B1C2B).copy(alpha = rimAlpha * 0.55f),
+                            Color.Transparent
+                        ),
+                        start = Offset(p0.x + 1.5f, p0.y),
+                        end = Offset(p1.x + 1.5f, p1.y)
+                    ),
+                    start = Offset(p0.x + 1.5f, p0.y),
+                    end = Offset(p1.x + 1.5f, p1.y),
+                    strokeWidth = streamW * 1.15f,
+                    cap = StrokeCap.Round
+                )
+                // Crisp clear glassy interior glint
+                drawLine(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFF9ACAE8).copy(alpha = rimAlpha * 0.62f),
+                            Color(0xFFCDE9FC).copy(alpha = rimAlpha * 0.38f),
                             Color.Transparent
                         ),
                         start = p0,
@@ -1950,12 +1970,24 @@ private fun WindshieldRainOverlay(
                     ),
                     start = p0,
                     end = p1,
-                    strokeWidth = b.radius * spanW,
+                    strokeWidth = (streamW * 0.36f).coerceAtLeast(1.8f),
                     cap = StrokeCap.Round
+                )
+                // Leading water bead with transparent center, dark rim & tiny sky highlight
+                val beadR = (streamW * 0.42f).coerceIn(2.5f, 8.5f)
+                drawCircle(
+                    color = Color(0xFF0A1B2A).copy(alpha = rimAlpha * 0.95f),
+                    radius = beadR,
+                    center = p1
+                )
+                drawCircle(
+                    color = Color(0xFF9CD0F2).copy(alpha = rimAlpha * 0.72f),
+                    radius = beadR * 0.44f,
+                    center = Offset(p1.x - beadR * 0.25f, p1.y - beadR * 0.25f)
                 )
             }
 
-            // 4. Crisp squeegee-cleared fan arcs erased smoothly through the blurred water film (DstOut)
+            // 4. Crisp squeegee-cleared fan arcs erased smoothly through the wet film (DstOut)
             val pivots = renderer.wiperPivotsScreen
             val lpX = (pivots?.get(0) ?: 0.36f) * w
             val lpY = (pivots?.get(1) ?: 0.62f) * h
@@ -1975,7 +2007,7 @@ private fun WindshieldRainOverlay(
                 val dy = -cos(rad)
                 if (lClear > 0.02f) {
                     drawLine(
-                        color = Color.Black.copy(alpha = (lClear * 0.92f).coerceIn(0f, 0.94f)),
+                        color = Color.Black.copy(alpha = (lClear * 0.96f).coerceIn(0f, 0.98f)),
                         start = Offset(lpX + dx * innerStart, lpY + dy * innerStart),
                         end = Offset(lpX + dx * bladeLen, lpY + dy * bladeLen),
                         strokeWidth = strokeW,
@@ -1985,7 +2017,7 @@ private fun WindshieldRainOverlay(
                 }
                 if (rClear > 0.02f) {
                     drawLine(
-                        color = Color.Black.copy(alpha = (rClear * 0.92f).coerceIn(0f, 0.94f)),
+                        color = Color.Black.copy(alpha = (rClear * 0.96f).coerceIn(0f, 0.98f)),
                         start = Offset(rpX + dx * innerStart, rpY + dy * innerStart),
                         end = Offset(rpX + dx * bladeLen, rpY + dy * bladeLen),
                         strokeWidth = strokeW,
@@ -1995,24 +2027,24 @@ private fun WindshieldRainOverlay(
                 }
             }
 
-            // 5. Subtle translucent white water-edge wake ahead of active moving wiper blades
+            // 5. Subtle translucent glassy wake ahead of moving wiper blades
             if (wipersOn) {
                 val wRad = Math.toRadians((-84f + (wiperAngleNorm + 1f) * 54f).toDouble()).toFloat()
                 val wdx = sin(wRad)
                 val wdy = -cos(wRad)
-                val wakeColor = Color(0xFFF0F9FF).copy(alpha = 0.24f + intensity * 0.26f)
+                val wakeColor = Color(0xFFBFE2FA).copy(alpha = 0.16f + intensity * 0.18f)
                 drawLine(
                     color = wakeColor,
                     start = Offset(lpX + wdx * innerStart, lpY + wdy * innerStart),
                     end = Offset(lpX + wdx * bladeLen, lpY + wdy * bladeLen),
-                    strokeWidth = 6f,
+                    strokeWidth = 4.5f,
                     cap = StrokeCap.Round
                 )
                 drawLine(
                     color = wakeColor,
                     start = Offset(rpX + wdx * innerStart, rpY + wdy * innerStart),
                     end = Offset(rpX + wdx * bladeLen, rpY + wdy * bladeLen),
-                    strokeWidth = 6f,
+                    strokeWidth = 4.5f,
                     cap = StrokeCap.Round
                 )
             }

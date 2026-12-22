@@ -8,7 +8,10 @@ import com.example.data.TruckPaintLivery
 import com.example.simulation.PropKind
 import com.example.simulation.RoadNode
 import com.example.simulation.TrafficVehicleType
+import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.sin
 
 object LowPolyMeshBuilder {
@@ -613,51 +616,82 @@ object LowPolyMeshBuilder {
                 else -> 2.66f
             }
             val topRoofY = 1.00f + cabHeight
+            // Sculpted rounded lower cab deck & continuous solid side skirts
             b.addBox(0f, 1.24f, cabCenterZ, 2.48f, 0.48f, cabLen, pR * 0.95f, pG * 0.95f, pB * 0.95f)
             val noseStartZ = 1.18f
             val noseLen = (cabFrontZ - noseStartZ).coerceAtLeast(0.50f)
             val noseCenterZ = (cabFrontZ + noseStartZ) * 0.5f
-            b.addBox(0f, 1.56f, noseCenterZ, 2.48f, 1.10f, noseLen, pR, pG, pB)
+            // Rounded front bulkhead nose block connecting windshield base flush to grille
+            b.addTaperedBox(0f, 1.02f, noseCenterZ, 2.48f, noseLen, 2.42f, noseLen * 0.96f, 1.12f, r = pR, g = pG, b = pB)
+            // Solid flush rear cab wall sealing back edge
             b.addBox(0f, 1.00f + cabHeight * 0.5f, cabBackZ + 0.08f, 2.48f, cabHeight, 0.18f, pR, pG, pB)
             for (side in floatArrayOf(-1f, 1f)) {
-                b.addBox(side * 1.18f, 2.10f, -0.26f, 0.12f, 1.52f, 0.34f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
-                b.addTaperedBox(side * 1.15f, 2.10f, cabFrontZ - 0.04f, 0.16f, 0.16f, 0.14f, 0.14f, 1.08f, topDz = -0.10f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
-                b.addBox(side * 1.22f, 1.22f, 1.55f, 0.18f, 0.38f, 1.32f, wellR, wellG, wellB)
-                b.addBox(side * 1.24f, 1.40f, 1.55f, 0.18f, 0.14f, 1.36f, pR, pG, pB)
-                b.addBox(side * 1.21f, 2.26f, cabBackZ - 0.24f, 0.10f, 2.38f, 0.54f, pR * 0.94f, pG * 0.94f, pB * 0.94f)
+                // Solid B-pillars / rear sleeper side quarters connecting flush to rear wall
+                b.addBox(side * 1.19f, 2.14f, -0.26f, 0.12f, 1.56f, 0.38f, pR * 0.95f, pG * 0.95f, pB * 0.95f)
+                // Cleanly sloped front A-pillars anchored at cabFrontZ
+                b.addTaperedBox(side * 1.16f, 2.12f, cabFrontZ - 0.06f, 0.16f, 0.18f, 0.14f, 0.15f, 1.06f, topDz = -0.14f, r = pR * 0.94f, g = pG * 0.94f, b = pB * 0.94f)
+                // Side forward window cheek panels bridging A-pillar back to door opening (no floating gaps!)
+                b.addBox(side * 1.20f, 2.16f, (cabFrontZ + noseStartZ) * 0.5f, 0.10f, 0.18f, noseLen * 0.96f, pR * 0.96f, pG * 0.96f, pB * 0.96f)
+                b.addBox(side * 1.20f, 3.04f, (cabFrontZ + noseStartZ) * 0.5f, 0.10f, 0.18f, noseLen * 0.96f, pR * 0.98f, pG * 0.98f, pB * 0.98f)
+                // Smooth wheel arch fenders over front steer axle
+                HighPolyGeom.addSmoothArchFender(
+                    b, side * 1.12f, 0.52f, 1.55f, 0.58f, 0.62f,
+                    pR, pG, pB, wellR, wellG, wellB, segs = 24
+                )
+                b.addBox(side * 1.22f, 1.38f, 1.55f, 0.18f, 0.14f, 1.34f, pR, pG, pB)
+                // Rear aerodynamic side deflectors placed strictly BEHIND exhaust stacks (zero clipping!)
+                b.addBox(side * 1.21f, 2.30f, cabBackZ - 0.42f, 0.08f, 2.28f, 0.28f, pR * 0.94f, pG * 0.94f, pB * 0.94f)
                 // Crisp horizontal signature stripe wrapping side
-                b.addBox(side * 1.255f, 1.72f, cabCenterZ + 0.15f, 0.03f, 0.22f, cabLen * 0.92f, aR, aG, aB)
-                b.addBox(side * 1.26f, 1.85f, cabCenterZ + 0.15f, 0.02f, 0.05f, cabLen * 0.92f, cR, cG, cB)
+                b.addBox(side * 1.255f, 1.72f, cabCenterZ + 0.12f, 0.03f, 0.22f, cabLen * 0.92f, aR, aG, aB)
+                b.addBox(side * 1.26f, 1.85f, cabCenterZ + 0.12f, 0.02f, 0.05f, cabLen * 0.92f, cR, cG, cB)
             }
+            // Right passenger door & window frame flush with side walls (±1.20)
             val euroDoorLen = (noseStartZ + 0.22f).coerceAtLeast(1.10f)
             val euroDoorMidZ = (noseStartZ - 0.22f) * 0.5f
-            b.addBox(-1.20f, 1.78f, euroDoorMidZ, 0.08f, 0.74f, euroDoorLen, pR, pG, pB)
-            b.addBox(-1.25f, 1.94f, 0.08f, 0.03f, 0.07f, 0.22f, cR, cG, cB)
-            b.addBox(-1.20f, 2.52f, noseStartZ - 0.04f, 0.07f, 0.76f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
-            b.addBox(-1.20f, 2.52f, -0.14f, 0.07f, 0.76f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            b.addBox(-1.20f, 1.78f, euroDoorMidZ, 0.09f, 0.76f, euroDoorLen, pR, pG, pB)
+            b.addBox(-1.255f, 1.94f, 0.08f, 0.03f, 0.07f, 0.22f, cR, cG, cB)
+            b.addBox(-1.20f, 2.52f, noseStartZ - 0.04f, 0.08f, 0.78f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            b.addBox(-1.20f, 2.52f, -0.14f, 0.08f, 0.78f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+            b.addBox(-1.20f, 2.94f, euroDoorMidZ, 0.08f, 0.10f, euroDoorLen, pR * 0.92f, pG * 0.92f, pB * 0.92f)
+            // Driver-side upper header rail & rear jamb so hinged door closes seamlessly
+            b.addBox(1.20f, 2.94f, euroDoorMidZ, 0.08f, 0.10f, euroDoorLen, pR * 0.92f, pG * 0.92f, pB * 0.92f)
             if (includeHood) {
-                b.addBox(0f, 2.56f, cabFrontZ - 0.05f, 2.28f, 0.88f, 0.06f, glR, glG, glB)
+                b.addBox(0f, 2.56f, cabFrontZ - 0.09f, 2.26f, 0.88f, 0.06f, glR, glG, glB)
                 b.addBox(-1.22f, 2.54f, euroDoorMidZ, 0.04f, 0.70f, euroDoorLen * 0.92f, glR, glG, glB)
                 b.addBox(1.22f, 2.54f, euroDoorMidZ, 0.04f, 0.70f, euroDoorLen * 0.92f, glR, glG, glB)
+                // Also render closed left driver door in garage/showroom preview
+                b.addBox(1.20f, 1.78f, euroDoorMidZ, 0.09f, 0.76f, euroDoorLen, pR, pG, pB)
+                b.addBox(1.255f, 1.94f, 0.08f, 0.03f, 0.07f, 0.22f, cR, cG, cB)
+                b.addBox(1.20f, 2.52f, noseStartZ - 0.04f, 0.08f, 0.78f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
+                b.addBox(1.20f, 2.52f, -0.14f, 0.08f, 0.78f, 0.09f, pR * 0.90f, pG * 0.90f, pB * 0.90f)
             }
-            b.addBox(0f, 3.16f, cabCenterZ, 2.46f, 0.20f, cabLen * 0.97f, pR * 1.02f, pG * 1.02f, pB * 1.02f)
-            if (topRoofY > 3.28f) {
-                b.addBox(0f, (3.24f + topRoofY) * 0.5f, cabCenterZ - 0.08f, 2.40f, topRoofY - 3.24f, cabLen * 0.92f, pR * 1.03f, pG * 1.03f, pB * 1.03f)
+            // Smooth lofted Euro roof fairing crown (no flat brick roof!)
+            val roofBaseY = 3.06f
+            val roofPeakY = topRoofY + 0.40f
+            val euroRoof = Array(10) { ri ->
+                val t = ri / 9f
+                val rz = (cabBackZ + 0.04f) + (cabLen - 0.08f) * t
+                val slopeF = sin(t * PI.toFloat()).pow(0.45f)
+                val h = (roofPeakY - roofBaseY) * (0.65f + 0.35f * (1f - t * 0.55f))
+                Array(17) { ui ->
+                    val u = (ui / 16f) * 2f - 1f
+                    val x = u * (1.23f - 0.05f * t * t)
+                    val y = roofBaseY + (1f - u * u * u * u).coerceAtLeast(0f).pow(0.55f) * h * (0.55f + 0.45f * slopeF)
+                    HighPolyGeom.V3(x, y, rz)
+                }
             }
-            b.addTaperedBox(0f, topRoofY, cabCenterZ - 0.14f, 2.42f, cabLen * 0.88f, 2.04f, cabLen * 0.56f, 0.42f, topDz = -0.22f, r = pR * 1.04f, g = pG * 1.04f, b = pB * 1.04f)
+            HighPolyGeom.emitLoftedGrid(b, euroRoof, closedU = false, pR * 1.03f, pG * 1.03f, pB * 1.03f, flip = true)
             // Deep glossy overhanging sun visor
-            b.addTaperedBox(0f, 3.06f, cabFrontZ + 0.06f, 2.40f, 0.34f, 2.30f, 0.24f, 0.24f, topDz = -0.05f, r = visR, g = visG, b = visB)
+            b.addTaperedBox(0f, 3.06f, cabFrontZ + 0.04f, 2.38f, 0.32f, 2.28f, 0.22f, 0.22f, topDz = -0.05f, r = visR, g = visG, b = visB)
             for (lx in floatArrayOf(-0.88f, -0.44f, 0f, 0.44f, 0.88f)) {
-                b.addBox(lx, topRoofY + 0.06f, cabFrontZ - 0.10f, 0.14f, 0.08f, 0.10f, 1.0f, 0.66f, 0.08f)
+                b.addCylinderZ(lx, topRoofY + 0.08f, cabFrontZ - 0.14f, cabFrontZ - 0.04f, 0.046f, 12, 1.0f, 0.66f, 0.08f)
             }
-            val gZ = cabFrontZ + 0.05f
-            b.addTaperedBox(0f, 0.92f, gZ, 1.92f, 0.14f, 2.02f, 0.12f, 1.10f, r = wellR, g = wellG, b = wellB)
-            for (sy in floatArrayOf(1.12f, 1.38f, 1.64f, 1.90f)) {
-                b.addBox(0f, sy, gZ + 0.07f, 1.72f, 0.09f, 0.05f, cR, cG, cB)
-            }
+            // Front bumper fascia & round recessed headlights (flush with cabFrontZ, zero overlap with hinged grille)
+            val gZ = cabFrontZ + 0.04f
+            b.addTaperedBox(0f, 0.92f, gZ, 1.96f, 0.14f, 2.02f, 0.12f, 1.08f, r = wellR, g = wellG, b = wellB)
             for (sx in floatArrayOf(-1.00f, 1.00f)) {
-                b.addBox(sx, 0.86f, gZ, 0.44f, 0.24f, 0.08f, wellR, wellG, wellB)
-                b.addBox(sx, 0.86f, gZ + 0.04f, 0.36f, 0.16f, 0.03f, 0.98f, 0.99f, 1.0f)
+                b.addBox(sx, 0.86f, gZ + 0.01f, 0.44f, 0.24f, 0.08f, wellR, wellG, wellB)
+                b.addCylinderZ(sx, 0.86f, gZ + 0.03f, gZ + 0.06f, 0.085f, 16, 0.98f, 0.99f, 1.0f, domedCaps = true)
             }
             // Twin rear chrome stacks (24-seg smooth round pipes; LOCKED at z = -0.55f for ExhaustSmokeSystem!)
             for (sx in floatArrayOf(-1.22f, 1.22f)) {
@@ -1581,203 +1615,252 @@ object LowPolyMeshBuilder {
 
         when (type) {
             TrailerType.DRY_VAN -> {
-                // High-poly aluminum dry van with lofted domed roof cap, curved rub rails, chrome corner fairings & round light bezels
-                b.addTaperedBox(0f, 1.28f, -5.6f, 2.50f, 11.36f, 2.46f, 11.28f, 2.54f, r = 0.95f, g = 0.96f, b = 0.98f)
-                val roofGrid = Array(10) { i ->
-                    val z = -11.24f + (i / 9f) * 11.28f
-                    Array(15) { j ->
-                        val u = (j / 14f) * 2f - 1f
-                        HighPolyGeom.V3(u * 1.23f, 3.82f + (1f - u * u) * 0.18f, z)
+                // High-poly sculpted aerodynamic Dry Van with smooth lofted rounded-corner body & curved nose fairing
+                val dvZSteps = 18
+                val dvUSteps = 28
+                val dvGrid = Array(dvZSteps + 1) { zi ->
+                    val t = zi.toFloat() / dvZSteps
+                    val z = -11.28f + 11.34f * t
+                    // Gently taper front nose corners inward for smooth non-boxy aero look
+                    val noseCurve = if (t > 0.92f) 1f - ((t - 0.92f) / 0.08f).pow(2f) * 0.06f else 1f
+                    val hw = 1.255f * noseCurve
+                    val botY = 1.28f
+                    val midY = 2.58f
+                    val halfH = 1.32f
+                    Array(dvUSteps + 1) { ui ->
+                        val a = (ui.toFloat() / dvUSteps) * (2f * PI.toFloat())
+                        val ca = cos(a); val sa = sin(a)
+                        val x = (if (ca >= 0f) 1f else -1f) * abs(ca).pow(0.18f) * hw
+                        val dome = if (sa > 0f) 0.16f * (1f - (x / hw) * (x / hw)) * sa else 0f
+                        val y = midY + (if (sa >= 0f) 1f else -1f) * abs(sa).pow(0.18f) * halfH + dome
+                        HighPolyGeom.V3(x, y.coerceAtLeast(botY), z)
                     }
                 }
-                HighPolyGeom.emitLoftedGrid(b, roofGrid, closedU = false, aluR, aluG, aluB, flip = true)
-                for (side in listOf(-1f, 1f)) {
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.245f, 1.32f, -5.6f, 11.34f, 0.036f, 0.088f, aluR * 0.90f, aluG * 0.90f, aluB * 0.90f, rings = 22)
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.225f, 3.81f, -5.6f, 11.26f, 0.048f, 0.064f, aluR * 0.88f, aluG * 0.88f, aluB * 0.88f, rings = 22)
+                HighPolyGeom.emitLoftedGrid(b, dvGrid, closedU = true, 0.95f, 0.96f, 0.98f, flip = false)
+                // Smooth rounded domed front bulkhead cap & recessed rear double-door frame
+                val noseCap = Array(7) { rIdx ->
+                    val tr = rIdx / 6f
+                    val z = 0.06f + sin(tr * PI.toFloat() * 0.5f) * 0.18f
+                    val sc = cos(tr * PI.toFloat() * 0.5f).coerceAtLeast(0.02f)
+                    Array(dvUSteps + 1) { ui ->
+                        val a = (ui.toFloat() / dvUSteps) * (2f * PI.toFloat())
+                        val ca = cos(a); val sa = sin(a)
+                        val x = (if (ca >= 0f) 1f else -1f) * abs(ca).pow(0.20f) * 1.18f * sc
+                        val y = 2.58f + (if (sa >= 0f) 1f else -1f) * abs(sa).pow(0.20f) * 1.30f * sc
+                        HighPolyGeom.V3(x, y, z)
+                    }
                 }
-                for (i in 0 until 28) {
-                    val rz = -0.35f - i * 0.40f
-                    b.addBox(0f, 2.55f, rz, 2.515f, 2.38f, 0.034f, 0.84f, 0.86f, 0.90f)
-                    if (i == 0 || i == 14 || i == 27) {
+                HighPolyGeom.emitLoftedGrid(b, noseCap, closedU = true, aluR, aluG, aluB, flip = false)
+                for (side in listOf(-1f, 1f)) {
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.255f, 1.33f, -5.6f, 11.30f, 0.042f, 0.088f, aluR * 0.90f, aluG * 0.90f, aluB * 0.90f, rings = 28)
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.225f, 3.84f, -5.6f, 11.24f, 0.056f, 0.072f, aluR * 0.88f, aluG * 0.88f, aluB * 0.88f, rings = 28)
+                }
+                for (i in 0 until 26) {
+                    val rz = -0.35f - i * 0.43f
+                    b.addBox(0f, 2.56f, rz, 2.52f, 2.34f, 0.032f, 0.86f, 0.88f, 0.91f)
+                    if (i == 0 || i == 13 || i == 25) {
                         for (side in listOf(-1f, 1f)) {
-                            b.addCylinderZ(side * 1.262f, 1.36f, rz - 0.06f, rz + 0.06f, 0.042f, 12, 1.0f, 0.64f, 0.08f)
-                            b.addCylinderZ(side * 1.248f, 3.79f, rz - 0.05f, rz + 0.05f, 0.038f, 12, 1.0f, 0.62f, 0.08f)
+                            b.addCylinderZ(side * 1.268f, 1.36f, rz - 0.06f, rz + 0.06f, 0.044f, 16, 1.0f, 0.64f, 0.08f)
+                            b.addCylinderZ(side * 1.246f, 3.81f, rz - 0.05f, rz + 0.05f, 0.040f, 16, 1.0f, 0.62f, 0.08f)
                         }
                     }
                 }
-                HighPolyGeom.addRoundedVerticalCorner(b, -1.14f, -0.02f, 1.28f, 3.84f, 0.14f, Math.PI.toFloat() * 0.5f, Math.PI.toFloat(), chrR, chrG, chrB, segs = 20)
-                HighPolyGeom.addRoundedVerticalCorner(b, 1.14f, -0.02f, 1.28f, 3.84f, 0.14f, 0f, Math.PI.toFloat() * 0.5f, chrR, chrG, chrB, segs = 20)
+                HighPolyGeom.addRoundedVerticalCorner(b, -1.11f, -0.02f, 1.28f, 3.86f, 0.16f, Math.PI.toFloat() * 0.5f, Math.PI.toFloat(), chrR, chrG, chrB, segs = 28)
+                HighPolyGeom.addRoundedVerticalCorner(b, 1.11f, -0.02f, 1.28f, 3.86f, 0.16f, 0f, Math.PI.toFloat() * 0.5f, chrR, chrG, chrB, segs = 28)
+                // Aerodynamic curved side skirts
                 for (side in listOf(-1f, 1f)) {
                     b.addTaperedBox(side * 1.19f, 0.78f, -5.55f, 0.07f, 5.45f, 0.07f, 5.95f, 0.50f, r = 0.20f, g = 0.22f, b = 0.27f)
-                    b.addBox(side * 1.19f, 0.62f, -5.55f, 0.08f, 0.16f, 5.40f, 0.09f, 0.10f, 0.12f)
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.20f, 0.58f, -5.55f, 5.45f, 0.045f, 0.06f, 0.10f, 0.11f, 0.14f, rings = 22)
                 }
-                b.addBox(0f, 2.22f, -5.6f, 2.53f, 0.34f, 11.20f, aR, aG, aB)
-                b.addBox(0f, 2.42f, -5.6f, 2.535f, 0.06f, 11.20f, 0.96f, 0.97f, 0.99f)
-                b.addBox(0.82f, 1.72f, 0.11f, 0.22f, 0.26f, 0.05f, stR, stG, stB)
-                b.addBox(0f, 2.54f, -11.28f, 2.34f, 2.40f, 0.06f, 0.84f, 0.86f, 0.89f)
-                b.addBox(0f, 2.54f, -11.31f, 0.05f, 2.38f, 0.04f, chR, chG, chB)
+                b.addBox(0f, 2.22f, -5.6f, 2.535f, 0.34f, 11.12f, aR, aG, aB)
+                b.addBox(0f, 2.42f, -5.6f, 2.54f, 0.06f, 11.12f, 0.96f, 0.97f, 0.99f)
+                b.addBox(0.82f, 1.72f, 0.18f, 0.22f, 0.26f, 0.05f, stR, stG, stB)
+                b.addBox(0f, 2.54f, -11.29f, 2.34f, 2.42f, 0.06f, 0.84f, 0.86f, 0.89f)
+                b.addBox(0f, 2.54f, -11.32f, 0.05f, 2.40f, 0.04f, chR, chG, chB)
                 for (lx in floatArrayOf(-0.68f, -0.22f, 0.22f, 0.68f)) {
-                    b.addCylinderY(lx, 1.40f, -11.34f, 0.024f, 0.024f, 2.26f, 14, chrR, chrG, chrB)
-                    b.addBox(lx, 1.98f, -11.37f, 0.12f, 0.065f, 0.045f, 0.66f, 0.70f, 0.76f)
+                    b.addCylinderY(lx, 1.40f, -11.35f, 0.024f, 0.024f, 2.26f, 18, chrR, chrG, chrB)
+                    b.addBox(lx, 1.98f, -11.38f, 0.12f, 0.065f, 0.045f, 0.66f, 0.70f, 0.76f)
                 }
                 for (hy in floatArrayOf(1.62f, 2.24f, 2.86f, 3.48f)) {
-                    b.addBox(-1.16f, hy, -11.32f, 0.13f, 0.085f, 0.045f, chrR, chrG, chrB)
-                    b.addBox(1.16f, hy, -11.32f, 0.13f, 0.085f, 0.045f, chrR, chrG, chrB)
+                    b.addBox(-1.16f, hy, -11.33f, 0.13f, 0.085f, 0.045f, chrR, chrG, chrB)
+                    b.addBox(1.16f, hy, -11.33f, 0.13f, 0.085f, 0.045f, chrR, chrG, chrB)
                 }
                 for (side in listOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 0.92f, 1.32f, -11.32f, -11.28f, 0.095f, 18, chR, chG, chB)
-                    b.addCylinderZ(side * 0.92f, 1.32f, -11.345f, -11.31f, 0.072f, 18, 0.74f, 0.10f, 0.10f)
+                    b.addCylinderZ(side * 0.92f, 1.32f, -11.33f, -11.29f, 0.095f, 24, chR, chG, chB)
+                    b.addCylinderZ(side * 0.92f, 1.32f, -11.355f, -11.32f, 0.072f, 24, 0.74f, 0.10f, 0.10f)
                 }
                 for (ix in floatArrayOf(-0.18f, 0f, 0.18f)) {
-                    b.addCylinderZ(ix, 3.76f, -11.305f, -11.275f, 0.036f, 14, 0.76f, 0.12f, 0.10f)
+                    b.addCylinderZ(ix, 3.78f, -11.315f, -11.285f, 0.036f, 18, 0.76f, 0.12f, 0.10f)
                 }
             }
             TrailerType.REEFER -> {
-                // High-poly insulated fiberglass reefer with lofted domed roof, stainless hardware & detailed Thermo-King unit
-                b.addTaperedBox(0f, 1.28f, -5.84f, 2.50f, 10.92f, 2.46f, 10.84f, 2.60f, r = 0.97f, g = 0.98f, b = 1.0f)
-                val rRoof = Array(10) { i ->
-                    val z = -11.26f + (i / 9f) * 10.84f
-                    Array(15) { j ->
-                        val u = (j / 14f) * 2f - 1f
-                        HighPolyGeom.V3(u * 1.23f, 3.88f + (1f - u * u) * 0.16f, z)
+                // High-poly sculpted insulated fiberglass Reefer with rounded superellipse shell & curved Thermo-King shroud
+                val rfZSteps = 18
+                val rfUSteps = 28
+                val rfGrid = Array(rfZSteps + 1) { zi ->
+                    val t = zi.toFloat() / rfZSteps
+                    val z = -11.28f + 10.90f * t
+                    val hw = 1.255f
+                    val midY = 2.60f
+                    val halfH = 1.34f
+                    Array(rfUSteps + 1) { ui ->
+                        val a = (ui.toFloat() / rfUSteps) * (2f * PI.toFloat())
+                        val ca = cos(a); val sa = sin(a)
+                        val x = (if (ca >= 0f) 1f else -1f) * abs(ca).pow(0.22f) * hw
+                        val dome = if (sa > 0f) 0.18f * (1f - (x / hw) * (x / hw)) * sa else 0f
+                        val y = midY + (if (sa >= 0f) 1f else -1f) * abs(sa).pow(0.22f) * halfH + dome
+                        HighPolyGeom.V3(x, y.coerceAtLeast(1.28f), z)
                     }
                 }
-                HighPolyGeom.emitLoftedGrid(b, rRoof, closedU = false, 0.95f, 0.97f, 1.0f, flip = true)
+                HighPolyGeom.emitLoftedGrid(b, rfGrid, closedU = true, 0.97f, 0.98f, 1.0f, flip = false)
                 for (side in listOf(-1f, 1f)) {
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.25f, 1.32f, -5.84f, 10.90f, 0.036f, 0.088f, chrR, chrG, chrB, rings = 22)
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.23f, 3.82f, -5.84f, 10.82f, 0.048f, 0.064f, chrR, chrG, chrB, rings = 22)
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.255f, 1.33f, -5.84f, 10.88f, 0.042f, 0.088f, chrR, chrG, chrB, rings = 28)
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.225f, 3.86f, -5.84f, 10.82f, 0.056f, 0.072f, chrR, chrG, chrB, rings = 28)
                     b.addTaperedBox(side * 1.19f, 0.78f, -5.80f, 0.07f, 5.20f, 0.07f, 5.65f, 0.48f, r = 0.92f, g = 0.94f, b = 0.98f)
                 }
-                HighPolyGeom.addRoundedVerticalCorner(b, -1.14f, -0.44f, 1.28f, 3.88f, 0.14f, Math.PI.toFloat() * 0.5f, Math.PI.toFloat(), chrR, chrG, chrB, segs = 20)
-                HighPolyGeom.addRoundedVerticalCorner(b, 1.14f, -0.44f, 1.28f, 3.88f, 0.14f, 0f, Math.PI.toFloat() * 0.5f, chrR, chrG, chrB, segs = 20)
-                b.addTaperedBox(0f, 2.18f, -0.10f, 1.72f, 0.62f, 1.56f, 0.52f, 1.56f, r = 0.90f, g = 0.92f, b = 0.96f)
-                b.addBox(0f, 3.06f, 0.21f, 1.28f, 0.56f, 0.06f, 0.14f, 0.17f, 0.22f)
-                for (vy in floatArrayOf(2.86f, 3.00f, 3.14f, 3.28f)) {
-                    b.addBox(0f, vy, 0.245f, 1.20f, 0.04f, 0.025f, 0.62f, 0.66f, 0.72f)
+                HighPolyGeom.addRoundedVerticalCorner(b, -1.11f, -0.44f, 1.28f, 3.90f, 0.16f, Math.PI.toFloat() * 0.5f, Math.PI.toFloat(), chrR, chrG, chrB, segs = 28)
+                HighPolyGeom.addRoundedVerticalCorner(b, 1.11f, -0.44f, 1.28f, 3.90f, 0.16f, 0f, Math.PI.toFloat() * 0.5f, chrR, chrG, chrB, segs = 28)
+                // Smooth rounded aerodynamic Thermo-King cooling pod
+                val tkGrid = Array(10) { ri ->
+                    val t = ri / 9f
+                    val z = -0.38f + sin(t * PI.toFloat() * 0.5f) * 0.62f
+                    val sc = cos(t * PI.toFloat() * 0.5f).coerceAtLeast(0.18f)
+                    Array(20) { ui ->
+                        val a = (ui.toFloat() / 20f) * (2f * PI.toFloat())
+                        val ca = cos(a); val sa = sin(a)
+                        val x = (if (ca >= 0f) 1f else -1f) * abs(ca).pow(0.32f) * 0.88f * (0.72f + 0.28f * sc)
+                        val y = 2.94f + (if (sa >= 0f) 1f else -1f) * abs(sa).pow(0.32f) * 0.82f * (0.72f + 0.28f * sc)
+                        HighPolyGeom.V3(x, y, z)
+                    }
                 }
-                b.addCylinderZ(0f, 2.48f, 0.19f, 0.25f, 0.22f, 24, 0.12f, 0.14f, 0.18f)
-                b.addCylinderY(0.78f, 3.38f, -0.02f, 0.032f, 0.032f, 0.74f, 18, 0.66f, 0.70f, 0.75f)
-                b.addCylinderZ(-0.68f, 2.48f, 0.19f, 0.23f, 0.07f, 14, 0.10f, 0.96f, 0.42f)
-                b.addCylinderZ(0f, 0.88f, -3.05f, -1.80f, 0.27f, 22, aluR, aluG, aluB, domedCaps = true)
-                b.addCylinderY(0.24f, 1.12f, -2.42f, 0.045f, 0.045f, 0.08f, 16, chrR, chrG, chrB)
-                b.addBox(0f, 2.42f, -5.84f, 2.53f, 0.30f, 10.76f, 0.10f, 0.64f, 0.94f)
-                b.addBox(0f, 2.16f, -5.84f, 2.525f, 0.08f, 10.76f, 0.06f, 0.38f, 0.72f)
+                HighPolyGeom.emitLoftedGrid(b, tkGrid, closedU = true, 0.91f, 0.93f, 0.97f, flip = false)
+                b.addBox(0f, 3.06f, 0.20f, 1.28f, 0.56f, 0.06f, 0.14f, 0.17f, 0.22f)
+                for (vy in floatArrayOf(2.86f, 3.00f, 3.14f, 3.28f)) {
+                    HighPolyGeom.addRoundedBarX(b, 0f, vy, 0.24f, 1.20f, 0.022f, 0.020f, 0.62f, 0.66f, 0.72f, rings = 14)
+                }
+                b.addCylinderZ(0f, 2.48f, 0.19f, 0.26f, 0.23f, 32, 0.12f, 0.14f, 0.18f)
+                b.addCylinderY(0.78f, 3.38f, -0.02f, 0.032f, 0.032f, 0.74f, 22, 0.66f, 0.70f, 0.75f)
+                b.addCylinderZ(-0.68f, 2.48f, 0.19f, 0.23f, 0.07f, 18, 0.10f, 0.96f, 0.42f)
+                b.addCylinderZ(0f, 0.88f, -3.05f, -1.80f, 0.27f, 32, aluR, aluG, aluB, domedCaps = true)
+                b.addCylinderY(0.24f, 1.12f, -2.42f, 0.045f, 0.045f, 0.08f, 18, chrR, chrG, chrB)
+                b.addBox(0f, 2.42f, -5.84f, 2.535f, 0.30f, 10.72f, 0.10f, 0.64f, 0.94f)
+                b.addBox(0f, 2.16f, -5.84f, 2.53f, 0.08f, 10.72f, 0.06f, 0.38f, 0.72f)
                 b.addBox(0f, 2.54f, -11.30f, 2.34f, 2.42f, 0.06f, 0.92f, 0.94f, 0.97f)
                 for (lx in floatArrayOf(-0.68f, -0.22f, 0.22f, 0.68f)) {
-                    b.addCylinderY(lx, 1.40f, -11.35f, 0.024f, 0.024f, 2.28f, 14, chrR, chrG, chrB)
+                    b.addCylinderY(lx, 1.40f, -11.35f, 0.024f, 0.024f, 2.28f, 18, chrR, chrG, chrB)
                     b.addBox(lx, 2.00f, -11.38f, 0.12f, 0.06f, 0.04f, 0.72f, 0.76f, 0.80f)
                 }
                 for (side in listOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 0.92f, 1.32f, -11.33f, -11.29f, 0.095f, 18, chR, chG, chB)
-                    b.addCylinderZ(side * 0.92f, 1.32f, -11.355f, -11.32f, 0.072f, 18, 0.74f, 0.10f, 0.10f)
+                    b.addCylinderZ(side * 0.92f, 1.32f, -11.33f, -11.29f, 0.095f, 24, chR, chG, chB)
+                    b.addCylinderZ(side * 0.92f, 1.32f, -11.355f, -11.32f, 0.072f, 24, 0.74f, 0.10f, 0.10f)
                 }
                 for (ix in floatArrayOf(-0.18f, 0f, 0.18f)) {
-                    b.addCylinderZ(ix, 3.80f, -11.315f, -11.285f, 0.036f, 14, 0.76f, 0.12f, 0.10f)
+                    b.addCylinderZ(ix, 3.80f, -11.315f, -11.285f, 0.036f, 18, 0.76f, 0.12f, 0.10f)
                 }
             }
             TrailerType.TANKER -> {
-                // Ultra-smooth 48-segment mirror stainless tanker with domed bulkheads, bolster rings & round lights
-                b.addCylinderZ(0f, 2.42f, -10.95f, -0.35f, 1.13f, 48, 0.89f, 0.92f, 0.96f, domedCaps = true)
+                // Ultra-smooth 64-segment mirror stainless tanker with ellipsoidal domed bulkheads & rounded bolster rings
+                b.addCylinderZ(0f, 2.42f, -10.95f, -0.35f, 1.135f, 64, 0.89f, 0.92f, 0.96f, domedCaps = true)
                 for (bz in listOf(-1.60f, -3.60f, -5.60f, -7.60f, -9.60f)) {
-                    b.addCylinderZ(0f, 2.42f, bz - 0.11f, bz + 0.11f, 1.178f, 48, 0.82f, 0.86f, 0.92f)
+                    b.addCylinderZ(0f, 2.42f, bz - 0.11f, bz + 0.11f, 1.182f, 64, 0.82f, 0.86f, 0.92f)
                 }
-                b.addBox(0f, 1.56f, -5.60f, 2.26f, 0.24f, 10.6f, aR, aG, aB)
-                HighPolyGeom.addRoundedBarZ(b, -1.14f, 1.40f, -5.60f, 10.6f, 0.032f, 0.032f, chrR, chrG, chrB, rings = 20)
-                HighPolyGeom.addRoundedBarZ(b, 1.14f, 1.40f, -5.60f, 10.6f, 0.032f, 0.032f, chrR, chrG, chrB, rings = 20)
-                b.addBox(0.84f, 1.12f, -5.50f, 0.58f, 0.54f, 1.24f, aluR, aluG, aluB)
-                b.addCylinderZ(1.12f, 1.08f, -5.95f, -5.75f, 0.09f, 24, chrR, chrG, chrB)
-                b.addCylinderZ(1.12f, 1.08f, -5.35f, -5.15f, 0.09f, 24, chrR, chrG, chrB)
-                b.addCylinderZ(-1.08f, 1.18f, -8.4f, -2.5f, 0.10f, 24, aluR * 0.9f, aluG * 0.9f, aluB * 0.9f, domedCaps = true)
+                HighPolyGeom.addRoundedBarZ(b, 0f, 1.56f, -5.60f, 10.6f, 1.12f, 0.13f, aR, aG, aB, rings = 24)
+                HighPolyGeom.addRoundedBarZ(b, -1.14f, 1.40f, -5.60f, 10.6f, 0.036f, 0.036f, chrR, chrG, chrB, rings = 28)
+                HighPolyGeom.addRoundedBarZ(b, 1.14f, 1.40f, -5.60f, 10.6f, 0.036f, 0.036f, chrR, chrG, chrB, rings = 28)
+                HighPolyGeom.addRoundedBarZ(b, 0.84f, 1.12f, -5.50f, 1.24f, 0.29f, 0.27f, aluR, aluG, aluB, rings = 20)
+                b.addCylinderZ(1.12f, 1.08f, -5.95f, -5.75f, 0.09f, 28, chrR, chrG, chrB)
+                b.addCylinderZ(1.12f, 1.08f, -5.35f, -5.15f, 0.09f, 28, chrR, chrG, chrB)
+                b.addCylinderZ(-1.08f, 1.18f, -8.4f, -2.5f, 0.10f, 28, aluR * 0.9f, aluG * 0.9f, aluB * 0.9f, domedCaps = true)
                 b.addBox(0f, 3.59f, -5.60f, 0.76f, 0.07f, 9.6f, 0.36f, 0.40f, 0.44f)
                 for (side in listOf(-1f, 1f)) {
-                    HighPolyGeom.addRoundedBarZ(b, side * 0.38f, 3.74f, -5.60f, 9.5f, 0.020f, 0.020f, chrR, chrG, chrB, rings = 20)
+                    HighPolyGeom.addRoundedBarZ(b, side * 0.38f, 3.74f, -5.60f, 9.5f, 0.022f, 0.022f, chrR, chrG, chrB, rings = 24)
                     for (pz in floatArrayOf(-1.2f, -3.4f, -5.6f, -7.8f, -10.0f)) {
-                        b.addCylinderY(side * 0.38f, 3.57f, pz, 0.018f, 0.018f, 0.18f, 14, chrR, chrG, chrB)
+                        b.addCylinderY(side * 0.38f, 3.57f, pz, 0.018f, 0.018f, 0.18f, 18, chrR, chrG, chrB)
                     }
                 }
                 for (hatchZ in listOf(-2.0f, -4.4f, -6.8f, -9.2f)) {
-                    b.addCylinderY(0f, 3.56f, hatchZ, 0.28f, 0.26f, 0.18f, 28, 0.84f, 0.88f, 0.94f)
-                    b.addCylinderY(0f, 3.72f, hatchZ, 0.10f, 0.10f, 0.06f, 18, 0.96f, 0.68f, 0.10f)
+                    b.addCylinderY(0f, 3.56f, hatchZ, 0.28f, 0.26f, 0.18f, 36, 0.84f, 0.88f, 0.94f)
+                    b.addCylinderY(0f, 3.72f, hatchZ, 0.10f, 0.10f, 0.06f, 24, 0.96f, 0.68f, 0.10f)
                 }
-                b.addBox(0f, 3.58f, -10.95f, 1.32f, 0.12f, 0.16f, chrR, chrG, chrB)
-                b.addCylinderY(-0.24f, 1.05f, -11.24f, 0.026f, 0.026f, 2.50f, 16, chrR, chrG, chrB)
-                b.addCylinderY(0.24f, 1.05f, -11.24f, 0.026f, 0.026f, 2.50f, 16, chrR, chrG, chrB)
+                HighPolyGeom.addRoundedBarX(b, 0f, 3.58f, -10.95f, 1.32f, 0.065f, 0.08f, chrR, chrG, chrB, rings = 16)
+                b.addCylinderY(-0.24f, 1.05f, -11.24f, 0.026f, 0.026f, 2.50f, 20, chrR, chrG, chrB)
+                b.addCylinderY(0.24f, 1.05f, -11.24f, 0.026f, 0.026f, 2.50f, 20, chrR, chrG, chrB)
                 for (ry in floatArrayOf(1.25f, 1.65f, 2.05f, 2.45f, 2.85f, 3.25f)) {
-                    HighPolyGeom.addRoundedBarX(b, 0f, ry, -11.24f, 0.48f, 0.019f, 0.019f, chrR, chrG, chrB, rings = 10)
+                    HighPolyGeom.addRoundedBarX(b, 0f, ry, -11.24f, 0.48f, 0.021f, 0.021f, chrR, chrG, chrB, rings = 14)
                 }
                 b.addBox(0f, 1.48f, -11.22f, 0.38f, 0.38f, 0.04f, 0.96f, 0.34f, 0.08f)
                 b.addBox(-1.20f, 2.06f, -5.60f, 0.04f, 0.38f, 0.38f, 0.96f, 0.34f, 0.08f)
                 b.addBox(1.20f, 2.06f, -5.60f, 0.04f, 0.38f, 0.38f, 0.96f, 0.34f, 0.08f)
                 for (side in listOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 0.92f, 1.24f, -11.26f, -11.22f, 0.095f, 18, chR, chG, chB)
-                    b.addCylinderZ(side * 0.92f, 1.24f, -11.28f, -11.25f, 0.072f, 18, 0.74f, 0.10f, 0.10f)
+                    b.addCylinderZ(side * 0.92f, 1.24f, -11.26f, -11.22f, 0.095f, 24, chR, chG, chB)
+                    b.addCylinderZ(side * 0.92f, 1.24f, -11.28f, -11.25f, 0.072f, 24, 0.74f, 0.10f, 0.10f)
                 }
             }
             TrailerType.FLATBED -> {
-                // High-poly flatbed with rounded rails, 36-segment steel pipes, curved headache rack & smooth round taillights
-                b.addBox(0f, 1.32f, -5.60f, 2.52f, 0.19f, 11.44f, aluR * 0.92f, aluG * 0.92f, aluB * 0.92f)
+                // High-poly sculpted Flatbed with rounded perimeter rails, 48-seg steel pipes, arched headache rack & curved machinery
+                HighPolyGeom.addRoundedBarZ(b, 0f, 1.32f, -5.60f, 11.44f, 1.26f, 0.105f, aluR * 0.92f, aluG * 0.92f, aluB * 0.92f, rings = 20)
                 for (side in listOf(-1f, 1f)) {
-                    HighPolyGeom.addRoundedBarZ(b, side * 1.26f, 1.32f, -5.60f, 11.44f, 0.032f, 0.096f, aluR, aluG, aluB, rings = 20)
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.265f, 1.32f, -5.60f, 11.44f, 0.040f, 0.102f, aluR, aluG, aluB, rings = 28)
                 }
                 for (px in floatArrayOf(-1.0f, -0.5f, 0f, 0.5f, 1.0f)) {
                     b.addBox(px, 1.43f, -5.60f, 0.42f, 0.04f, 11.24f, 0.46f, 0.33f, 0.20f)
                 }
                 for (pz in floatArrayOf(-1.0f, -2.5f, -4.0f, -5.5f, -7.0f, -8.5f, -10.0f)) {
-                    b.addBox(-1.26f, 1.32f, pz, 0.06f, 0.16f, 0.16f, stR, stG, stB)
-                    b.addBox(1.26f, 1.32f, pz, 0.06f, 0.16f, 0.16f, stR, stG, stB)
+                    HighPolyGeom.addRoundedBarZ(b, -1.265f, 1.32f, pz, 0.16f, 0.035f, 0.082f, stR, stG, stB, rings = 10)
+                    HighPolyGeom.addRoundedBarZ(b, 1.265f, 1.32f, pz, 0.16f, 0.035f, 0.082f, stR, stG, stB, rings = 10)
                 }
-                b.addBox(0f, 2.18f, -0.26f, 2.44f, 1.56f, 0.14f, aluR * 0.85f, aluG * 0.85f, aluB * 0.85f)
-                b.addCylinderY(-1.08f, 1.40f, -0.26f, 0.07f, 0.07f, 1.66f, 18, chrR, chrG, chrB)
-                b.addCylinderY(1.08f, 1.40f, -0.26f, 0.07f, 0.07f, 1.66f, 18, chrR, chrG, chrB)
-                HighPolyGeom.addRoundedBarX(b, 0f, 3.00f, -0.26f, 2.26f, 0.06f, 0.06f, chrR, chrG, chrB, rings = 16)
-                b.addCylinderZ(-0.62f, 3.00f, -0.32f, -0.20f, 0.05f, 14, 1.0f, 0.68f, 0.08f)
-                b.addCylinderZ(0.62f, 3.00f, -0.32f, -0.20f, 0.05f, 14, 1.0f, 0.68f, 0.08f)
+                b.addTaperedBox(0f, 1.42f, -0.26f, 2.44f, 0.16f, 2.28f, 0.14f, 1.54f, r = aluR * 0.85f, g = aluG * 0.85f, b = aluB * 0.85f)
+                b.addCylinderY(-1.08f, 1.40f, -0.26f, 0.07f, 0.07f, 1.66f, 24, chrR, chrG, chrB)
+                b.addCylinderY(1.08f, 1.40f, -0.26f, 0.07f, 0.07f, 1.66f, 24, chrR, chrG, chrB)
+                HighPolyGeom.addRoundedBarX(b, 0f, 3.00f, -0.26f, 2.26f, 0.068f, 0.068f, chrR, chrG, chrB, rings = 24)
+                b.addCylinderZ(-0.62f, 3.00f, -0.32f, -0.20f, 0.052f, 18, 1.0f, 0.68f, 0.08f)
+                b.addCylinderZ(0.62f, 3.00f, -0.32f, -0.20f, 0.052f, 18, 1.0f, 0.68f, 0.08f)
                 for (dz in floatArrayOf(-2.2f, -4.2f, -6.2f)) {
-                    b.addBox(0f, 1.48f, dz, 2.34f, 0.09f, 0.16f, 0.56f, 0.40f, 0.24f)
+                    HighPolyGeom.addRoundedBarX(b, 0f, 1.48f, dz, 2.34f, 0.05f, 0.082f, 0.56f, 0.40f, 0.24f, rings = 12)
                 }
-                b.addCylinderZ(-0.62f, 1.92f, -6.75f, -1.65f, 0.38f, 36, 0.52f, 0.56f, 0.62f)
-                b.addCylinderZ(0.62f, 1.92f, -6.75f, -1.65f, 0.38f, 36, 0.52f, 0.56f, 0.62f)
-                b.addCylinderZ(0f, 2.56f, -6.65f, -1.75f, 0.36f, 36, 0.48f, 0.52f, 0.58f)
+                b.addCylinderZ(-0.62f, 1.92f, -6.75f, -1.65f, 0.38f, 48, 0.52f, 0.56f, 0.62f, domedCaps = false)
+                b.addCylinderZ(0.62f, 1.92f, -6.75f, -1.65f, 0.38f, 48, 0.52f, 0.56f, 0.62f, domedCaps = false)
+                b.addCylinderZ(0f, 2.56f, -6.65f, -1.75f, 0.36f, 48, 0.48f, 0.52f, 0.58f, domedCaps = false)
                 for (sz in listOf(-2.4f, -4.2f, -6.0f)) {
                     b.addBox(0f, 2.18f, sz, 2.48f, 1.42f, 0.09f, 0.96f, 0.46f, 0.06f)
-                    b.addBox(-1.28f, 1.24f, sz, 0.10f, 0.14f, 0.18f, chR, chG, chB)
-                    b.addBox(1.28f, 1.24f, sz, 0.10f, 0.14f, 0.18f, chR, chG, chB)
+                    b.addCylinderZ(-1.28f, 1.24f, sz - 0.09f, sz + 0.09f, 0.06f, 14, chR, chG, chB)
+                    b.addCylinderZ(1.28f, 1.24f, sz - 0.09f, sz + 0.09f, 0.06f, 14, chR, chG, chB)
                 }
-                b.addTaperedBox(0f, 1.46f, -9.15f, 1.96f, 2.60f, 1.84f, 2.30f, 0.86f, r = 0.96f, g = 0.70f, b = 0.08f)
+                HighPolyGeom.addRoundedBarZ(b, 0f, 1.88f, -9.15f, 2.60f, 0.98f, 0.44f, 0.96f, 0.70f, 0.08f, rings = 18)
                 b.addTaperedBox(0f, 2.32f, -8.95f, 1.36f, 1.40f, 1.18f, 1.10f, 0.80f, r = 0.18f, g = 0.22f, b = 0.28f)
-                b.addBox(0f, 3.12f, -8.95f, 1.22f, 0.08f, 1.14f, 0.96f, 0.70f, 0.08f)
+                HighPolyGeom.addRoundedBarX(b, 0f, 3.12f, -8.95f, 1.24f, 0.045f, 0.56f, 0.96f, 0.70f, 0.08f, rings = 16)
                 for (side in listOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 0.92f, 1.22f, -11.31f, -11.27f, 0.095f, 18, chR, chG, chB)
-                    b.addCylinderZ(side * 0.92f, 1.22f, -11.33f, -11.30f, 0.072f, 18, 0.74f, 0.10f, 0.10f)
+                    b.addCylinderZ(side * 0.92f, 1.22f, -11.31f, -11.27f, 0.095f, 24, chR, chG, chB)
+                    b.addCylinderZ(side * 0.92f, 1.22f, -11.33f, -11.30f, 0.072f, 24, 0.74f, 0.10f, 0.10f)
                 }
             }
             TrailerType.LOWBOY -> {
-                // High-poly hydraulic lowboy with 28-seg cylinders, turntable & track rollers
-                b.addBox(0f, 1.38f, -1.00f, 2.42f, 0.24f, 2.24f, stR, stG, stB)
+                // High-poly hydraulic Lowboy with smooth rounded gooseneck, 36-seg cylinders & sculpted excavator body
+                HighPolyGeom.addRoundedBarX(b, 0f, 1.42f, -1.00f, 2.44f, 0.13f, 1.12f, stR, stG, stB, rings = 18)
                 b.addTaperedBox(0f, 0.94f, -2.05f, 2.42f, 0.88f, 2.20f, 0.50f, 0.44f, r = stR, g = stG, b = stB)
-                b.addBox(0f, 0.94f, -6.20f, 2.66f, 0.22f, 8.20f, chR, chG, chB)
-                b.addBox(0f, 1.12f, -10.42f, 2.54f, 0.36f, 1.84f, chR, chG, chB)
+                HighPolyGeom.addRoundedBarZ(b, 0f, 0.94f, -6.20f, 8.20f, 1.33f, 0.115f, chR, chG, chB, rings = 18)
+                HighPolyGeom.addRoundedBarX(b, 0f, 1.12f, -10.42f, 2.54f, 0.19f, 0.92f, chR, chG, chB, rings = 18)
                 for (side in listOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 0.64f, 1.22f, -2.05f, -1.15f, 0.068f, 28, chrR, chrG, chrB)
-                    b.addBox(side * 1.34f, 0.96f, -6.20f, 0.08f, 0.18f, 8.10f, 0.96f, 0.72f, 0.08f)
-                    b.addBox(side * 0.88f, 1.26f, -5.80f, 0.58f, 0.46f, 3.85f, 0.13f, 0.14f, 0.16f)
-                    b.addCylinderZ(side * 0.88f, 1.26f, -7.75f, -7.45f, 0.23f, 28, stR, stG, stB)
-                    b.addCylinderZ(side * 0.88f, 1.26f, -4.15f, -3.85f, 0.23f, 28, stR, stG, stB)
+                    b.addCylinderZ(side * 0.64f, 1.22f, -2.05f, -1.15f, 0.068f, 36, chrR, chrG, chrB)
+                    HighPolyGeom.addRoundedBarZ(b, side * 1.34f, 0.96f, -6.20f, 8.10f, 0.042f, 0.095f, 0.96f, 0.72f, 0.08f, rings = 20)
+                    HighPolyGeom.addRoundedBarZ(b, side * 0.88f, 1.26f, -5.80f, 3.85f, 0.29f, 0.23f, 0.13f, 0.14f, 0.16f, rings = 18)
+                    b.addCylinderZ(side * 0.88f, 1.26f, -7.75f, -7.45f, 0.23f, 36, stR, stG, stB)
+                    b.addCylinderZ(side * 0.88f, 1.26f, -4.15f, -3.85f, 0.23f, 36, stR, stG, stB)
                 }
-                b.addCylinderY(0f, 1.44f, -5.80f, 0.88f, 0.88f, 0.18f, 32, stR, stG, stB)
-                b.addTaperedBox(0f, 1.54f, -6.20f, 2.16f, 2.95f, 2.04f, 2.65f, 1.06f, r = 0.96f, g = 0.72f, b = 0.08f)
-                HighPolyGeom.addRoundedBarX(b, 0f, 1.88f, -7.58f, 2.10f, 0.26f, 0.34f, 0.16f, 0.18f, 0.22f, rings = 14)
+                b.addCylinderY(0f, 1.44f, -5.80f, 0.88f, 0.88f, 0.18f, 40, stR, stG, stB)
+                HighPolyGeom.addRoundedBarZ(b, 0f, 2.06f, -6.20f, 2.95f, 1.06f, 0.54f, 0.96f, 0.72f, 0.08f, rings = 20)
+                HighPolyGeom.addRoundedBarX(b, 0f, 1.88f, -7.58f, 2.12f, 0.28f, 0.36f, 0.16f, 0.18f, 0.22f, rings = 20)
                 b.addTaperedBox(0.46f, 2.58f, -5.60f, 1.06f, 1.38f, 0.94f, 1.12f, 1.08f, r = 0.15f, g = 0.20f, b = 0.26f)
-                b.addBox(0.46f, 3.66f, -5.60f, 0.98f, 0.09f, 1.16f, 0.96f, 0.72f, 0.08f)
+                HighPolyGeom.addRoundedBarX(b, 0.46f, 3.68f, -5.60f, 1.02f, 0.055f, 0.58f, 0.96f, 0.72f, 0.08f, rings = 16)
                 b.addTaperedBox(-0.32f, 2.26f, -4.30f, 0.36f, 2.85f, 0.30f, 2.25f, 1.38f, topDz = 0.95f, r = 0.96f, g = 0.72f, b = 0.08f)
-                b.addCylinderY(-0.32f, 2.18f, -3.95f, 0.055f, 0.055f, 1.05f, 18, chrR, chrG, chrB)
+                b.addCylinderY(-0.32f, 2.18f, -3.95f, 0.055f, 0.055f, 1.05f, 24, chrR, chrG, chrB)
                 b.addTaperedBox(-0.32f, 2.02f, -2.50f, 0.32f, 0.95f, 0.28f, 0.65f, 1.48f, topDz = -0.35f, r = 0.96f, g = 0.72f, b = 0.08f)
                 b.addTaperedBox(-0.32f, 1.18f, -2.75f, 0.92f, 0.90f, 0.84f, 0.70f, 0.74f, r = 0.20f, g = 0.22f, b = 0.25f)
                 b.addBox(0f, 1.24f, -11.33f, 1.72f, 0.25f, 0.05f, 0.98f, 0.82f, 0.08f)
                 b.addBox(-1.28f, 1.38f, -10.82f, 0.28f, 0.24f, 0.04f, 0.96f, 0.16f, 0.12f)
                 b.addBox(1.28f, 1.38f, -10.82f, 0.28f, 0.24f, 0.04f, 0.96f, 0.16f, 0.12f)
                 for (side in listOf(-1f, 1f)) {
-                    b.addCylinderZ(side * 0.92f, 1.06f, -11.31f, -11.27f, 0.095f, 18, chR, chG, chB)
+                    b.addCylinderZ(side * 0.92f, 1.06f, -11.31f, -11.27f, 0.095f, 24, chR, chG, chB)
                     b.addCylinderZ(side * 0.92f, 1.06f, -11.33f, -11.30f, 0.072f, 18, 0.74f, 0.10f, 0.10f)
                 }
             }
@@ -2083,34 +2166,57 @@ object LowPolyMeshBuilder {
             b.addTaperedBox(sx, 2.34f, 0.01f, 0.28f, 0.11f, 0.24f, 0.09f, 0.18f, r = seatInsR * 0.85f, g = seatInsG * 0.85f, b = seatInsB * 0.85f)
         }
 
-        // Visible sculpted exterior hood & mirror housing brackets (for Euro COE keep short cabover nose)
+        // Floor & headliner stay strictly inside Euro COE cabBackZ (-0.45) when driving European cabovers!
         val isEuroCab = spec.hoodStyle == HoodStyle.EURO_COE_SCANYO ||
             spec.hoodStyle == HoodStyle.EURO_COE_FH16 ||
             spec.hoodStyle == HoodStyle.EURO_COE_ACTROS ||
             spec.hoodStyle == HoodStyle.EURO_COE_MANO ||
             spec.hoodStyle == HoodStyle.EURO_COE_DAFO
+        if (isEuroCab) {
+            // Compact cab-over sleeper back wall tucked cleanly inside exterior shell (z = -0.36..1.18)
+            b.addBox(0f, 1.42f, 0.42f, 2.16f, 0.10f, 1.56f, 0.12f, 0.13f, 0.16f)
+            b.addTaperedBox(0f, 2.84f, 0.42f, 2.12f, 1.54f, 1.92f, 1.40f, 0.09f, r = headR, g = headG, b = headB)
+            b.addBox(-1.08f, 2.18f, 0.42f, 0.06f, 1.44f, 1.54f, seatMainR * 0.9f, seatMainG * 0.9f, seatMainB * 0.9f)
+            b.addBox(1.08f, 2.18f, 0.42f, 0.06f, 1.44f, 1.54f, seatMainR * 0.9f, seatMainG * 0.9f, seatMainB * 0.9f)
+            b.addBox(0f, 2.18f, -0.36f, 2.14f, 1.44f, 0.08f, dashR * 0.85f, dashG * 0.85f, dashB * 0.85f)
+            b.addBox(0f, 2.38f, -0.32f, 0.96f, 0.40f, 0.03f, 0.16f, 0.24f, 0.34f)
+            b.addBox(0f, 1.62f, -0.14f, 2.08f, 0.22f, 0.42f, dashR, dashG, dashB)
+            b.addTaperedBox(0f, 1.72f, -0.14f, 2.02f, 0.40f, 1.96f, 0.36f, 0.14f, r = seatInsR, g = seatInsG, b = seatInsB)
+            // Seamless front painted brow connecting windshield cleanly to Euro flat front edge
+            b.addBox(0f, 2.75f, 0.88f, 1.88f, 0.16f, 0.42f, dashR * 0.65f, dashG * 0.65f, dashB * 0.65f)
+            b.addBox(0f, 2.86f, 1.04f, 1.24f, 0.04f, 0.18f, 0.14f, 0.15f, 0.18f)
+        } else {
+            // Standard US Conventional interior cabin + full walk-in sleeper berth
+            b.addBox(0f, 1.42f, -0.35f, 2.14f, 0.10f, 2.96f, 0.12f, 0.13f, 0.16f)
+            b.addTaperedBox(0f, 2.84f, -0.35f, 2.10f, 2.92f, 1.88f, 2.74f, 0.09f, r = headR, g = headG, b = headB)
+            b.addTaperedBox(0f, 2.75f, 0.88f, 1.78f, 0.42f, 1.92f, 0.46f, 0.16f, r = dashR * 0.65f, g = dashG * 0.65f, b = dashB * 0.65f)
+            b.addBox(0.32f, 2.80f, 0.90f, 0.44f, 0.11f, 0.20f, 0.10f, 0.11f, 0.13f)
+            b.addBox(0.32f, 2.80f, 0.79f, 0.24f, 0.04f, 0.02f, trimR * 0.85f, trimG * 0.85f, trimB * 0.85f)
+            b.addBox(0.48f, 2.86f, 1.04f, 0.38f, 0.03f, 0.18f, 0.14f, 0.15f, 0.18f)
+            b.addBox(-0.48f, 2.86f, 1.04f, 0.38f, 0.03f, 0.18f, 0.14f, 0.15f, 0.18f)
+            // Sleeper Berth / Camarote with brand-matched bedding & curtains
+            b.addBox(-1.05f, 2.18f, -1.04f, 0.06f, 1.44f, 1.62f, seatMainR * 0.9f, seatMainG * 0.9f, seatMainB * 0.9f)
+            b.addBox(1.05f, 2.18f, -1.04f, 0.06f, 1.44f, 1.62f, seatMainR * 0.9f, seatMainG * 0.9f, seatMainB * 0.9f)
+            b.addBox(0f, 2.18f, -1.84f, 2.08f, 1.44f, 0.06f, dashR * 0.85f, dashG * 0.85f, dashB * 0.85f)
+            b.addBox(0f, 2.38f, -1.80f, 0.90f, 0.44f, 0.03f, 0.16f, 0.24f, 0.34f)
+            b.addBox(0f, 1.62f, -1.35f, 2.10f, 0.24f, 1.05f, dashR, dashG, dashB)
+            b.addTaperedBox(0f, 1.72f, -1.35f, 2.04f, 0.98f, 1.98f, 0.94f, 0.16f, r = 0.84f, g = 0.80f, b = 0.72f)
+            b.addTaperedBox(0.18f, 1.79f, -1.35f, 1.38f, 0.96f, 1.32f, 0.92f, 0.12f, r = seatInsR, g = seatInsG, b = seatInsB)
+            b.addTaperedBox(-0.78f, 1.86f, -1.35f, 0.38f, 0.64f, 0.30f, 0.54f, 0.12f, r = 0.95f, g = 0.95f, b = 0.96f)
+            b.addTaperedBox(0f, 2.57f, -1.68f, 1.98f, 0.40f, 2.08f, 0.46f, 0.34f, r = dashR, g = dashG, b = dashB)
+            b.addBox(0f, 2.86f, -1.25f, 0.26f, 0.06f, 0.26f, 1.0f, 0.78f, 0.32f)
+            b.addTaperedBox(-0.98f, 1.54f, -0.25f, 0.26f, 0.14f, 0.20f, 0.12f, 1.36f, r = seatInsR * 0.85f, g = seatInsG * 0.85f, b = seatInsB * 0.85f)
+            b.addTaperedBox(0.98f, 1.54f, -0.25f, 0.26f, 0.14f, 0.20f, 0.12f, 1.36f, r = seatInsR * 0.85f, g = seatInsG * 0.85f, b = seatInsB * 0.85f)
+        }
+        // Visible exterior hood & mirror housing brackets for US conventionals
         if (!isEuroCab && includeExteriorHood) {
             b.addTaperedBox(0f, 1.78f, 1.85f, 1.44f, 1.46f, 1.16f, 1.38f, 0.16f, topDz = -0.03f, r = pR, g = pG, b = pB)
             b.addBox(0f, 1.94f, 1.85f, 0.14f, 0.03f, 1.25f, aR, aG, aB)
             b.addCylinderY(-0.74f, 1.72f, 1.94f, 0.02f, 0.02f, 0.24f, 6, 0.80f, 0.83f, 0.88f)
             b.addBox(-0.74f, 1.98f, 1.97f, 0.22f, 0.22f, 0.04f, 0.80f, 0.83f, 0.88f)
         }
-        // Overhead center rearview mirror inside windshield header (exterior side mirrors render via buildExteriorMirrorsMesh!)
+        // Overhead center rearview mirror inside windshield header
         b.addBox(-0.20f, 2.74f, 1.06f, 0.36f, 0.17f, 0.04f, 0.16f, 0.18f, 0.22f)
-
-        // Sleeper Berth / Camarote with brand-matched bedding & curtains
-        b.addBox(-1.05f, 2.18f, -1.04f, 0.06f, 1.44f, 1.62f, seatMainR * 0.9f, seatMainG * 0.9f, seatMainB * 0.9f)
-        b.addBox(1.05f, 2.18f, -1.04f, 0.06f, 1.44f, 1.62f, seatMainR * 0.9f, seatMainG * 0.9f, seatMainB * 0.9f)
-        b.addBox(0f, 2.18f, -1.84f, 2.08f, 1.44f, 0.06f, dashR * 0.85f, dashG * 0.85f, dashB * 0.85f)
-        b.addBox(0f, 2.38f, -1.80f, 0.90f, 0.44f, 0.03f, 0.16f, 0.24f, 0.34f)
-        b.addBox(0f, 1.62f, -1.35f, 2.10f, 0.24f, 1.05f, dashR, dashG, dashB)
-        b.addTaperedBox(0f, 1.72f, -1.35f, 2.04f, 0.98f, 1.98f, 0.94f, 0.16f, r = 0.84f, g = 0.80f, b = 0.72f)
-        b.addTaperedBox(0.18f, 1.79f, -1.35f, 1.38f, 0.96f, 1.32f, 0.92f, 0.12f, r = seatInsR, g = seatInsG, b = seatInsB)
-        b.addTaperedBox(-0.78f, 1.86f, -1.35f, 0.38f, 0.64f, 0.30f, 0.54f, 0.12f, r = 0.95f, g = 0.95f, b = 0.96f)
-        b.addTaperedBox(0f, 2.57f, -1.68f, 1.98f, 0.40f, 2.08f, 0.46f, 0.34f, r = dashR, g = dashG, b = dashB)
-        b.addBox(0f, 2.86f, -1.25f, 0.26f, 0.06f, 0.26f, 1.0f, 0.78f, 0.32f)
-        b.addTaperedBox(-0.98f, 1.54f, -0.25f, 0.26f, 0.14f, 0.20f, 0.12f, 1.36f, r = seatInsR * 0.85f, g = seatInsG * 0.85f, b = seatInsB * 0.85f)
-        b.addTaperedBox(0.98f, 1.54f, -0.25f, 0.26f, 0.14f, 0.20f, 0.12f, 1.36f, r = seatInsR * 0.85f, g = seatInsG * 0.85f, b = seatInsB * 0.85f)
         return b.build()
     }
 

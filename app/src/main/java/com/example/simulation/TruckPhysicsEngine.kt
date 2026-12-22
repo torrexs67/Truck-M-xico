@@ -259,6 +259,7 @@ class TruckPhysicsEngine(
     private var blinkerTimer = 0f
     private var wiperPhase = 0f
     private var weatherClock = 0f
+    private var sustainedRainSec = 0f
     private var governorArmed = true
     private var sleepPhaseTimer = 0f
     private var sleepTimeOffset = 0f
@@ -689,7 +690,7 @@ class TruckPhysicsEngine(
             trailerWorldX = hitchX,
             trailerWorldY = state.worldY,
             trailerWorldZ = hitchZ,
-            inspectionReport = "Quinta rueda y mangueras conectadas • Ahora sube las patas"
+            inspectionReport = "Mangueras conectadas • Ahora sube las patas"
         )
         return true
     }
@@ -1869,28 +1870,11 @@ class TruckPhysicsEngine(
             car.blinkerRight = false
 
             if (!car.isOncoming) {
-                car.gasStopCooldown = (car.gasStopCooldown - dt).coerceAtLeast(0f)
-
-                // Gas station pull-in / fueling / merge-out AI state machine
-                if (car.gasStopState == 0 && car.gasStopCooldown <= 0f && car.overtakeTimer <= 0f) {
-                    val stations = roadWorld.gasStationDistances
-                    for (k in stations.indices) {
-                        val stS = stations[k]
-                        val distAhead = stS - car.s
-                        if (distAhead in 65f..170f) {
-                            if (((i * 13 + (stS.toInt() / 100)) % 3) == 0) {
-                                car.gasStopState = 1
-                                car.gasStopStationS = stS
-                                car.gasLaneOffset = when (car.type) {
-                                    TrafficVehicleType.SEDAN, TrafficVehicleType.PICKUP -> 14.8f
-                                    else -> if (i % 2 == 0) 22.6f else 31.0f
-                                }
-                            } else {
-                                car.gasStopCooldown = 28f
-                            }
-                            break
-                        }
-                    }
+                car.gasStopCooldown = 99f
+                // Keep highway traffic flowing smoothly — vehicles only halt if crashed into!
+                if (car.gasStopState != 0) {
+                    car.gasStopState = 0
+                    car.gasStopStationS = -1f
                 }
 
                 if (car.gasStopState != 0) {
@@ -1962,10 +1946,6 @@ class TruckPhysicsEngine(
 
                     val playerRearS = updatedSample.s - 13.5f
                     val playerGap = playerRearS - (car.s + vehicleCollisionLength(car.type) * 0.5f)
-                    if (playerGap in -2f..76f && abs(clampedLat - car.laneOffset) < 2.95f) {
-                        minGap = max(0f, playerGap)
-                        aheadSpeed = max(0f, nextSpeedMs)
-                    }
 
                     for (j in traffic.indices) {
                         if (i == j) continue
@@ -2086,16 +2066,13 @@ class TruckPhysicsEngine(
                             car.targetLaneOffset = -2.55f
                             car.blinkerLeft = true
                         } else {
-                            // Smooth IDM-inspired car-following spacing (weather-aware headway + clean toll queuing)
+                            // Smooth flowing headway — never stops dead unless crashed into!
                             val safeStopGap = 10.5f + max(0f, car.speedMs) * rainHeadway
-                            if (minGap < 6.0f) {
-                                targetSpeed = 0f
-                                car.isBraking = true
-                            } else if (minGap < safeStopGap) {
-                                val rawRatio = ((minGap - 6.0f) / (safeStopGap - 6.0f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                            if (minGap < safeStopGap) {
+                                val rawRatio = ((minGap - 5.0f) / (safeStopGap - 5.0f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                                 val blend = rawRatio * rawRatio * (3f - 2f * rawRatio)
-                                targetSpeed = min(targetSpeed, aheadSpeed * (0.35f + 0.65f * blend) + targetSpeed * blend * 0.10f)
-                                if (minGap < safeStopGap * 0.76f) car.isBraking = true
+                                val paceFloor = aheadSpeed.coerceAtLeast(9.5f)
+                                targetSpeed = min(targetSpeed, paceFloor * (0.65f + 0.35f * blend) + targetSpeed * blend * 0.15f)
                             }
                         }
                     } else if (abs(car.laneOffset - 3.4f) > 0.4f && car.overtakeTimer <= 0f) {
@@ -2137,10 +2114,8 @@ class TruckPhysicsEngine(
                 val playerInOncomingPath = car.s > (updatedSample.s - 20f) &&
                     (car.s - updatedSample.s) < 120f && abs(clampedLat - (-3.4f)) < 3.1f
                 if (playerInOncomingPath) {
-                    car.targetLaneOffset = -5.85f
-                    targetSpeed *= 0.26f
-                    car.isBraking = true
-                    car.blinkerRight = true
+                    // Gently honk & dodge slightly while keeping steady forward speed (only stops on collision!)
+                    car.targetLaneOffset = -5.4f
                     if (car.honkCooldown <= 0f) {
                         car.honkCooldown = 3.6f
                         callbacks?.onAiHorn(car.type, abs(car.s - updatedSample.s))
@@ -2148,86 +2123,17 @@ class TruckPhysicsEngine(
                 } else {
                     car.targetLaneOffset = -3.4f
                     val safeStopGap = 10.5f + abs(car.speedMs) * (1.18f + s.rainIntensity * 0.45f)
-                    if (minGap < 6.5f) {
-                        targetSpeed = 0f
-                        car.isBraking = true
-                    } else if (minGap < safeStopGap) {
-                        val rawRatio = ((minGap - 6.5f) / (safeStopGap - 6.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    if (minGap < safeStopGap) {
+                        val rawRatio = ((minGap - 5.5f) / (safeStopGap - 5.5f).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         val blend = rawRatio * rawRatio * (3f - 2f * rawRatio)
-                        targetSpeed = max(targetSpeed, aheadSpeed * (0.35f + 0.65f * blend))
-                        if (minGap < safeStopGap * 0.78f) car.isBraking = true
+                        val paceFloor = aheadSpeed.coerceAtMost(-9.5f)
+                        targetSpeed = max(targetSpeed, paceFloor * (0.65f + 0.35f * blend))
                     }
                 }
             }
 
-            // Emergency-aware AI: slow down & blink hazards near accident scenes and police checkpoints!
+            // Keep AI traffic rolling smoothly past accident scenes, police & tolls (never stops unless crashed into!)
             car.slowedByEmergency = false
-            for (aIdx in roadWorld.accidentScenes.indices) {
-                val acc = roadWorld.accidentScenes[aIdx]
-                val ds = abs(car.s - acc.s)
-                if (ds < 88f) {
-                    car.slowedByEmergency = true
-                    targetSpeed = min(targetSpeed, if (car.isOncoming) -8.5f else 8.5f)
-                    if (ds < 48f) {
-                        car.isBraking = true
-                        car.blinkerLeft = true
-                        car.blinkerRight = true
-                        // Shift subtly away from the crashed shoulder side
-                        if (!car.isOncoming && acc.sideLat > 0f && car.gasStopState == 0) {
-                            car.targetLaneOffset = 1.6f
-                        }
-                    }
-                    break
-                }
-            }
-            if (!car.slowedByEmergency) {
-                for (pIdx in roadWorld.policeCheckpoints.indices) {
-                    val cp = roadWorld.policeCheckpoints[pIdx]
-                    val ds = abs(car.s - cp.s)
-                    if (ds < 70f) {
-                        car.slowedByEmergency = true
-                        val limMs = (cp.speedLimitKmh * 0.72f) / 3.6f
-                        targetSpeed = if (car.isOncoming) max(targetSpeed, -limMs) else min(targetSpeed, limMs)
-                        if (ds < 32f) {
-                            car.isBraking = true
-                            car.blinkerRight = true
-                        }
-                        break
-                    }
-                }
-            }
-
-            // Realistic Toll Plaza paying stop for AI traffic!
-            if (i < carTollStopTimers.size && car.gasStopState == 0) {
-                val tollPlazas = roadWorld.tollPlazas
-                for (tIdx in tollPlazas.indices) {
-                    val tp = tollPlazas[tIdx]
-                    val distToGate = if (car.isOncoming) (car.s - (tp.s + 5.5f)) else ((tp.s - 5.5f) - car.s)
-                    if (distToGate in -2.5f..52f) {
-                        if (carTollLastIdx[i] != tIdx) {
-                            val approachSpeed = ((distToGate / 34f) * 11f).coerceIn(0f, 11f)
-                            targetSpeed = if (car.isOncoming) max(targetSpeed, -approachSpeed) else min(targetSpeed, approachSpeed)
-                            if (distToGate < 26f) car.isBraking = true
-                            if (distToGate < 3.6f && abs(car.speedMs) < 1.8f) {
-                                carTollStopTimers[i] += dt
-                                targetSpeed = 0f
-                                car.speedMs = 0f
-                                car.isBraking = true
-                                if (carTollStopTimers[i] >= 1.55f) {
-                                    carTollLastIdx[i] = tIdx
-                                    carTollStopTimers[i] = 0f
-                                }
-                            }
-                        } else if (distToGate < 0f && distToGate > -10f) {
-                            // Pulling smoothly past raised toll barrier
-                            targetSpeed = if (car.isOncoming) max(targetSpeed, -8.5f) else min(targetSpeed, 8.5f)
-                        }
-                        break
-                    } else if (carTollLastIdx[i] == tIdx && abs(car.s - tp.s) > 95f) {
-                        carTollLastIdx[i] = -1
-                    }
-                }
-            }
 
             if (car.blinkerLeft || car.blinkerRight) {
                 anyTrafficBlinker = true
@@ -2605,16 +2511,25 @@ class TruckPhysicsEngine(
         val trailerToDropBay = kotlin.math.hypot((curTrailerX - dropX).toDouble(), (curTrailerZ - dropZ).toDouble()).toFloat()
         val dropAngleDeg = abs(Math.toDegrees(normalizeAngle(trailerHeading - dropHeading).toDouble())).toFloat()
 
+        var driveCouplingHint: String? = null
         when (couplingPhase) {
             TrailerCouplingPhase.DETACHED_AT_ORIGIN -> {
-                if (distToKingpin <= 3.3f && alignAngleDeg <= 28f && speedKmhNow < 6.0f) {
+                if (distToKingpin <= 3.3f && alignAngleDeg <= 28f && speedKmhNow < 7.5f) {
+                    // Auto-latch fifth wheel on reverse so player only exits for hoses & landing gear!
+                    trailerAttached = true
+                    hosesConnected = false
                     couplingPhase = TrailerCouplingPhase.ALIGNED_FOR_COUPLING
+                    parkedTrailerX = tractorFifthWheelX
+                    parkedTrailerY = groundY
+                    parkedTrailerZ = tractorFifthWheelZ
+                    callbacks?.onGearShift()
+                    callbacks?.onAirBrakeExhaust(0.42f)
+                    driveCouplingHint = "¡Quinta rueda enganchada! Baja para conectar mangueras y subir patas"
                 }
             }
             TrailerCouplingPhase.ALIGNED_FOR_COUPLING -> {
-                if (distToKingpin > 3.8f || alignAngleDeg > 32f) {
-                    couplingPhase = TrailerCouplingPhase.DETACHED_AT_ORIGIN
-                }
+                // Fifth wheel stays locked once latched; player exits only to connect hoses & raise landing gear
+                trailerAttached = true
             }
             TrailerCouplingPhase.COUPLED_IN_TRANSIT -> {
                 if (kotlin.math.abs(updatedSample.s - destBayS) <= 150f && trailerToDropBay <= 5.4f && dropAngleDeg <= 28f && speedKmhNow < 4.5f) {
@@ -2655,13 +2570,13 @@ class TruckPhysicsEngine(
                 couplingPhase == TrailerCouplingPhase.ALIGNED_FOR_COUPLING ||
                 couplingPhase == TrailerCouplingPhase.HOSES_CONNECTED_GEAR_DOWN) &&
             abs(updatedSample.s - roadWorld.originBaySVal) <= 140f
-        var driveInspectionReport = s.inspectionReport
+        var driveInspectionReport = driveCouplingHint ?: s.inspectionReport
         if (originLoadingActive) {
             loadingElapsedSec = (loadingElapsedSec + dt).coerceAtMost(loadingDurationSec)
             if (loadingElapsedSec >= loadingDurationSec) {
                 loadingCompleted = true
                 callbacks?.onCargoAction()
-                driveInspectionReport = "¡Remolque lleno al 100%! Ya puedes enganchar, subir patas y salir"
+                driveInspectionReport = "¡Remolque lleno al 100%! Conecta mangueras, sube patas y sal"
             }
         }
         val destUnloadingActive = !unloadingCompleted &&
@@ -3742,7 +3657,14 @@ class TruckPhysicsEngine(
             curRainIntensity += (0f - curRainIntensity) * min(1f, dt * 0.5f)
         }
 
-        val fog = 0.0012f + curRainIntensity * 0.0040f + if (tod in 0.14f..0.24f) 0.0014f else 0f
+        if (curRainIntensity > 0.28f) {
+            sustainedRainSec = (sustainedRainSec + dt).coerceAtMost(48f)
+        } else {
+            sustainedRainSec = (sustainedRainSec - dt * 0.45f).coerceAtLeast(0f)
+        }
+        val rainFogRamp = ((sustainedRainSec - 8f) / 30f).coerceIn(0f, 1f)
+        val denseRainFog = rainFogRamp * rainFogRamp * 0.0115f
+        val fog = 0.0012f + curRainIntensity * 0.0046f + denseRainFog + if (tod in 0.14f..0.24f) 0.0014f else 0f
         return WeatherSample(curRainIntensity, fog, tod, curCloudCoverage)
     }
 

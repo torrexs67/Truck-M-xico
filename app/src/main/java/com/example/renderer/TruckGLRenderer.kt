@@ -818,7 +818,8 @@ class TruckGLRenderer(
             drawMesh(dieselEngineBayMesh)
             // Articulated hinged hood / Euro grille panel
             if (isEuroCoe) {
-                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 2.02f, 2.14f)
+                val euroGrilleZ = if (truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO) 2.30f else 2.14f
+                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 2.02f, euroGrilleZ)
                 Matrix.rotateM(childMatrixScratch, 0, -state.hoodOpenAngleDeg, 1f, 0f, 0f)
             } else {
                 Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 1.08f, 2.94f)
@@ -875,8 +876,9 @@ class TruckGLRenderer(
                 GLES20.glUniform1f(uCabDomeLightHandle, 0.0f)
             }
 
-            // Driver Door (always rendered — closed at 0 deg seals cab, opens 78 deg during enter/exit revealing interior!)
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 1.12f, 1.42f, 1.08f)
+            // Driver Door (always rendered — flush on Euro COE side wall at ±1.19 or US cab at ±1.12!)
+            val doorX = if (isEuroCoe) 1.19f else 1.12f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, doorX, 1.42f, 1.08f)
             Matrix.rotateM(childMatrixScratch, 0, -state.doorOpenAngleDeg, 0f, 1f, 0f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(cabDoorMesh)
@@ -920,7 +922,8 @@ class TruckGLRenderer(
             GLES20.glUniform1f(uCabDomeLightHandle, 0.0f)
             drawMesh(dieselEngineBayMesh)
             if (isEuroCoe) {
-                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 2.02f, 2.14f)
+                val euroGrilleZ = if (truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO) 2.30f else 2.14f
+                Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 2.02f, euroGrilleZ)
                 Matrix.rotateM(childMatrixScratch, 0, -state.hoodOpenAngleDeg, 1f, 0f, 0f)
             } else {
                 Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 1.08f, 2.94f)
@@ -932,7 +935,8 @@ class TruckGLRenderer(
             GLES20.glUniform1f(uCabDomeLightHandle, if (state.cabDomeLightOn) 1.0f else 0.0f)
 
             // Animated Left Driver Door (pivots outward from A-pillar hinge matching exterior)
-            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 1.12f, 1.42f, 1.08f)
+            val doorXIn = if (isEuroCoe) 1.19f else 1.12f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, doorXIn, 1.42f, 1.08f)
             Matrix.rotateM(childMatrixScratch, 0, -state.doorOpenAngleDeg, 0f, 1f, 0f)
             System.arraycopy(childMatrixScratch, 0, modelMatrix, 0, 16)
             drawMesh(cabDoorMesh)
@@ -3149,11 +3153,11 @@ class TruckGLRenderer(
             }
             CameraMode.EXTERIOR_CHASE -> {
                 val orbitYaw = state.truckHeadingRad - Math.toRadians(cabLookYawDeg.toDouble()).toFloat()
-                val dist = (20.5f * freeCamZoom).coerceIn(10.5f, 44f)
+                val dist = (20.5f * freeCamZoom).coerceIn(11.5f, 44f)
                 val rawX = state.worldX - sin(orbitYaw) * dist
-                val rawY = state.worldY + (6.8f * freeCamZoom).coerceIn(3.2f, 15f) + (cabLookPitchDeg * 0.08f).coerceIn(-2.0f, 4.5f)
+                val rawY = state.worldY + (6.8f * freeCamZoom).coerceIn(3.6f, 15f) + (cabLookPitchDeg * 0.08f).coerceIn(-2.0f, 4.5f)
                 val rawZ = state.worldZ - cos(orbitYaw) * dist
-                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.75f)
+                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.85f)
                 val targetX = state.worldX + sinH * 4f
                 val targetY = state.worldY + 2.1f
                 val targetZ = state.worldZ + cosH * 4f
@@ -3163,14 +3167,14 @@ class TruckGLRenderer(
             CameraMode.FREE_ORBIT -> {
                 val orbitYaw = state.truckHeadingRad - Math.toRadians((cabLookYawDeg + 38f).toDouble()).toFloat()
                 val pitchRad = Math.toRadians((cabLookPitchDeg + 14f).coerceIn(-6f, 65f).toDouble()).toFloat()
-                val dist = (15.5f * freeCamZoom).coerceIn(6.2f, 46f)
+                val dist = (15.5f * freeCamZoom).coerceIn(8.2f, 46f)
                 val pivotX = state.worldX - sinH * 2.2f
-                val pivotY = state.worldY + 2.1f
+                val pivotY = state.worldY + 2.2f
                 val pivotZ = state.worldZ - cosH * 2.2f
                 val rawX = pivotX - sin(orbitYaw) * cos(pitchRad) * dist
-                val rawY = (pivotY + sin(pitchRad) * dist).coerceAtLeast(state.worldY + 1.15f)
+                val rawY = (pivotY + sin(pitchRad) * dist).coerceAtLeast(state.worldY + 1.25f)
                 val rawZ = pivotZ - cos(orbitYaw) * cos(pitchRad) * dist
-                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.75f)
+                val safe = pushCameraOutsideRig(rawX, rawY, rawZ, state, margin = 0.85f)
                 camEyeX = safe[0]; camEyeY = safe[1]; camEyeZ = safe[2]
                 Matrix.setLookAtM(viewMatrix, 0, camEyeX, camEyeY, camEyeZ, pivotX, pivotY, pivotZ, 0f, 1f, 0f)
             }
@@ -3201,8 +3205,13 @@ class TruckGLRenderer(
         var cy = eyeY.coerceAtLeast(state.worldY + 0.85f)
         var cz = eyeZ
 
-        // Check against tractor bounding box (local X: ±1.35, Y: 0..3.45, Z: -3.20..3.40)
-        pushOutsideLocalBox(cx, cy, cz, state.worldX, state.worldY, state.worldZ, state.truckHeadingRad, 1.35f + margin, 3.45f + margin, -3.20f - margin, 3.40f + margin)
+        // Check against tractor bounding box (expanded accurately for T680-X #46 roof dome & tri-axle chassis!)
+        val isT680 = truckSpec.hoodStyle == HoodStyle.AERO_T680_46
+        val trHalfW = if (isT680) 1.44f else 1.38f
+        val trMaxH = if (isT680) 4.24f else 3.92f
+        val trMinZ = if (isT680) -5.52f else -3.85f
+        val trMaxZ = if (isT680) 3.55f else 3.45f
+        pushOutsideLocalBox(cx, cy, cz, state.worldX, state.worldY, state.worldZ, state.truckHeadingRad, trHalfW + margin, trMaxH + margin, trMinZ - margin, trMaxZ + margin)
         cx = camSafeOut[0]; cy = camSafeOut[1]; cz = camSafeOut[2]
 
         // Check against trailer bounding box only when attached (or at its parked coordinates!)
@@ -3722,13 +3731,13 @@ class TruckGLRenderer(
                 r = 0.06f; g = 0.09f; b = 0.19f; sun = 0.30f
             }
         }
-        val overcast = maxOf(rain, cloudCoverage * 0.58f).coerceIn(0f, 1f)
-        val stormDark = 1.0f - overcast * 0.48f
-        val gray = 0.24f * overcast + 0.08f * rain
-        skyR = r * stormDark + gray * 0.96f
-        skyG = g * stormDark + gray * 1.02f
-        skyB = b * stormDark + gray * 1.14f
-        skySunBoost = sun * (1.0f - overcast * 0.34f)
+        val overcast = maxOf(rain, cloudCoverage * 0.62f).coerceIn(0f, 1f)
+        val stormDark = 1.0f - overcast * 0.74f
+        val gray = 0.08f * overcast + 0.03f * rain
+        skyR = r * stormDark + gray * 0.90f
+        skyG = g * stormDark + gray * 0.98f
+        skyB = b * stormDark + gray * 1.12f
+        skySunBoost = sun * (1.0f - overcast * 0.68f)
         // Compute true orbiting light direction matching the visible sun/moon disc so shadows & specular align!
         val orbitRad = (tod - 0.14f) / 0.66f * PI.toFloat()
         val rawElev = sin(orbitRad)
@@ -3825,10 +3834,10 @@ class TruckGLRenderer(
                     vec3 rayDir = normalize(vWorldPos - uCamPos);
                     float elev = clamp(rayDir.y, 0.0, 1.0);
                     float horizonGlow = exp(-elev * 4.4);
-                    vec3 zenithCol = mix(uSkyColor * 0.82, vec3(0.24, 0.28, 0.34), uRain * 0.65);
-                    vec3 horizonCol = mix(uFogColor * 1.12, uSunTint * 0.72 + uFogColor * 0.42, (1.0 - uRain * 0.75) * 0.55);
+                    vec3 zenithCol = mix(uSkyColor * 0.82, vec3(0.08, 0.10, 0.14), uRain * 0.78);
+                    vec3 horizonCol = mix(uFogColor * 1.10, uSunTint * 0.48 + uFogColor * 0.34, (1.0 - uRain * 0.82) * 0.55);
                     vec3 gradSky = mix(zenithCol, horizonCol, horizonGlow);
-                    vec3 domeTint = mix(gradSky, vColor * (0.86 + 0.24 * uSunTint), 0.38);
+                    vec3 domeTint = mix(gradSky, vColor * (0.72 + 0.24 * uSunTint), 0.34);
                     float sunDot = max(dot(rayDir, normalize(uLightDir)), 0.0001);
                     float sunHalo = (pow(sunDot, 10.0) * 0.22 + pow(sunDot, 64.0) * 0.36) * (1.0 - uRain * 0.88);
                     domeTint += uSunTint * sunHalo;
@@ -3891,10 +3900,11 @@ class TruckGLRenderer(
                     vec3 domeFill = vec3(1.0, 0.82, 0.54) * (uCabDomeLight * 0.46);
                     lit = baseColor * (cabAmbient + domeFill + vec3(0.14, 0.14, 0.16));
                 } else {
-                    lit = baseColor * ao * (
+                    float rainDim = mix(1.0, 0.72, uRain);
+                    lit = baseColor * ao * rainDim * (
                         uSkyColor * (0.50 + 0.42 * hemi) +
                         groundBounce * 0.92 +
-                        uSunTint * (0.30 + 0.78 * wrapDiff)
+                        uSunTint * (0.28 + 0.74 * wrapDiff)
                     );
 
                     vec3 halfDir = normalize(l + viewDir);
