@@ -1267,39 +1267,87 @@ object MexicoRoadGenerator {
             val km = s / 1000f
             val (curv, slope) = when (route.id) {
                 "mx_40d" -> {
-                    // Espinazo del Diablo: dramatic winding canyon curves & sustained climbs/descents
-                    val c = 0.0042f * sin(km * 1.15f) + 0.0026f * cos(km * 0.58f) + 0.0012f * sin(km * 2.1f)
-                    val g = 0.068f * sin(km * 0.72f) - 0.028f * cos(km * 1.35f)
+                    // Espinazo del Diablo (Mazatlán - Durango): dramatic winding canyon curves & sustained climbs/descents
+                    val c = 0.0046f * sin(km * 1.18f) + 0.0028f * cos(km * 0.60f) + 0.0014f * sin(km * 2.2f)
+                    val g = 0.076f * sin(km * 0.72f) - 0.030f * cos(km * 1.38f)
                     c to g
                 }
                 "mx_15d_gdl_tepic" -> {
-                    // Plan de Barrancas: deep sweeping ravine descents & climbs around canyon bends
-                    val c = 0.0038f * sin(km * 0.92f) + 0.0024f * cos(km * 0.44f)
-                    val g = -0.058f * sin(km * 0.48f) + 0.036f * cos(km * 0.98f)
+                    // Plan de Barrancas (Guadalajara - Tepic): deep sweeping ravine descents & climbs around canyon bends
+                    val c = 0.0042f * sin(km * 0.94f) + 0.0026f * cos(km * 0.45f) + 0.0010f * sin(km * 1.75f)
+                    val g = -0.064f * sin(km * 0.50f) + 0.038f * cos(km * 0.98f)
                     c to g
                 }
                 "mx_150d" -> {
-                    // Cumbres de Maltrata: long continuous mountain switchback descent to Gulf coast
-                    val c = 0.0034f * sin(km * 0.88f) + 0.0022f * cos(km * 0.46f)
-                    val g = -0.052f * (0.45f + 0.55f * sin(km * 0.36f)) + 0.026f * cos(km * 0.95f)
+                    // Cumbres de Maltrata (Puebla - Orizaba - Veracruz): long switchback descent to Gulf coast
+                    val c = 0.0038f * sin(km * 0.90f) + 0.0024f * cos(km * 0.46f) + 0.0012f * sin(km * 1.85f)
+                    val g = -0.060f * (0.45f + 0.55f * sin(km * 0.36f)) + 0.028f * cos(km * 0.95f)
+                    c to g
+                }
+                "mx_cdmx_puebla" -> {
+                    // Autopista 150D México - Puebla (Río Frío / Llano Grande): steep Sierra Nevada climb then fast descent
+                    val c = 0.0034f * sin(km * 0.84f) + 0.0022f * cos(km * 0.42f) + 0.0011f * sin(km * 1.62f)
+                    val g = 0.068f * sin(km * 0.44f) + 0.024f * cos(km * 1.12f)
                     c to g
                 }
                 "mx_110_salamanca", "mx_sal_110_piedad" -> {
-                    // Real Bajío Carr. 110: gentle river bends & rolling agricultural hills near Abasolo/Pénjamo
-                    val c = 0.0020f * sin(km * 0.62f) + 0.0011f * cos(km * 0.28f)
-                    val g = 0.032f * sin(km * 0.58f) + 0.015f * cos(km * 1.25f)
+                    // Real Bajío Carr. 110 (Salamanca - Abasolo - Pénjamo - La Piedad): river bends & rolling agricultural hills
+                    val c = 0.0026f * sin(km * 0.68f) + 0.0015f * cos(km * 0.31f) + 0.0008f * sin(km * 1.48f)
+                    val g = 0.038f * sin(km * 0.62f) + 0.018f * cos(km * 1.28f)
+                    c to g
+                }
+                "mx_110_irapuato", "mx_sal_irapuato" -> {
+                    // Carr. 45 / 110 Salamanca - Irapuato: gentle Bajío valley S-curves & overpass rises
+                    val c = 0.0021f * sin(km * 0.58f) + 0.0012f * cos(km * 0.28f)
+                    val g = 0.026f * sin(km * 0.64f) + 0.014f * cos(km * 1.40f)
+                    c to g
+                }
+                "mx_45d_bajio", "mx_sal_leon" -> {
+                    // Carr. 45D Corredor del Bajío (Salamanca - Silao - León): sweeping tollway arcs & Cerro del Cubilete rollers
+                    val c = 0.0024f * sin(km * 0.54f) + 0.0014f * cos(km * 0.26f) + 0.0007f * cos(km * 1.18f)
+                    val g = 0.044f * sin(km * 0.52f) + 0.020f * cos(km * 1.15f)
+                    c to g
+                }
+                "mx_sal_qro" -> {
+                    // Carr. 45D Salamanca - Celaya - Querétaro: wide high-speed arcs climbing gently toward Querétaro
+                    val c = 0.0022f * sin(km * 0.48f) + 0.0013f * cos(km * 0.24f) + 0.0006f * sin(km * 1.05f)
+                    val g = 0.036f * sin(km * 0.46f) + 0.016f * cos(km * 0.98f)
                     c to g
                 }
                 "mx_57d", "mx_qro_cdmx" -> {
-                    // Carr. 57D: long sweeping tollway arcs, Tepeji / Palmillas climbs
-                    val c = 0.0016f * sin(km * 0.42f) + 0.0010f * cos(km * 0.22f)
-                    val g = 0.042f * sin(km * 0.48f) + 0.018f * cos(km * 1.02f)
+                    // Carr. 57D Querétaro - Palmillas - Tepeji - CDMX: sweeping highway curves & long Tepeji/La Pila climbs
+                    val c = 0.0024f * sin(km * 0.52f) + 0.0015f * cos(km * 0.25f) + 0.0008f * sin(km * 1.18f)
+                    val g = 0.052f * sin(km * 0.48f) + 0.022f * cos(km * 1.02f)
+                    c to g
+                }
+                "mx_57_matehuala" -> {
+                    // Carr. 57 San Luis Potosí - Matehuala: long desert straights broken by sweeping mountain pass curves
+                    val c = 0.0018f * sin(km * 0.44f) + 0.0011f * cos(km * 0.20f) + 0.0006f * sin(km * 0.96f)
+                    val g = 0.040f * sin(km * 0.42f) - 0.018f * cos(km * 0.88f)
+                    c to g
+                }
+                "mx_leon_gdl" -> {
+                    // León - Lagos de Moreno - Tepatitlán - Guadalajara: Los Altos de Jalisco winding hills & ravines
+                    val c = 0.0031f * sin(km * 0.72f) + 0.0018f * cos(km * 0.36f) + 0.0009f * sin(km * 1.54f)
+                    val g = 0.050f * sin(km * 0.56f) - 0.022f * cos(km * 1.18f)
+                    c to g
+                }
+                "mx_piedad_gdl" -> {
+                    // La Piedad - La Barca - Guadalajara: rolling lakeside curves & river valley undulations
+                    val c = 0.0029f * sin(km * 0.66f) + 0.0016f * cos(km * 0.33f) + 0.0008f * cos(km * 1.38f)
+                    val g = 0.042f * sin(km * 0.54f) + 0.018f * cos(km * 1.12f)
+                    c to g
+                }
+                "mx_15" -> {
+                    // Carr. 15 Sonora (Nogales - Hermosillo): desert curves through Imuris canyon & wide Sonora swells
+                    val c = 0.0017f * sin(km * 0.42f) + 0.0010f * cos(km * 0.19f) + 0.0008f * sin(km * 1.10f)
+                    val g = 0.032f * sin(km * 0.46f) + 0.016f * cos(km * 0.94f)
                     c to g
                 }
                 "mx_85d", "mx_slp_mty" -> {
-                    // Cañón de La Huasteca: canyon walls, sweeping curves & steady Northern Sierra grades
-                    val c = 0.0025f * sin(km * 0.68f) + 0.0014f * cos(km * 0.34f)
-                    val g = -0.038f * sin(km * 0.52f) + 0.024f * cos(km * 0.92f)
+                    // Cañón de La Huasteca / Saltillo - Monterrey: dramatic canyon walls, sweeping curves & steady grades
+                    val c = 0.0032f * sin(km * 0.74f) + 0.0018f * cos(km * 0.36f) + 0.0009f * sin(km * 1.60f)
+                    val g = -0.052f * sin(km * 0.52f) + 0.028f * cos(km * 0.92f)
                     c to g
                 }
                 else -> when (route.biome) {
@@ -1339,7 +1387,7 @@ object MexicoRoadGenerator {
             }
             val edgeFlatten = edgeT * edgeT * (3f - 2f * edgeT)
             val effCurv = curv * edgeFlatten
-            val effSlope = (slope * edgeFlatten).coerceIn(-0.072f, 0.072f)
+            val effSlope = (slope * edgeFlatten).coerceIn(-0.082f, 0.082f)
 
             nodes.add(
                 RoadNode(

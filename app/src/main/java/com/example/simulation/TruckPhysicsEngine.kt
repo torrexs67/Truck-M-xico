@@ -562,7 +562,45 @@ class TruckPhysicsEngine(
     )
 
     fun setWeatherMode(mode: WeatherMode) {
-        state = state.copy(weatherMode = mode)
+        when (mode) {
+            WeatherMode.CLEAR_SUNNY -> {
+                curRainIntensity = 0f
+                curCloudCoverage = 0.14f
+                sustainedRainSec = 0f
+                weatherPhase = 0
+                weatherPhaseTimer = 0f
+            }
+            WeatherMode.SUNSET_NIGHT -> {
+                curRainIntensity = 0f
+                curCloudCoverage = 0.24f
+                sustainedRainSec = 0f
+            }
+            WeatherMode.RAIN_STORM -> {
+                curRainIntensity = 0.86f
+                curCloudCoverage = 0.98f
+                weatherPhase = 2
+                weatherPhaseTimer = 0f
+            }
+            WeatherMode.MOUNTAIN_FOG -> {
+                curRainIntensity = 0.18f
+                curCloudCoverage = 0.90f
+                sustainedRainSec = 0f
+            }
+            WeatherMode.AUTO_DYNAMIC -> {
+                // Smoothly resume automatic weather cycle
+            }
+        }
+        state = state.copy(
+            weatherMode = mode,
+            rainIntensity = curRainIntensity,
+            cloudCoverage = curCloudCoverage
+        )
+    }
+
+    fun cycleWeatherMode() {
+        val modes = WeatherMode.entries
+        val next = modes[(state.weatherMode.ordinal + 1) % modes.size]
+        setWeatherMode(next)
     }
 
     fun cycleHeadlightMode() {
@@ -1412,12 +1450,14 @@ class TruckPhysicsEngine(
         val groundY = rawGroundY
         smoothGroundY = groundY
 
-        val trailerWheelbase = 11.5f
+        val trailerWheelbase = 11.2f
         val headingDiff = normalizeAngle(nextHeading - s.trailerHeadingRad)
         val trailerHeading = if (trailerAttached) {
-            normalizeAngle(
-                s.trailerHeadingRad + (nextSpeedMs / trailerWheelbase) * sin(headingDiff) * dt * 2.1f
-            )
+            // Natural fifth-wheel kingpin articulation so the trailer tracks realistically through curves without snapping stiffly
+            val artRate = (nextSpeedMs / trailerWheelbase) * sin(headingDiff) * dt * 1.05f
+            val rawTrHeading = normalizeAngle(s.trailerHeadingRad + artRate)
+            val relYaw = normalizeAngle(rawTrHeading - nextHeading).coerceIn(-1.26f, 1.26f)
+            normalizeAngle(nextHeading + relYaw)
         } else parkedTrailerHeading
 
         // Exact road-hugging trailer pitch from kingpin height to rear tandem wheel road contact!
@@ -2398,16 +2438,16 @@ class TruckPhysicsEngine(
             TrailerType.FLATBED, TrailerType.FLATBED_MACHINERY, TrailerType.LOWBOY -> 0.85f
         }
         val trailerYawRate = normalizeAngle(trailerHeading - s.trailerHeadingRad) / dt
-        val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 28f) * 0.024f
+        val fifthWheelSway = -sin(headingDiff) * (abs(nextSpeedMs) / 24f) * 0.036f
         val trailerEmbankmentRoll = (if (rearLat >= 0f) rearSlopeMag else -rearSlopeMag) * headingAlign
         val targetTrailerRoll = (
-            (((-nextSpeedMs * trailerYawRate * 0.0024f) + fifthWheelSway * 0.12f) * cargoRollMult +
-                baseRollRad * 0.22f).coerceIn(-0.015f, 0.015f) + trailerEmbankmentRoll
-        ).coerceIn(-0.14f, 0.14f)
+            (((-nextSpeedMs * trailerYawRate * 0.0052f) + fifthWheelSway * 0.42f) * cargoRollMult +
+                baseRollRad * 0.34f).coerceIn(-0.055f, 0.055f) + trailerEmbankmentRoll
+        ).coerceIn(-0.16f, 0.16f)
         val baseTrailerRoll = if (trailerAttached) {
-            (s.trailerRollRad - trailerPotholeRollOffset) + (targetTrailerRoll - (s.trailerRollRad - trailerPotholeRollOffset)) * min(1f, dt * 5.0f)
+            (s.trailerRollRad - trailerPotholeRollOffset) + (targetTrailerRoll - (s.trailerRollRad - trailerPotholeRollOffset)) * min(1f, dt * 3.8f)
         } else 0f
-        val trailerRollRad = if (trailerAttached) (baseTrailerRoll + trailerPotholeRollOffset).coerceIn(-0.16f, 0.16f) else 0f
+        val trailerRollRad = if (trailerAttached) (baseTrailerRoll + trailerPotholeRollOffset).coerceIn(-0.18f, 0.18f) else 0f
 
         // 3-stage hand-gated gear shifter: lever ONLY moves while right hand grips knob (shiftHandTimer in 0.68..0.30)!
         val (gearRestPitch, gearRestRoll) = shifterAnglesForGear(gear)
@@ -3611,50 +3651,77 @@ class TruckPhysicsEngine(
         dt: Float
     ): WeatherSample {
         // Ultra-long realistic Day -> Golden Afternoon -> Sunset -> Night -> Dawn cycle (~60 real minutes full 24h)
-        val tod = (0.28f + clock * 0.00028f + routeProgress * 0.025f) % 1.0f
+        val baseTod = (0.28f + clock * 0.00028f + routeProgress * 0.025f) % 1.0f
+        var tod = baseTod
+        var extraFog = 0f
 
-        if (dynamicEnabled) {
-            weatherPhaseTimer += dt
-            if (weatherPhaseTimer >= weatherPhaseDur) {
-                weatherPhaseTimer = 0f
-                when (weatherPhase) {
-                    0 -> { // SUNNY finished -> storm clouds roll in
-                        weatherPhase = 1
-                        weatherPhaseDur = 60f + weatherRng.nextFloat() * 25f
+        when (mode) {
+            WeatherMode.CLEAR_SUNNY -> {
+                curCloudCoverage += (0.14f - curCloudCoverage) * min(1f, dt * 1.4f)
+                curRainIntensity += (0f - curRainIntensity) * min(1f, dt * 1.8f)
+                sustainedRainSec = (sustainedRainSec - dt * 2.5f).coerceAtLeast(0f)
+            }
+            WeatherMode.SUNSET_NIGHT -> {
+                tod = (0.72f + (clock * 0.00022f) % 0.16f) % 1.0f
+                curCloudCoverage += (0.24f - curCloudCoverage) * min(1f, dt * 1.2f)
+                curRainIntensity += (0f - curRainIntensity) * min(1f, dt * 1.6f)
+                sustainedRainSec = (sustainedRainSec - dt * 2.5f).coerceAtLeast(0f)
+            }
+            WeatherMode.RAIN_STORM -> {
+                val targetRain = 0.80f + sin(clock * 0.08f) * 0.12f
+                curCloudCoverage += (0.98f - curCloudCoverage) * min(1f, dt * 1.8f)
+                curRainIntensity += (targetRain.coerceIn(0.68f, 0.94f) - curRainIntensity) * min(1f, dt * 1.6f)
+            }
+            WeatherMode.MOUNTAIN_FOG -> {
+                curCloudCoverage += (0.90f - curCloudCoverage) * min(1f, dt * 1.4f)
+                curRainIntensity += (0.18f - curRainIntensity) * min(1f, dt * 1.4f)
+                extraFog = 0.0128f
+            }
+            WeatherMode.AUTO_DYNAMIC -> {
+                if (dynamicEnabled) {
+                    weatherPhaseTimer += dt
+                    if (weatherPhaseTimer >= weatherPhaseDur) {
+                        weatherPhaseTimer = 0f
+                        when (weatherPhase) {
+                            0 -> { // SUNNY finished -> storm clouds roll in
+                                weatherPhase = 1
+                                weatherPhaseDur = 60f + weatherRng.nextFloat() * 25f
+                            }
+                            1 -> { // Clouds built up -> long realistic steady rain
+                                weatherPhase = 2
+                                weatherPhaseDur = 140f + weatherRng.nextFloat() * 85f
+                            }
+                            2 -> { // Rain tapering off -> clouds drift away
+                                weatherPhase = 3
+                                weatherPhaseDur = 65f + weatherRng.nextFloat() * 25f
+                            }
+                            else -> { // Long sunny stretch
+                                weatherPhase = 0
+                                weatherPhaseDur = 280f + weatherRng.nextFloat() * 140f
+                            }
+                        }
                     }
-                    1 -> { // Clouds built up -> long realistic steady rain
-                        weatherPhase = 2
-                        weatherPhaseDur = 140f + weatherRng.nextFloat() * 85f
+                    val p = (weatherPhaseTimer / weatherPhaseDur).coerceIn(0f, 1f)
+                    val smoothP = p * p * (3f - 2f * p)
+                    val targetClouds = when (weatherPhase) {
+                        0 -> 0.14f + sin(clock * 0.015f) * 0.08f
+                        1 -> 0.22f + smoothP * 0.76f
+                        2 -> 0.98f
+                        else -> 0.98f - smoothP * 0.78f
                     }
-                    2 -> { // Rain tapering off -> clouds drift away
-                        weatherPhase = 3
-                        weatherPhaseDur = 65f + weatherRng.nextFloat() * 25f
+                    val targetRain = when (weatherPhase) {
+                        0 -> 0f
+                        1 -> if (p > 0.72f) ((p - 0.72f) / 0.28f) * 0.28f else 0f
+                        2 -> 0.62f + sin(clock * 0.05f) * 0.22f
+                        else -> (1f - smoothP) * 0.40f
                     }
-                    else -> { // Long sunny stretch
-                        weatherPhase = 0
-                        weatherPhaseDur = 280f + weatherRng.nextFloat() * 140f
-                    }
+                    curCloudCoverage += (targetClouds.coerceIn(0.10f, 1.0f) - curCloudCoverage) * min(1f, dt * 0.35f)
+                    curRainIntensity += (targetRain.coerceIn(0f, 0.92f) - curRainIntensity) * min(1f, dt * 0.45f)
+                } else {
+                    curCloudCoverage += (0.20f - curCloudCoverage) * min(1f, dt * 0.5f)
+                    curRainIntensity += (0f - curRainIntensity) * min(1f, dt * 0.5f)
                 }
             }
-            val p = (weatherPhaseTimer / weatherPhaseDur).coerceIn(0f, 1f)
-            val smoothP = p * p * (3f - 2f * p)
-            val targetClouds = when (weatherPhase) {
-                0 -> 0.14f + sin(clock * 0.015f) * 0.08f
-                1 -> 0.22f + smoothP * 0.76f
-                2 -> 0.98f
-                else -> 0.98f - smoothP * 0.78f
-            }
-            val targetRain = when (weatherPhase) {
-                0 -> 0f
-                1 -> if (p > 0.72f) ((p - 0.72f) / 0.28f) * 0.28f else 0f
-                2 -> 0.62f + sin(clock * 0.05f) * 0.22f
-                else -> (1f - smoothP) * 0.40f
-            }
-            curCloudCoverage += (targetClouds.coerceIn(0.10f, 1.0f) - curCloudCoverage) * min(1f, dt * 0.35f)
-            curRainIntensity += (targetRain.coerceIn(0f, 0.92f) - curRainIntensity) * min(1f, dt * 0.45f)
-        } else {
-            curCloudCoverage += (0.20f - curCloudCoverage) * min(1f, dt * 0.5f)
-            curRainIntensity += (0f - curRainIntensity) * min(1f, dt * 0.5f)
         }
 
         if (curRainIntensity > 0.28f) {
@@ -3664,7 +3731,7 @@ class TruckPhysicsEngine(
         }
         val rainFogRamp = ((sustainedRainSec - 8f) / 30f).coerceIn(0f, 1f)
         val denseRainFog = rainFogRamp * rainFogRamp * 0.0115f
-        val fog = 0.0012f + curRainIntensity * 0.0046f + denseRainFog + if (tod in 0.14f..0.24f) 0.0014f else 0f
+        val fog = 0.0012f + curRainIntensity * 0.0046f + denseRainFog + extraFog + if (tod in 0.14f..0.24f) 0.0014f else 0f
         return WeatherSample(curRainIntensity, fog, tod, curCloudCoverage)
     }
 

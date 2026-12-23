@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -73,6 +74,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.CameraMode
 import com.example.data.MexicoRoute
 import com.example.data.MusicPlayerState
+import com.example.data.WeatherMode
 import com.example.simulation.BlinkerState
 import com.example.simulation.MexicoRoadWorld
 import com.example.simulation.TruckSimulationState
@@ -857,11 +859,20 @@ fun BigRigsLeftCabSwitches(
     onToggleCabDomeLight: () -> Unit,
     onCycleWipers: () -> Unit,
     onCycleJakeBrake: () -> Unit,
+    onCycleWeather: () -> Unit = {},
     compactLandscape: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val lightLabel = sim.headlightMode.shortLabel
     val wiperLabel = sim.wiperMode.shortLabel
+    val (weatherShort, weatherIcon, weatherColor) = when (sim.weatherMode) {
+        WeatherMode.AUTO_DYNAMIC -> Triple("AUTO", Icons.Default.Cloud, SkyCyan)
+        WeatherMode.CLEAR_SUNNY -> Triple("SOL", Icons.Default.WbSunny, DieselAmber)
+        WeatherMode.SUNSET_NIGHT -> Triple("NOCHE", Icons.Default.Bedtime, Color(0xFFB39DDB))
+        WeatherMode.RAIN_STORM -> Triple("LLUVIA", Icons.Default.WaterDrop, SkyCyan)
+        WeatherMode.MOUNTAIN_FOG -> Triple("BRUMA", Icons.Default.Cloud, Color(0xFFB0BEC5))
+    }
+    val weatherActive = sim.weatherMode != WeatherMode.AUTO_DYNAMIC
     val isHazards = sim.blinkerState == BlinkerState.HAZARDS
     val leftActive = (sim.blinkerState == BlinkerState.LEFT || isHazards) && sim.blinkerLit
     val rightActive = (sim.blinkerState == BlinkerState.RIGHT || isHazards) && sim.blinkerLit
@@ -942,6 +953,14 @@ fun BigRigsLeftCabSwitches(
                     testTag = "btn_jake_brake",
                     onClick = onCycleJakeBrake
                 )
+                BigRigsSwitchButton(
+                    label = "CLIMA $weatherShort",
+                    icon = weatherIcon,
+                    active = weatherActive,
+                    activeColor = weatherColor,
+                    testTag = "btn_weather",
+                    onClick = onCycleWeather
+                )
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -1008,13 +1027,23 @@ fun BigRigsLeftCabSwitches(
                     onClick = onToggleCabDomeLight
                 )
             }
-            BigRigsSwitchButton(
-                label = if (sim.jakeBrakeStage == 0) "F.MOTOR" else "F.MOTOR ${sim.jakeBrakeStage}",
-                active = sim.jakeBrakeStage > 0,
-                activeColor = DieselAmber,
-                testTag = "btn_jake_brake",
-                onClick = onCycleJakeBrake
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                BigRigsSwitchButton(
+                    label = if (sim.jakeBrakeStage == 0) "F.MOTOR" else "F.MOTOR ${sim.jakeBrakeStage}",
+                    active = sim.jakeBrakeStage > 0,
+                    activeColor = DieselAmber,
+                    testTag = "btn_jake_brake",
+                    onClick = onCycleJakeBrake
+                )
+                BigRigsSwitchButton(
+                    label = "CLIMA $weatherShort",
+                    icon = weatherIcon,
+                    active = weatherActive,
+                    activeColor = weatherColor,
+                    testTag = "btn_weather",
+                    onClick = onCycleWeather
+                )
+            }
         }
     }
 }

@@ -227,6 +227,7 @@ class MainActivity : ComponentActivity() {
                                     onToggleBeaconLights = { vm.toggleBeaconLights() },
                                     onToggleCabDomeLight = { vm.toggleCabDomeLight() },
                                     onCycleWipers = { vm.cycleWiperMode() },
+                                    onCycleWeather = { vm.cycleWeatherMode() },
                                     onPerformCargoAction = { vm.performCargoAction() },
                                     onToggleCruise = { vm.toggleCruiseControl() },
                                     onAdjustCruiseSpeed = { vm.adjustCruiseSpeed(it) },

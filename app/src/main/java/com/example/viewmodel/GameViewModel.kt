@@ -602,6 +602,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun setGearDirect(gear: Int) = physicsEngine?.setGearDirect(gear, _controlSettings.value.transmissionMode, clutchInput, audioEngine)
     fun triggerRadioHand() = physicsEngine?.triggerRadioHand()
     fun setWeatherMode(mode: WeatherMode) = physicsEngine?.setWeatherMode(mode)
+    fun cycleWeatherMode() = physicsEngine?.cycleWeatherMode()
 
     // Settings & Garage mutators
     fun selectTruck(id: TruckModelId) {

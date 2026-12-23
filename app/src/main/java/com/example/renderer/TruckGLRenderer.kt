@@ -116,7 +116,9 @@ class TruckGLRenderer(
     private var lineProgram = 0
     private var mirrorProgram = 0
     private var shadowProgram = 0
+    private var shadowCastProgram = 0
     private var waterProgram = 0
+    private var stencilBits = 0
 
     private var uMvpHandle = 0
     private var uModelHandle = 0
@@ -154,6 +156,14 @@ class TruckGLRenderer(
     private var aShadowPosHandle = 0
     private var aShadowUvHandle = 0
 
+    private var uScVpHandle = 0
+    private var uScModelHandle = 0
+    private var uScSunDirHandle = 0
+    private var uScPlanePointHandle = 0
+    private var uScPlaneNormalHandle = 0
+    private var uScAlphaHandle = 0
+    private var aScPosHandle = 0
+
     private var uWaterMvpHandle = 0
     private var uWaterModelHandle = 0
     private var uWaterTimeHandle = 0
@@ -163,6 +173,16 @@ class TruckGLRenderer(
     private var uWaterFogDensityHandle = 0
     private var uWaterCamPosHandle = 0
     private var aWaterPosHandle = 0
+
+    private var sunRayBuf: FloatBuffer? = null
+    private var sunRayVertCount = 0
+
+    @Volatile
+    var externalLowMemory: Boolean = false
+    private var ramPressureLevel = 0
+    private var lastRamCheckFrame = -100
+    private var lastRamPressureLevel = 0
+    private var avgFrameMs = 16.7f
 
     // Mirror FBO resources (GL_RGBA + separate depth RBs for universal driver/emulator compatibility)
     private var mirrorResAllocated = 0
@@ -307,6 +327,9 @@ class TruckGLRenderer(
         GLES20.glEnable(GLES20.GL_DEPTH_TEST)
         GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glCullFace(GLES20.GL_BACK)
+        val sBits = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_STENCIL_BITS, sBits, 0)
+        stencilBits = sBits[0]
 
         program = compileProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         uMvpHandle = GLES20.glGetUniformLocation(program, "uMVP")
@@ -347,6 +370,15 @@ class TruckGLRenderer(
         uShadowAlphaHandle = GLES20.glGetUniformLocation(shadowProgram, "uAlpha")
         aShadowPosHandle = GLES20.glGetAttribLocation(shadowProgram, "aPos")
         aShadowUvHandle = GLES20.glGetAttribLocation(shadowProgram, "aUV")
+
+        shadowCastProgram = compileProgram(SHADOW_CAST_VERTEX_SHADER, SHADOW_CAST_FRAGMENT_SHADER)
+        uScVpHandle = GLES20.glGetUniformLocation(shadowCastProgram, "uVP")
+        uScModelHandle = GLES20.glGetUniformLocation(shadowCastProgram, "uModel")
+        uScSunDirHandle = GLES20.glGetUniformLocation(shadowCastProgram, "uSunDir")
+        uScPlanePointHandle = GLES20.glGetUniformLocation(shadowCastProgram, "uPlanePoint")
+        uScPlaneNormalHandle = GLES20.glGetUniformLocation(shadowCastProgram, "uPlaneNormal")
+        uScAlphaHandle = GLES20.glGetUniformLocation(shadowCastProgram, "uAlpha")
+        aScPosHandle = GLES20.glGetAttribLocation(shadowCastProgram, "aPos")
 
         waterProgram = compileProgram(WATER_VERTEX_SHADER, WATER_FRAGMENT_SHADER)
         uWaterMvpHandle = GLES20.glGetUniformLocation(waterProgram, "uMVP")
@@ -450,6 +482,26 @@ class TruckGLRenderer(
             -14f, -14f, 0f, 14f, 14f, 0f, -14f, 14f, 0f
         )
         sunQuadBuf = ByteBuffer.allocateDirect(sunQ.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(sunQ).apply { position(0) }
+
+        // Tapered radial crepuscular sun god-ray fan (14 volumetric light shafts in XY plane)
+        val rayCount = 14
+        val rayFloats = FloatArray(rayCount * 9)
+        val rayRng = Random(137)
+        for (i in 0 until rayCount) {
+            val baseAng = i * (2f * PI.toFloat() / rayCount) + (rayRng.nextFloat() - 0.5f) * 0.14f
+            val halfSpan = 0.042f + rayRng.nextFloat() * 0.055f
+            val len = 0.62f + rayRng.nextFloat() * 0.72f
+            val b = i * 9
+            rayFloats[b] = 0f; rayFloats[b + 1] = 0f; rayFloats[b + 2] = 0f
+            rayFloats[b + 3] = cos(baseAng - halfSpan) * len
+            rayFloats[b + 4] = sin(baseAng - halfSpan) * len
+            rayFloats[b + 5] = 0f
+            rayFloats[b + 6] = cos(baseAng + halfSpan) * len
+            rayFloats[b + 7] = sin(baseAng + halfSpan) * len
+            rayFloats[b + 8] = 0f
+        }
+        sunRayVertCount = rayCount * 3
+        sunRayBuf = ByteBuffer.allocateDirect(rayFloats.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer().put(rayFloats).apply { position(0) }
 
         // Soft contact shadow unit quad in XZ plane facing +Y (CCW winding)
         val shQ = floatArrayOf(
@@ -579,15 +631,40 @@ class TruckGLRenderer(
         GLES20.glBindRenderbuffer(GLES20.GL_RENDERBUFFER, 0)
     }
 
+    private fun updateRamBudget() {
+        if (totalFrames - lastRamCheckFrame < 75 && !externalLowMemory) return
+        lastRamCheckFrame = totalFrames
+        val rt = Runtime.getRuntime()
+        val maxMem = rt.maxMemory().coerceAtLeast(1L)
+        val usedMem = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+        val heapRatio = usedMem.toFloat() / maxMem.toFloat()
+        ramPressureLevel = when {
+            externalLowMemory || heapRatio > 0.80f || avgFrameMs > 54f -> 2
+            heapRatio > 0.66f || avgFrameMs > 39f -> 1
+            else -> 0
+        }
+        if (ramPressureLevel >= 2) {
+            signTextureCache.release()
+        }
+    }
+
     private fun updateStreamingWindow(truckS: Float, drawDist: Float) {
         val currentIdx = (truckS / chunkSizeMeters).toInt().coerceAtLeast(0)
         val maxIdx = (roadWorld.totalLength / chunkSizeMeters).toInt()
-        val backCount = 2
-        val aheadCount = ((drawDist / chunkSizeMeters).toInt() + 2).coerceIn(3, 5)
+        val backCount = if (ramPressureLevel >= 1) 1 else 2
+        val aheadBase = ((drawDist / chunkSizeMeters).toInt() + 2).coerceIn(3, 5)
+        val aheadCount = when (ramPressureLevel) {
+            2 -> 2
+            1 -> aheadBase.coerceAtMost(3)
+            else -> aheadBase
+        }
         val minKeep = (currentIdx - backCount).coerceAtLeast(0)
         val maxKeep = (currentIdx + aheadCount).coerceAtMost(maxIdx)
 
-        if (currentIdx != lastStreamChunkIndex || streamChunks.isEmpty()) {
+        val pressureChanged = ramPressureLevel > lastRamPressureLevel
+        lastRamPressureLevel = ramPressureLevel
+
+        if (currentIdx != lastStreamChunkIndex || streamChunks.isEmpty() || pressureChanged) {
             lastStreamChunkIndex = currentIdx
 
             val iter = streamChunks.entries.iterator()
@@ -610,8 +687,10 @@ class TruckGLRenderer(
                 }
             }
 
-            val propStart = (minKeep * chunkSizeMeters - 160f).coerceAtLeast(0f)
-            val propEnd = ((maxKeep + 1) * chunkSizeMeters + 220f).coerceAtMost(roadWorld.totalLength)
+            val padBack = if (ramPressureLevel >= 1) 90f else 160f
+            val padAhead = if (ramPressureLevel >= 2) 110f else if (ramPressureLevel == 1) 160f else 220f
+            val propStart = (minKeep * chunkSizeMeters - padBack).coerceAtLeast(0f)
+            val propEnd = ((maxKeep + 1) * chunkSizeMeters + padAhead).coerceAtMost(roadWorld.totalLength)
             cachedProps = roadWorld.generateWindowProps(propStart, propEnd)
         }
     }
@@ -627,6 +706,8 @@ class TruckGLRenderer(
         val smokeDt = ((nowNs - lastSmokeNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
         lastSmokeNs = nowNs
         lastSmokeDt = smokeDt
+        avgFrameMs = avgFrameMs * 0.92f + (smokeDt * 1000f) * 0.08f
+        updateRamBudget()
         if (!isPaused) {
             animFrames++
             smokeSystem.update(
@@ -646,7 +727,12 @@ class TruckGLRenderer(
             )
         }
 
-        updateStreamingWindow(truckS, drawDist)
+        val effectiveDrawDist = when (ramPressureLevel) {
+            2 -> drawDist * 0.62f
+            1 -> drawDist * 0.80f
+            else -> drawDist
+        }.coerceAtLeast(240f)
+        updateStreamingWindow(truckS, effectiveDrawDist)
 
         val tod = state.timeOfDay
         val rain = state.rainIntensity
@@ -683,7 +769,7 @@ class TruckGLRenderer(
         GLES20.glEnable(GLES20.GL_CULL_FACE)
 
         GLES20.glClearColor(skyR, skyG, skyB, 1.0f)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT or GLES20.GL_STENCIL_BUFFER_BIT)
 
         setupCamera(state)
         Matrix.multiplyMM(vpMatrix, 0, projMatrix, 0, viewMatrix, 0)
@@ -694,6 +780,8 @@ class TruckGLRenderer(
         GLES20.glDepthMask(false)
         setModelTransform(modelMatrix, camEyeX, camEyeY - 14f, camEyeZ, 0f)
         drawMesh(skyDomeMesh)
+        // Route clouds through the dedicated neutral cloud shader branch so blue sky never bleeds onto them
+        GLES20.glUniform1f(uFogDensityHandle, -1.0f)
         val cloudDriftRad = ((animFrames * 0.00035f) % (2f * PI.toFloat()))
         setModelTransform(modelMatrix, camEyeX, camEyeY - 8f - clouds * 4f, camEyeZ, cloudDriftRad)
         drawMesh(cloudsMesh)
@@ -719,20 +807,25 @@ class TruckGLRenderer(
             drawMesh(mesh)
         }
 
-        // 3. Streamed Mexican props (curve-safe wide angular culling so horizon/curve props never pop out!)
-        val baseLimitSq = drawDist * drawDist
-        val smallLimit = drawDist * when {
-            isWalkMode -> 0.60f
-            tier <= 1 -> 0.78f
-            else -> 0.94f
+        // 3. Streamed Mexican props (curve-safe angular culling + automatic RAM-pressure tightening)
+        val effPropDist = effectiveDrawDist
+        val baseLimitSq = effPropDist * effPropDist
+        val smallLimit = effPropDist * when {
+            ramPressureLevel >= 2 -> 0.42f
+            ramPressureLevel == 1 -> 0.58f
+            isWalkMode -> 0.62f
+            tier <= 1 -> 0.80f
+            else -> 0.96f
         }
         val smallLimitSq = smallLimit * smallLimit
-        val mtnLimit = drawDist + 240f
+        val mtnLimit = effPropDist + if (ramPressureLevel >= 2) 130f else 260f
         val mtnLimitSq = mtnLimit * mtnLimit
-        val landmarkLimit = drawDist + 180f
+        val landmarkLimit = effPropDist + 180f
         val landmarkLimitSq = landmarkLimit * landmarkLimit
-        val cityLimit = drawDist + 120f
+        val cityLimit = effPropDist + if (ramPressureLevel >= 1) 70f else 130f
         val cityLimitSq = cityLimit * cityLimit
+        val behindDistSq = if (ramPressureLevel >= 1) 1444f else 2601f
+        val behindDotRatio = if (ramPressureLevel >= 1) 0.10f else 0.18f
         val camFwdX = -viewMatrix[2]
         val camFwdZ = -viewMatrix[10]
         val fwdLenSq = (camFwdX * camFwdX + camFwdZ * camFwdZ).coerceAtLeast(0.001f)
@@ -749,10 +842,13 @@ class TruckGLRenderer(
                 prop.kind == PropKind.GAS_STATION ||
                 prop.kind == PropKind.CITY_BUILDING ||
                 prop.kind == PropKind.PUEBLO_CHURCH
-            if (!isLarge && distSq > 3025f) {
+            if (!isLarge && distSq > behindDistSq) {
                 val dot = dx * cfX + dz * cfZ
-                // Only cull strictly behind the camera (> ~116 deg off-axis) so curves never clip scenery!
-                if (dot < 0f && dot * dot > distSq * 0.20f) continue
+                // Strictly cull objects behind the camera (tighter when RAM is constrained)
+                if (dot < 0f && dot * dot > distSq * behindDotRatio) continue
+            } else if (isLarge && ramPressureLevel >= 2 && distSq > 4900f) {
+                val dot = dx * cfX + dz * cfZ
+                if (dot < 0f && dot * dot > distSq * 0.35f) continue
             }
             val limitSq = when (prop.kind) {
                 PropKind.MOUNTAIN_PEAK -> mtnLimitSq
@@ -1122,7 +1218,8 @@ class TruckGLRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT or GLES20.GL_DEPTH_BUFFER_BIT)
 
         val aspect = w.toFloat() / h.toFloat()
-        Matrix.perspectiveM(mirrorProjMatrix, 0, 58f, aspect, 0.25f, 160f)
+        // Slightly wider FOV & longer far plane so the entire trailer flank, rear tandems, tail & approaching traffic read clearly
+        Matrix.perspectiveM(mirrorProjMatrix, 0, 64f, aspect, 0.25f, 195f)
         Matrix.scaleM(mirrorProjMatrix, 0, -1f, 1f, 1f)
         GLES20.glFrontFace(GLES20.GL_CW)
 
@@ -1130,19 +1227,20 @@ class TruckGLRenderer(
         val cosH = cos(state.truckHeadingRad)
         val leftX = cosH
         val leftZ = -sinH
-        val sideSign = if (isLeft) 1.56f else -1.56f
+        val sideSign = if (isLeft) 1.68f else -1.68f
 
-        val eyeX = state.worldX + leftX * sideSign + sinH * 0.94f
-        val eyeY = state.worldY + 2.40f
-        val eyeZ = state.worldZ + leftZ * sideSign + cosH * 0.94f
-        val aimBackAngle = state.truckHeadingRad + PI.toFloat() + (if (isLeft) 0.11f else -0.11f)
-        val targetX = eyeX + sin(aimBackAngle) * 20f
-        val targetY = eyeY - 0.85f
-        val targetZ = eyeZ + cos(aimBackAngle) * 20f
+        val eyeX = state.worldX + leftX * sideSign + sinH * 1.06f
+        val eyeY = state.worldY + 2.48f
+        val eyeZ = state.worldZ + leftZ * sideSign + cosH * 1.06f
+        // Aim nearly straight back along the trailer body (tiny outward cant) so the rear flank & tail stay framed!
+        val aimBackAngle = state.truckHeadingRad + PI.toFloat() + (if (isLeft) 0.022f else -0.022f)
+        val targetX = eyeX + sin(aimBackAngle) * 22f
+        val targetY = eyeY - 0.56f
+        val targetZ = eyeZ + cos(aimBackAngle) * 22f
         Matrix.setLookAtM(mirrorViewMatrix, 0, eyeX, eyeY, eyeZ, targetX, targetY, targetZ, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, mirrorProjMatrix, 0, mirrorViewMatrix, 0)
 
-        bindWorldShaderUniforms(state, tier = 0, drawDist = 135f)
+        bindWorldShaderUniforms(state, tier = 0, drawDist = 160f)
 
         setModelTransform(modelMatrix, state.worldX, state.worldY - 3.6f, state.worldZ, 0f)
         drawMesh(groundPlaneMesh)
@@ -1156,7 +1254,7 @@ class TruckGLRenderer(
         val mirrorPropDistSq = 105f * 105f
         for (i in cachedProps.indices) {
             val prop = cachedProps[i]
-            if (prop.kind == PropKind.MOUNTAIN_PEAK || prop.kind == PropKind.CACTUS_NOPAL) continue
+            if (prop.kind == PropKind.MOUNTAIN_PEAK || prop.kind == PropKind.CACTUS_NOPAL || prop.kind == PropKind.GRASS_CLUMP) continue
             val dx = prop.x - state.worldX
             val dz = prop.z - state.worldZ
             if (dx * dx + dz * dz <= mirrorPropDistSq) {
@@ -1166,7 +1264,7 @@ class TruckGLRenderer(
             }
         }
 
-        // Draw own trailer flank on inner mirror edge (attached or parked)
+        // Draw own trailer flank, rear tandems & rear doors clearly on inner mirror edge (attached or parked)
         val mTrX = if (state.trailerAttached) state.worldX - sinH * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldX
         val mTrY = if (state.trailerAttached) state.worldY + HighPolyGeom.HITCH_OFFSET_M * sin(state.pitchRad) else state.trailerWorldY
         val mTrZ = if (state.trailerAttached) state.worldZ - cosH * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldZ
@@ -1175,11 +1273,11 @@ class TruckGLRenderer(
         System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
         drawTrailerWheels(cabParentMatrix, state)
 
-        // Draw nearby AI vehicles with true velocity heading, suspension pitch & cornering roll
+        // Draw nearby AI vehicles & articulated semi-trailers with true heading, pitch & roll
         val traffic = roadWorld.traffic
         for (i in traffic.indices) {
             val car = traffic[i]
-            if (car.yardState != 0 || abs(car.s - state.distanceMeters) <= 115f) {
+            if (car.yardState != 0 || abs(car.s - state.distanceMeters) <= 135f) {
                 val cx: Float
                 val cy: Float
                 val cz: Float
@@ -1196,6 +1294,22 @@ class TruckGLRenderer(
                 val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
                 setModelTransform(modelMatrix, cx, cy, cz, car.headingRad, car.pitchRad, car.rollRad)
                 drawMesh(mesh)
+                if (car.type == TrafficVehicleType.TRAILER_TRUCK) {
+                    val trMesh = trafficTrailerMeshes.getOrNull(car.colorIndex)
+                    if (trMesh != null) {
+                        val hitchX = cx - sin(car.headingRad) * 0.35f
+                        val hitchZ = cz - cos(car.headingRad) * 0.35f
+                        val hitchY = cy + car.trailerBounceY
+                        setModelTransform(
+                            modelMatrix,
+                            hitchX, hitchY, hitchZ,
+                            car.headingRad + car.trailerYawOffsetRad,
+                            car.trailerPitchRad,
+                            car.trailerRollOffsetRad
+                        )
+                        drawMesh(trMesh)
+                    }
+                }
             }
         }
     }
@@ -1556,6 +1670,43 @@ class TruckGLRenderer(
                     val alignPow = ((alignDot - 0.50f) / 0.50f)
                     computedGlare = (alignPow * alignPow * (0.45f + 0.55f * lowWarm) * alpha).coerceIn(0f, 1f)
                 }
+            }
+
+            // Volumetric additive sun god rays (crepuscular shafts radiating from orbiting sun disc)
+            val rBuf = sunRayBuf
+            if (rBuf != null && sunRayVertCount > 0 && sunElev > -0.02f) {
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE)
+                val rayAlpha = alpha * (0.14f + 0.14f * lowWarm) * (1f - rain * 0.85f)
+                val rayRoll = animFrames * 0.04f
+                // Outer long soft shafts
+                setModelTransform(modelMatrix, sx, sy, sz, billYaw, scale = 128f)
+                Matrix.rotateM(modelMatrix, 0, rayRoll, 0f, 0f, 1f)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, mvpMatrix, 0)
+                GLES20.glUniform4f(uLineColorHandle, 1.0f, 0.90f - lowWarm * 0.26f, 0.56f - lowWarm * 0.24f, rayAlpha * 0.55f)
+                rBuf.position(0)
+                GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, rBuf)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, sunRayVertCount)
+
+                // Counter-rotating brighter inner golden shafts
+                setModelTransform(modelMatrix, sx, sy, sz, billYaw, scale = 72f)
+                Matrix.rotateM(modelMatrix, 0, -rayRoll * 0.6f + 14f, 0f, 0f, 1f)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, mvpMatrix, 0)
+                GLES20.glUniform4f(uLineColorHandle, 1.0f, 0.94f - lowWarm * 0.18f, 0.68f - lowWarm * 0.22f, rayAlpha * 0.72f)
+                rBuf.position(0)
+                GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, rBuf)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, sunRayVertCount)
+
+                // Wide golden atmospheric bloom halo
+                setModelTransform(modelMatrix, sx, sy, sz, billYaw, scale = 58f)
+                Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, modelMatrix, 0)
+                GLES20.glUniformMatrix4fv(uLineMvpHandle, 1, false, mvpMatrix, 0)
+                GLES20.glUniform4f(uLineColorHandle, 1.0f, 0.86f - lowWarm * 0.28f, 0.46f - lowWarm * 0.20f, alpha * 0.16f)
+                discBuf.position(0)
+                GLES20.glVertexAttribPointer(aLinePosHandle, 3, GLES20.GL_FLOAT, false, 0, discBuf)
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 24 * 3)
+                GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             }
 
             // Outer corona glow
@@ -2273,61 +2424,89 @@ class TruckGLRenderer(
     }
 
     private fun drawContactShadows(state: TruckSimulationState, truckS: Float, rain: Float, drawDist: Float) {
-        val buf = shadowQuadBuf ?: return
-        val dayStrength = (sunDirY * 1.45f).coerceIn(0.28f, 1.0f)
-        val alphaBase = ((0.50f - rain * 0.16f) * dayStrength).coerceIn(0.18f, 0.52f)
-        val shadowSlope = (1f / sunDirY.coerceAtLeast(0.28f)).coerceIn(0.45f, 2.35f)
-        val offX = -sunDirX * shadowSlope * 1.15f
-        val offZ = -sunDirZ * shadowSlope * 1.15f
-        val stretch = (1.0f + (shadowSlope - 0.7f) * 0.22f).coerceIn(1.0f, 1.55f)
+        val dayStrength = (sunDirY * 1.50f).coerceIn(0.24f, 1.0f)
+        val hasStencil = stencilBits > 0
+        // Slightly lower alpha if stencil buffer is unavailable so overlapping shadow triangles never look ink-black
+        val rawAlpha = ((0.44f - rain * 0.20f) * dayStrength).coerceIn(0.14f, 0.44f)
+        val alphaBase = if (hasStencil) rawAlpha else rawAlpha * 0.58f
 
-        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
         GLES20.glDisableVertexAttribArray(aPosHandle)
         GLES20.glDisableVertexAttribArray(aNormalHandle)
         GLES20.glDisableVertexAttribArray(aColorHandle)
 
+        GLES20.glDisable(GLES20.GL_CULL_FACE)
         GLES20.glEnable(GLES20.GL_BLEND)
         GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
         GLES20.glDepthMask(false)
+        GLES20.glDepthFunc(GLES20.GL_LEQUAL)
+        if (hasStencil) {
+            GLES20.glEnable(GLES20.GL_STENCIL_TEST)
+            GLES20.glStencilFunc(GLES20.GL_EQUAL, 0, 0xFF)
+            GLES20.glStencilOp(GLES20.GL_KEEP, GLES20.GL_KEEP, GLES20.GL_INCR)
+        }
 
-        GLES20.glUseProgram(shadowProgram)
-        GLES20.glUniform1f(uShadowAlphaHandle, alphaBase)
+        GLES20.glUseProgram(shadowCastProgram)
+        GLES20.glUniformMatrix4fv(uScVpHandle, 1, false, vpMatrix, 0)
+        GLES20.glUniform3f(uScSunDirHandle, sunDirX, sunDirY, sunDirZ)
+        GLES20.glUniform1f(uScAlphaHandle, alphaBase)
 
-        buf.position(0)
-        GLES20.glEnableVertexAttribArray(aShadowPosHandle)
-        GLES20.glVertexAttribPointer(aShadowPosHandle, 3, GLES20.GL_FLOAT, false, 20, buf)
+        // 1. Real silhouette-shaped shadow of the player tractor, hood, mirrors & trailer on sloped road plane
+        val sinH = sin(state.truckHeadingRad)
+        val cosH = cos(state.truckHeadingRad)
+        val sinP = sin(state.pitchRad)
+        val cosP = cos(state.pitchRad)
+        GLES20.glUniform3f(uScPlanePointHandle, state.worldX, state.worldY + 0.06f, state.worldZ)
+        GLES20.glUniform3f(uScPlaneNormalHandle, sinH * sinP, cosP, cosH * sinP)
 
-        buf.position(3)
-        GLES20.glEnableVertexAttribArray(aShadowUvHandle)
-        GLES20.glVertexAttribPointer(aShadowUvHandle, 2, GLES20.GL_FLOAT, false, 20, buf)
-
-        // Player tractor sun-projected soft shadow
-        drawSingleContactShadow(
-            state.worldX + offX, state.worldY + 0.055f, state.worldZ + offZ,
-            state.truckHeadingRad, state.pitchRad,
-            localZOffset = 1.6f, width = 3.8f * stretch, length = 10.2f * stretch
+        setModelTransform(
+            modelMatrix,
+            state.worldX, state.worldY + state.engineVibY, state.worldZ,
+            state.truckHeadingRad,
+            state.pitchRad + state.engineVibPitchRad,
+            state.rollRad + state.engineVibRollRad
         )
+        drawMeshShadow(tractorMesh, modelMatrix)
+        System.arraycopy(modelMatrix, 0, cabParentMatrix, 0, 16)
+        drawMeshShadow(exteriorMirrorsMesh, cabParentMatrix)
 
-        // Player trailer sun-projected soft shadow (attached or parked)
-        val shTrX = if (state.trailerAttached) state.worldX - sin(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldX
-        val shTrY = if (state.trailerAttached) state.worldY + HighPolyGeom.HITCH_OFFSET_M * sin(state.pitchRad) else state.trailerWorldY
-        val shTrZ = if (state.trailerAttached) state.worldZ - cos(state.truckHeadingRad) * HighPolyGeom.HITCH_OFFSET_M * cos(state.pitchRad) else state.trailerWorldZ
-        drawSingleContactShadow(
-            shTrX + offX, shTrY + 0.055f, shTrZ + offZ,
+        if (isEuroCoe) {
+            val euroGrilleZ = if (truckSpec.hoodStyle == HoodStyle.EURO_COE_DAFO) 2.30f else 2.14f
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 2.02f, euroGrilleZ)
+            Matrix.rotateM(childMatrixScratch, 0, -state.hoodOpenAngleDeg, 1f, 0f, 0f)
+        } else {
+            Matrix.translateM(childMatrixScratch, 0, cabParentMatrix, 0, 0f, 1.08f, 2.94f)
+            Matrix.rotateM(childMatrixScratch, 0, state.hoodOpenAngleDeg, 1f, 0f, 0f)
+        }
+        drawMeshShadow(truckHoodMesh, childMatrixScratch)
+
+        val shTrX = if (state.trailerAttached) state.worldX - sinH * HighPolyGeom.HITCH_OFFSET_M * cosP else state.trailerWorldX
+        val shTrY = if (state.trailerAttached) state.worldY + HighPolyGeom.HITCH_OFFSET_M * sinP else state.trailerWorldY
+        val shTrZ = if (state.trailerAttached) state.worldZ - cosH * HighPolyGeom.HITCH_OFFSET_M * cosP else state.trailerWorldZ
+        val trSinH = sin(state.trailerHeadingRad)
+        val trCosH = cos(state.trailerHeadingRad)
+        val trSinP = sin(state.trailerPitchRad)
+        val trCosP = cos(state.trailerPitchRad)
+        GLES20.glUniform3f(uScPlanePointHandle, shTrX, shTrY + 0.06f, shTrZ)
+        GLES20.glUniform3f(uScPlaneNormalHandle, trSinH * trSinP, trCosP, trCosH * trSinP)
+        setModelTransform(
+            modelMatrix, shTrX, shTrY, shTrZ,
             state.trailerHeadingRad, state.trailerPitchRad,
-            localZOffset = -6.7f, width = 3.9f * stretch, length = 16.0f * stretch
+            if (state.trailerAttached) state.trailerRollRad else 0f
         )
+        drawMeshShadow(trailerMesh, modelMatrix)
 
-        // Nearby AI traffic sun-projected soft shadows
-        val traffic = roadWorld.traffic
-        for (i in traffic.indices) {
-            val car = traffic[i]
-            val near = if (car.yardState != 0) {
-                val dx = car.yardX - state.worldX
-                val dz = car.yardZ - state.worldZ
-                dx * dx + dz * dz <= 105f * 105f
-            } else abs(car.s - truckS) <= 95f
-            if (near) {
+        // 2. Real silhouette shadows of nearby AI traffic & articulated semi-trailers (dynamically trimmed on RAM pressure)
+        if (ramPressureLevel < 2) {
+            val maxCarDist = if (ramPressureLevel == 1) 62f else 90f
+            val traffic = roadWorld.traffic
+            for (i in traffic.indices) {
+                val car = traffic[i]
+                val near = if (car.yardState != 0) {
+                    val dx = car.yardX - state.worldX
+                    val dz = car.yardZ - state.worldZ
+                    dx * dx + dz * dz <= maxCarDist * maxCarDist
+                } else abs(car.s - truckS) <= maxCarDist
+                if (!near) continue
                 val cx: Float
                 val cy: Float
                 val cz: Float
@@ -2343,83 +2522,92 @@ class TruckGLRenderer(
                     cz = carSampleScratch.z + rz * car.laneOffset
                     slope = -carSampleScratch.slopeRad
                 }
-                val w: Float
-                val len: Float
-                when (car.type) {
-                    TrafficVehicleType.SEDAN -> { w = 2.7f; len = 5.8f }
-                    TrafficVehicleType.PICKUP -> { w = 3.0f; len = 6.6f }
-                    TrafficVehicleType.COACH_BUS -> { w = 3.8f; len = 12.8f }
-                    TrafficVehicleType.TRAILER_TRUCK -> { w = 4.0f; len = 7.4f }
-                }
-                drawSingleContactShadow(
-                    cx + offX * 0.7f, cy + 0.055f, cz + offZ * 0.7f,
-                    car.headingRad, slope,
-                    localZOffset = 0f, width = w * stretch, length = len * stretch
-                )
-                // Separate articulated shadow under every AI semi-trailer
+                val mesh = trafficMeshes[car.type]?.getOrNull(car.colorIndex) ?: continue
+                val cSinH = sin(car.headingRad)
+                val cCosH = cos(car.headingRad)
+                val cSinP = sin(slope)
+                val cCosP = cos(slope)
+                GLES20.glUniform3f(uScPlanePointHandle, cx, cy + 0.055f, cz)
+                GLES20.glUniform3f(uScPlaneNormalHandle, cSinH * cSinP, cCosP, cCosH * cSinP)
+                setModelTransform(modelMatrix, cx, cy + 0.04f + car.suspensionY, cz, car.headingRad, car.pitchRad, car.rollRad)
+                drawMeshShadow(mesh, modelMatrix)
+
                 if (car.type == TrafficVehicleType.TRAILER_TRUCK) {
-                    val trYaw = car.headingRad + car.trailerYawOffsetRad
-                    val tx = cx - sin(car.headingRad) * 1.45f - sin(trYaw) * 4.5f
-                    val tz = cz - cos(car.headingRad) * 1.45f - cos(trYaw) * 4.5f
-                    drawSingleContactShadow(
-                        tx + offX * 0.7f, cy + 0.052f, tz + offZ * 0.7f,
-                        trYaw, slope,
-                        localZOffset = 0f, width = 3.6f * stretch, length = 11.4f * stretch
-                    )
+                    val trMesh = trafficTrailerMeshes.getOrNull(car.colorIndex)
+                    if (trMesh != null) {
+                        val hx = cx - cSinH * 0.35f
+                        val hz = cz - cCosH * 0.35f
+                        setModelTransform(
+                            modelMatrix,
+                            hx, cy + 0.04f + car.suspensionY * 0.35f + car.trailerBounceY, hz,
+                            car.headingRad + car.trailerYawOffsetRad,
+                            car.trailerPitchRad,
+                            car.trailerRollOffsetRad
+                        )
+                        drawMeshShadow(trMesh, modelMatrix)
+                    }
+                }
+            }
+
+            // 3. Real silhouette shadows of nearby trees, cacti, rocks, houses & buildings
+            val maxPropShadowDist = if (ramPressureLevel == 1) 52f else minOf(drawDist * 0.36f, 82f)
+            val maxPropShadowDistSq = maxPropShadowDist * maxPropShadowDist
+            val maxPropShadows = if (ramPressureLevel == 1) 10 else 22
+            var propShadowCount = 0
+            GLES20.glUniform3f(uScPlaneNormalHandle, 0f, 1f, 0f)
+            for (i in cachedProps.indices) {
+                if (propShadowCount >= maxPropShadows) break
+                val prop = cachedProps[i]
+                val dx = prop.x - state.worldX
+                val dz = prop.z - state.worldZ
+                if (dx * dx + dz * dz > maxPropShadowDistSq) continue
+                when (prop.kind) {
+                    PropKind.PINE_TREE, PropKind.OAK_TREE, PropKind.PALM_TREE,
+                    PropKind.CACTUS_SAGUARO, PropKind.ROCK_MESA,
+                    PropKind.MEXICAN_HOUSE, PropKind.RANCH_BARN, PropKind.CITY_STOREFRONT,
+                    PropKind.CITY_BUILDING, PropKind.PUEBLO_CHURCH, PropKind.COMPANY_WAREHOUSE,
+                    PropKind.GAS_STATION, PropKind.TOLL_BOOTH -> {
+                        val mesh = propMeshes[prop.kind] ?: continue
+                        GLES20.glUniform3f(uScPlanePointHandle, prop.x, prop.y + 0.06f, prop.z)
+                        setModelTransform(modelMatrix, prop.x, prop.y, prop.z, prop.yawRad, scale = prop.scale)
+                        drawMeshShadow(mesh, modelMatrix)
+                        propShadowCount++
+                    }
+                    else -> continue
                 }
             }
         }
 
-        // Ultra-cheap soft ground shadows under nearby trees, houses, storefronts & buildings (capped at 22 closest!)
-        val maxPropShadowDistSq = minOf(drawDist * 0.42f, 92f).let { it * it }
-        var propShadowCount = 0
-        for (i in cachedProps.indices) {
-            if (propShadowCount >= 22) break
-            val prop = cachedProps[i]
-            val dx = prop.x - state.worldX
-            val dz = prop.z - state.worldZ
-            if (dx * dx + dz * dz > maxPropShadowDistSq) continue
-            val szW: Float
-            val szL: Float
-            when (prop.kind) {
-                PropKind.PINE_TREE, PropKind.OAK_TREE, PropKind.PALM_TREE -> { szW = 4.8f * prop.scale; szL = 5.6f * prop.scale }
-                PropKind.MEXICAN_HOUSE, PropKind.RANCH_BARN, PropKind.CITY_STOREFRONT -> { szW = 9.5f * prop.scale; szL = 11.0f * prop.scale }
-                PropKind.CITY_BUILDING, PropKind.PUEBLO_CHURCH -> { szW = 13.0f * prop.scale; szL = 13.5f * prop.scale }
-                else -> continue
-            }
-            drawSingleContactShadow(
-                prop.x + offX * 1.4f, prop.y + 0.06f, prop.z + offZ * 1.4f,
-                prop.yawRad, 0f,
-                localZOffset = 0f, width = szW * stretch, length = szL * stretch
-            )
-            propShadowCount++
+        GLES20.glDisableVertexAttribArray(aScPosHandle)
+        if (hasStencil) {
+            GLES20.glDisable(GLES20.GL_STENCIL_TEST)
         }
-
-        GLES20.glDisableVertexAttribArray(aShadowPosHandle)
-        GLES20.glDisableVertexAttribArray(aShadowUvHandle)
+        GLES20.glDepthFunc(GLES20.GL_LESS)
         GLES20.glDepthMask(true)
         GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glEnable(GLES20.GL_CULL_FACE)
         GLES20.glUseProgram(program)
     }
 
-    private fun drawSingleContactShadow(
-        x: Float,
-        y: Float,
-        z: Float,
-        headingRad: Float,
-        pitchRad: Float,
-        localZOffset: Float,
-        width: Float,
-        length: Float
-    ) {
-        setModelTransform(childMatrixScratch, x, y, z, headingRad, pitchRad)
-        if (localZOffset != 0f) {
-            Matrix.translateM(childMatrixScratch, 0, 0f, 0f, localZOffset)
+    private fun drawMeshShadow(mesh: MeshData, mat: FloatArray) {
+        if (mesh.vertexCount <= 0) return
+        ensureVbo(mesh)
+        GLES20.glUniformMatrix4fv(uScModelHandle, 1, false, mat, 0)
+        val stride = 9 * 4
+        if (mesh.vboId != 0) {
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, mesh.vboId)
+            GLES20.glEnableVertexAttribArray(aScPosHandle)
+            GLES20.glVertexAttribPointer(aScPosHandle, 3, GLES20.GL_FLOAT, false, stride, 0)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        } else {
+            val buf = mesh.vertexBuffer ?: return
+            GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+            buf.position(0)
+            GLES20.glEnableVertexAttribArray(aScPosHandle)
+            GLES20.glVertexAttribPointer(aScPosHandle, 3, GLES20.GL_FLOAT, false, stride, buf)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, mesh.vertexCount)
         }
-        Matrix.scaleM(childMatrixScratch, 0, width, 1f, length)
-        Matrix.multiplyMM(mvpMatrix, 0, vpMatrix, 0, childMatrixScratch, 0)
-        GLES20.glUniformMatrix4fv(uShadowMvpHandle, 1, false, mvpMatrix, 0)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6)
     }
 
     private fun drawRoadImperfections(truckS: Float, drawDist: Float) {
@@ -3829,19 +4017,47 @@ class TruckGLRenderer(
                     gl_FragColor = vec4(clamp(vColor * eScale, 0.0, 1.0), 1.0);
                     return;
                 }
+                if (uFogDensity < -0.5) {
+                    // Dedicated volumetric-look cloud shader: pure sunlit white/warm-gray tops & soft slate bottoms (zero blue patches!)
+                    vec3 cn = normalize(vNormal);
+                    vec3 cl = normalize(uLightDir);
+                    float sunWrap = clamp((dot(cn, cl) + 0.45) / 1.45, 0.0, 1.0);
+                    float upShade = smoothstep(-0.65, 0.75, cn.y);
+                    float baseLuma = dot(vColor, vec3(0.299, 0.587, 0.114));
+                    float neutralTone = mix(0.72, 1.0, clamp((baseLuma - 0.30) / 0.70, 0.0, 1.0));
+                    vec3 fairTop = mix(vec3(0.96, 0.96, 0.95), uSunTint * 1.06 + vec3(0.10, 0.09, 0.08), 0.32);
+                    vec3 fairBot = vec3(0.72, 0.73, 0.75) * max(0.35, dot(uSunTint, vec3(0.333)) * 1.05);
+                    vec3 stormTop = vec3(0.46, 0.48, 0.51) * max(0.45, dot(uSunTint, vec3(0.333)) * 1.25);
+                    vec3 stormBot = vec3(0.24, 0.25, 0.28) * max(0.42, dot(uSunTint, vec3(0.333)) * 1.15);
+                    float isStormCloud = clamp((0.68 - baseLuma) * 3.0, 0.0, 1.0);
+                    float darkMix = clamp(max(uRain * 0.82, isStormCloud * 0.92), 0.0, 1.0);
+                    vec3 cTop = mix(fairTop, stormTop, darkMix);
+                    vec3 cBot = mix(fairBot, stormBot, darkMix);
+                    vec3 cloudCol = mix(cBot, cTop, clamp(upShade * 0.68 + sunWrap * 0.32, 0.0, 1.0));
+                    cloudCol *= (0.86 + 0.18 * neutralTone);
+                    // Subtle warm silver lining facing sun without introducing any sky blue
+                    vec3 cView = normalize(vWorldPos - uCamPos);
+                    float silver = pow(max(dot(cView, cl), 0.0001), 6.0) * (1.0 - uRain * 0.75);
+                    cloudCol += uSunTint * silver * 0.18;
+                    gl_FragColor = vec4(acesFilmic(cloudCol * 1.04), 1.0);
+                    return;
+                }
                 if (uFogDensity <= 0.0001) {
-                    // Atmospheric sky-dome vertical gradient shader with directional sun halo & rain overcast blend
+                    // Richer atmospheric sky-dome vertical gradient with warm golden horizon scatter & Mie sun glow
                     vec3 rayDir = normalize(vWorldPos - uCamPos);
                     float elev = clamp(rayDir.y, 0.0, 1.0);
-                    float horizonGlow = exp(-elev * 4.4);
-                    vec3 zenithCol = mix(uSkyColor * 0.82, vec3(0.08, 0.10, 0.14), uRain * 0.78);
-                    vec3 horizonCol = mix(uFogColor * 1.10, uSunTint * 0.48 + uFogColor * 0.34, (1.0 - uRain * 0.82) * 0.55);
-                    vec3 gradSky = mix(zenithCol, horizonCol, horizonGlow);
-                    vec3 domeTint = mix(gradSky, vColor * (0.72 + 0.24 * uSunTint), 0.34);
+                    float horizonGlow = exp(-elev * 3.8);
+                    float midBand = exp(-elev * 1.35);
+                    vec3 zenithCol = mix(uSkyColor * 0.72, vec3(0.07, 0.09, 0.13), uRain * 0.80);
+                    vec3 midCol = mix(uSkyColor * 1.04, vec3(0.18, 0.21, 0.26), uRain * 0.76);
+                    vec3 horizonCol = mix(uFogColor * 1.16, uSunTint * 0.62 + uFogColor * 0.30, (1.0 - uRain * 0.82) * 0.62);
+                    vec3 gradSky = mix(zenithCol, midCol, midBand);
+                    gradSky = mix(gradSky, horizonCol, horizonGlow);
+                    vec3 domeTint = mix(gradSky, vColor * (0.68 + 0.28 * uSunTint), 0.26);
                     float sunDot = max(dot(rayDir, normalize(uLightDir)), 0.0001);
-                    float sunHalo = (pow(sunDot, 10.0) * 0.22 + pow(sunDot, 64.0) * 0.36) * (1.0 - uRain * 0.88);
-                    domeTint += uSunTint * sunHalo;
-                    gl_FragColor = vec4(acesFilmic(domeTint * 1.08), 1.0);
+                    float mieGlow = pow(sunDot, 4.5) * 0.22 + pow(sunDot, 16.0) * 0.32 + pow(sunDot, 96.0) * 0.48;
+                    domeTint += uSunTint * mieGlow * (1.0 - uRain * 0.88);
+                    gl_FragColor = vec4(acesFilmic(domeTint * 1.12), 1.0);
                     return;
                 }
 
@@ -3855,14 +4071,14 @@ class TruckGLRenderer(
                 float ao = clamp(0.76 + 0.24 * hemi, 0.72, 1.0);
 
                 vec3 baseColor = vColor;
-                float detailFade = clamp(1.0 - vDist / 160.0, 0.0, 1.0);
+                float detailFade = clamp(1.0 - vDist / 240.0, 0.0, 1.0);
                 float maxC = max(baseColor.r, max(baseColor.g, baseColor.b));
                 float minC = min(baseColor.r, min(baseColor.g, baseColor.b));
                 float sat = maxC - minC;
                 float luma = dot(baseColor, vec3(0.299, 0.587, 0.114));
 
                 // Material detection: keep painted white trailers glossy white while metallic silver/cool stainless triggers TRUE mirror chrome!
-                float isAsphalt = (n.y > 0.80 && sat < 0.09 && luma < 0.40) ? 1.0 : 0.0;
+                float isAsphalt = (n.y > 0.80 && sat < 0.09 && luma < 0.42) ? 1.0 : 0.0;
                 float isChrome = (uIsCabInterior < 0.5 && (
                     (sat < 0.08 && luma > 0.74 && luma < 0.945) ||
                     (baseColor.b > baseColor.r + 0.02 && baseColor.r > 0.80 && sat < 0.11)
@@ -3871,24 +4087,45 @@ class TruckGLRenderer(
 
                 float puddleMask = 0.0;
                 if (uIsCabInterior < 0.5 && detailFade > 0.02) {
-                    float macroVar = procNoise(vWorldPos.xz * 0.14);
-                    float fineGrain = procNoise(vWorldPos.xz * 2.15);
+                    float macroVar = procNoise(vWorldPos.xz * 0.12);
+                    float fineGrain = procNoise(vWorldPos.xz * 2.25);
                     if (isAsphalt > 0.5) {
-                        float microGrit = procNoise(vWorldPos.xz * 6.5);
-                        float tarCrack = smoothstep(0.92, 0.985, abs(procNoise(vWorldPos.xz * 0.58 + vec2(macroVar * 0.4, 0.2))));
-                        float bumpX = procNoise(vWorldPos.xz * 5.2 + vec2(0.08, 0.0)) - procNoise(vWorldPos.xz * 5.2 - vec2(0.08, 0.0));
-                        float bumpZ = procNoise(vWorldPos.xz * 5.2 + vec2(0.0, 0.08)) - procNoise(vWorldPos.xz * 5.2 - vec2(0.0, 0.08));
-                        float rainSmooth = 1.0 - smoothstep(0.15, 0.65, uRain) * 0.55;
-                        n = normalize(n + vec3(bumpX, 0.0, bumpZ) * (0.055 * detailFade * rainSmooth));
-                        float rawPuddle = smoothstep(0.20, 0.68, procNoise(vWorldPos.xz * 0.22 + vec2(4.2, -1.7)) * 0.5 + 0.5);
+                        // Multi-octave asphalt aggregate + weathering patches + realistic rain puddles
+                        float microGrit = procNoise(vWorldPos.xz * 7.2);
+                        float ultraGrit = procNoise(vWorldPos.xz * 15.5);
+                        float wearPatch = smoothstep(-0.35, 0.65, procNoise(vWorldPos.xz * 0.085 + vec2(3.1, -2.4)));
+                        float tarCrack = smoothstep(0.91, 0.985, abs(procNoise(vWorldPos.xz * 0.58 + vec2(macroVar * 0.45, 0.25))));
+                        float bumpX = procNoise(vWorldPos.xz * 6.4 + vec2(0.07, 0.0)) - procNoise(vWorldPos.xz * 6.4 - vec2(0.07, 0.0));
+                        float bumpZ = procNoise(vWorldPos.xz * 6.4 + vec2(0.0, 0.07)) - procNoise(vWorldPos.xz * 6.4 - vec2(0.0, 0.07));
+                        float rainSmooth = 1.0 - smoothstep(0.15, 0.65, uRain) * 0.58;
+                        n = normalize(n + vec3(bumpX, 0.0, bumpZ) * (0.085 * detailFade * rainSmooth));
+                        float rawPuddle = smoothstep(0.16, 0.64, procNoise(vWorldPos.xz * 0.20 + vec2(4.2, -1.7)) * 0.5 + 0.5);
                         puddleMask = rawPuddle * uRain * detailFade;
-                        baseColor *= (1.0 + (fineGrain * 0.068 + microGrit * 0.04 + macroVar * 0.048) * detailFade);
-                        baseColor *= (1.0 - tarCrack * 0.20 * detailFade);
-                        baseColor *= (1.0 - uRain * 0.30 - puddleMask * 0.16);
+                        baseColor *= (0.94 + wearPatch * 0.14);
+                        baseColor *= (1.0 + (fineGrain * 0.088 + microGrit * 0.064 + ultraGrit * 0.038 + macroVar * 0.056) * detailFade);
+                        baseColor *= (1.0 - tarCrack * 0.26 * detailFade);
+                        baseColor *= (1.0 - uRain * 0.32 - puddleMask * 0.18);
                     } else if (n.y > 0.65 && isChrome < 0.5) {
-                        // Subtle meadow, soil & hillside color breakup so terrain feels alive
-                        float ridgeVar = procNoise(vWorldPos.xz * 0.045 + vec2(1.7, 3.1));
-                        baseColor *= (1.0 + (macroVar * 0.082 + ridgeVar * 0.072 + fineGrain * 0.038) * detailFade);
+                        // Rich multi-scale soil, grass, concrete yard & gravel micro-texture + soft bump relief
+                        float ridgeVar = procNoise(vWorldPos.xz * 0.042 + vec2(1.7, 3.1));
+                        float clumpVar = procNoise(vWorldPos.xz * 0.42 + vec2(-2.3, 1.4));
+                        float gravelGrit = procNoise(vWorldPos.xz * 4.8);
+                        float gBumpX = procNoise(vWorldPos.xz * 3.1 + vec2(0.12, 0.0)) - procNoise(vWorldPos.xz * 3.1 - vec2(0.12, 0.0));
+                        float gBumpZ = procNoise(vWorldPos.xz * 3.1 + vec2(0.0, 0.12)) - procNoise(vWorldPos.xz * 3.1 - vec2(0.0, 0.12));
+                        float isYardConcrete = (sat < 0.08 && luma >= 0.42 && luma <= 0.74) ? 1.0 : 0.0;
+                        float bumpScale = isYardConcrete > 0.5 ? 0.045 : 0.095;
+                        n = normalize(n + vec3(gBumpX, 0.0, gBumpZ) * (bumpScale * detailFade));
+                        if (isYardConcrete > 0.5) {
+                            float jointX = smoothstep(0.955, 0.992, abs(sin(vWorldPos.x * 0.392)));
+                            float jointZ = smoothstep(0.955, 0.992, abs(sin(vWorldPos.z * 0.392)));
+                            float slabJoint = max(jointX, jointZ) * 0.12 * detailFade;
+                            baseColor *= (1.0 + (macroVar * 0.07 + fineGrain * 0.06 + gravelGrit * 0.045) * detailFade);
+                            baseColor *= (1.0 - slabJoint);
+                            baseColor *= (1.0 - uRain * 0.20);
+                        } else {
+                            baseColor *= (1.0 + (macroVar * 0.115 + ridgeVar * 0.095 + clumpVar * 0.085 + gravelGrit * 0.055) * detailFade);
+                            baseColor *= (1.0 - uRain * 0.16);
+                        }
                     }
                 }
 
@@ -3989,16 +4226,17 @@ class TruckGLRenderer(
                     }
                 }
 
-                // Subtle saturation lift + filmic tone mapping for crisp vivid trucks & natural vistas
+                // Richer cinematic contrast, saturation lift & ACES filmic tone mapping
                 float litLuma = dot(lit, vec3(0.299, 0.587, 0.114));
-                lit = mix(vec3(litLuma), lit, 1.08);
-                lit = acesFilmic(lit * 1.06);
+                lit = mix(vec3(litLuma), lit, 1.16);
+                lit = pow(max(lit, vec3(0.0)), vec3(0.96));
+                lit = acesFilmic(lit * 1.12);
 
-                // Aerial perspective fog with gentle warm sun-glow scattering on the horizon
+                // Aerial perspective fog with golden volumetric sun-glow scattering on the horizon
                 float fogArg = vDist * uFogDensity;
                 float fogFactor = clamp(exp(-fogArg * fogArg), 0.0, 1.0);
-                float sunScatter = pow(max(dot(normalize(-viewDir), l), 0.0001), 4.0) * (1.0 - uRain * 0.85);
-                vec3 scatterFog = mix(uFogColor, uSunTint * 0.85 + uFogColor * 0.25, sunScatter * 0.26);
+                float sunScatter = pow(max(dot(normalize(-viewDir), l), 0.0001), 3.6) * (1.0 - uRain * 0.85);
+                vec3 scatterFog = mix(uFogColor, uSunTint * 0.96 + uFogColor * 0.24, sunScatter * 0.34);
                 vec3 finalColor = mix(scatterFog, lit, fogFactor);
                 gl_FragColor = vec4(finalColor, 1.0);
             }
@@ -4151,6 +4389,36 @@ class TruckGLRenderer(
                 float soft = smoothstep(1.0, 0.08, r2);
                 float alpha = soft * soft * uAlpha;
                 gl_FragColor = vec4(0.04, 0.04, 0.06, alpha);
+            }
+        """
+
+        private const val SHADOW_CAST_VERTEX_SHADER = """
+            uniform mat4 uVP;
+            uniform mat4 uModel;
+            uniform vec3 uSunDir;
+            uniform vec3 uPlanePoint;
+            uniform vec3 uPlaneNormal;
+            attribute vec3 aPos;
+            varying float vFade;
+            void main() {
+                vec4 worldPos = uModel * vec4(aPos, 1.0);
+                vec3 sunN = normalize(uSunDir);
+                vec3 pN = normalize(uPlaneNormal);
+                float denom = max(dot(sunN, pN), 0.26);
+                float dist = dot(worldPos.xyz - uPlanePoint, pN);
+                float t = clamp(dist / denom, 0.0, 26.0);
+                vec3 sp = worldPos.xyz - sunN * t + pN * 0.015;
+                vFade = clamp(1.0 - t / 28.0, 0.28, 1.0);
+                gl_Position = uVP * vec4(sp, 1.0);
+            }
+        """
+
+        private const val SHADOW_CAST_FRAGMENT_SHADER = """
+            precision mediump float;
+            uniform float uAlpha;
+            varying float vFade;
+            void main() {
+                gl_FragColor = vec4(0.03, 0.04, 0.07, uAlpha * vFade);
             }
         """
     }

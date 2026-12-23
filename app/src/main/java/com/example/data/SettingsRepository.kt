@@ -98,9 +98,9 @@ class SettingsRepository(context: Context) {
     }
 
     fun loadAudioSettings(): AudioSettings = AudioSettings(
-        engineVolume = prefs.getFloat("aud_engine", 0.55f),
-        effectsVolume = prefs.getFloat("aud_effects", 0.58f),
-        musicVolume = prefs.getFloat("aud_music", 0.65f),
+        engineVolume = prefs.getFloat("aud_engine", 0.86f),
+        effectsVolume = prefs.getFloat("aud_effects", 0.90f),
+        musicVolume = prefs.getFloat("aud_music", 0.72f),
         muted = prefs.getBoolean("aud_muted", false)
     )
 

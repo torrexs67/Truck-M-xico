@@ -182,6 +182,7 @@ fun DriveScreen(
     onToggleBeaconLights: () -> Unit,
     onToggleCabDomeLight: () -> Unit,
     onCycleWipers: () -> Unit,
+    onCycleWeather: () -> Unit = {},
     onPerformCargoAction: () -> Unit,
     onToggleCruise: () -> Unit = {},
     onAdjustCruiseSpeed: (Float) -> Unit = {},
@@ -580,6 +581,7 @@ fun DriveScreen(
                                 onToggleCabDomeLight = onToggleCabDomeLight,
                                 onCycleWipers = onCycleWipers,
                                 onCycleJakeBrake = onCycleJakeBrake,
+                                onCycleWeather = onCycleWeather,
                                 compactLandscape = true
                             )
                         }
@@ -611,6 +613,7 @@ fun DriveScreen(
                                 onToggleCabDomeLight = onToggleCabDomeLight,
                                 onCycleWipers = onCycleWipers,
                                 onCycleJakeBrake = onCycleJakeBrake,
+                                onCycleWeather = onCycleWeather,
                                 compactLandscape = false
                             )
                         }
